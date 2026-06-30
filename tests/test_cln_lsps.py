@@ -409,6 +409,53 @@ def test_lsps2_non_approved_zero_conf(node_factory, bitcoind, service):
         check_oracles(l1, l2, waive={"params.invoice"})
 
 
+def lsps2_in_tree_nodes(node_factory, client_opts=None, fund_lsp=True):
+    l1, l2, l3 = node_factory.get_nodes(
+        3,
+        opts=[
+            {"experimental-lsps-client": None, **(client_opts or {})},
+            {
+                **lsps2_service_opts("in-tree", policy=True),
+                "fee-base": 0,
+                "fee-per-satoshi": 0,
+            },
+            {},
+        ],
+    )
+    if fund_lsp:
+        l2.fundwallet(1_000_000)
+    node_factory.join_nodes([l3, l2], fundchannel=True, wait_for_announce=True)
+    node_factory.join_nodes([l1, l2], fundchannel=False)
+    return l1, l2, l3
+
+
+@unittest.skipUnless(RUST, "RUST is not enabled")
+def test_lsps2_open_failed(node_factory):
+    l1, l2, l3 = lsps2_in_tree_nodes(node_factory, fund_lsp=False)
+
+    with pytest.raises(RpcError) as err:
+        lsps2_mock_pay_var_invoice(l1, l2, l3, 10_000_000)
+    assert err.value.error["data"]["failcode"] == 0x400A
+
+    l2.daemon.wait_for_log(r"failed to open JIT channel, rejecting HTLC: FundingFailed")
+    assert l1.rpc.listpeerchannels()["channels"] == []
+
+
+@unittest.skipUnless(RUST, "RUST is not enabled")
+def test_lsps2_open_disconnect(node_factory):
+    l1, l2, l3 = lsps2_in_tree_nodes(
+        node_factory, client_opts={"disconnect": ["-WIRE_FUNDING_SIGNED"]}
+    )
+
+    with pytest.raises(RpcError) as err:
+        lsps2_mock_pay_var_invoice(l1, l2, l3, 10_000_000)
+    assert err.value.error["data"]["failcode"] == 0x1007
+
+    l2.daemon.wait_for_log(
+        r"failed to open JIT channel, rejecting HTLC: ClientDisconnected"
+    )
+
+
 def test_lsps2_mock_rejects_unknown_config(node_factory):
     l1 = node_factory.get_node(options={"plugin": LSPS2_MOCK})
 
