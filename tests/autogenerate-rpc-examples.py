@@ -6,7 +6,7 @@
 
 
 from fixtures import *  # noqa: F401,F403
-from fixtures import TEST_NETWORK
+from fixtures import TEST_NETWORK, ALL_RESOURCES
 from pyln.client import RpcError, Millisatoshi  # type: ignore
 from pyln.testing.utils import GENERATE_EXAMPLES
 from typing import Any, Mapping, Dict, List
@@ -33,7 +33,7 @@ REGENERATING_RPCS = []
 ALL_RPC_EXAMPLES = {}
 EXAMPLES_JSON = {}
 LOG_FILE = './tests/autogenerate-examples-status.log'
-IGNORE_RPCS_LIST = ['dev-splice', 'reckless', 'sql-template', 'currencyconvert', 'splicein', 'createproof', 'clnrest-register-path', 'sendamount', 'graceful', 'askrene-remove-channel-update', 'currencyrate', 'spliceout', 'askrene-bias-node', 'xkeysend', 'listcurrencyrates', 'delnetworkevent', 'cancelrecurringinvoice', 'injectonionmessage']
+IGNORE_RPCS_LIST = ['dev-splice', 'reckless', 'sql-template', 'splicein', 'createproof', 'clnrest-register-path', 'sendamount', 'graceful', 'askrene-remove-channel-update', 'spliceout', 'askrene-bias-node', 'xkeysend', 'delnetworkevent', 'cancelrecurringinvoice', 'injectonionmessage']
 EXPECTED_WALLET_TXIDS = defaultdict(set)
 
 
@@ -545,7 +545,7 @@ def update_example(node, method, params, response=None, description=None):
     return response
 
 
-def setup_test_nodes(node_factory, bitcoind, regenerate_blockchain):
+def setup_test_nodes(node_factory, bitcoind, regenerate_blockchain, fake_rateserver):
     """Sets up six test nodes for various transaction scenarios:
         l1, l2, l3 for transactions and forwards
         l4 for complex transactions (sendpayment, keysend, renepay)
@@ -580,6 +580,12 @@ def setup_test_nodes(node_factory, bitcoind, regenerate_blockchain):
                 'base_port': BASE_PORTNUM,
             }.copy()
             for i in range(6)
+        ]
+        # l3 uses a local fake rate source instead of live exchanges, so the
+        # currencyrate examples come out the same on every run.
+        options[2]["currencyrate-disable-source"] = ALL_RESOURCES
+        options[2]["currencyrate-add-source"] = [
+            f"fast,{fake_rateserver['url']}/fast,price",
         ]
         l1, l2, l3, l4, l5, l6 = node_factory.get_nodes(6, opts=options)
         # Upgrade wallet
@@ -1674,6 +1680,23 @@ def generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, c34_2, inv_l31, inv
         raise
 
 
+def generate_currencyrate_examples(l3):
+    """Generates plugin currencyrate examples"""
+    try:
+        logger.info('Currencyrate Start...')
+        list_currencies_res1 = l3.rpc.listcurrencyrates(currency='USD')
+        update_example(node=l3, method='listcurrencyrates', params={'currency': 'USD'}, response=list_currencies_res1)
+        currencyconvert_res1 = l3.rpc.currencyconvert(amount=100, currency='USD')
+        update_example(node=l3, method='currencyconvert', params={'amount': 100, 'currency': 'USD'}, response=currencyconvert_res1)
+        currencyrate_res1 = l3.rpc.currencyrate(currency="USD")
+        update_example(node=l3, method='currencyrate', params={'currency': 'USD'}, description=["Get the median BTC/USD rate across all configured sources:"], response=currencyrate_res1)
+        currencyrate_res2 = l3.rpc.currencyrate(currency='USD', source='fast')
+        update_example(node=l3, method='currencyrate', params={'currency': 'USD', 'source': 'fast'}, description=["Get the BTC/USD rate from the 'fast' source only:"], response=currencyrate_res2)
+        logger.info('Currencyrate Done!')
+    except Exception as e:
+        logger.error(f'Error in generating currencyrate examples: {e}')
+
+
 @pytest.fixture(autouse=True)
 def setup_logging():
     logger.setLevel(logging.DEBUG)
@@ -1688,7 +1711,7 @@ def setup_logging():
 
 @unittest.skipIf(not GENERATE_EXAMPLES, 'Generates examples for doc/schema/lightning-*.json files.')
 @pytest.mark.parametrize('bitcoind', [False], indirect=True)
-def test_generate_examples(node_factory, bitcoind, executor):
+def test_generate_examples(node_factory, bitcoind, executor, fake_rateserver):
     """Re-generates examples for doc/schema/lightning-*.json files"""
 
     # Change this to True to regenerate bitcoin block & wallet.
@@ -1776,7 +1799,7 @@ def test_generate_examples(node_factory, bitcoind, executor):
         # We make sure everyone is on predicable time
         os.environ['CLN_DEV_SET_TIME'] = '1738000000'
 
-        l1, l2, l3, l4, l5, l6, c12, c23, c25 = setup_test_nodes(node_factory, bitcoind, regenerate_blockchain)
+        l1, l2, l3, l4, l5, l6, c12, c23, c25 = setup_test_nodes(node_factory, bitcoind, regenerate_blockchain, fake_rateserver)
         c23_2, c23res2, c34_2, inv_l11, inv_l21, inv_l22, inv_l31, inv_l32, inv_l34 = generate_transactions_examples(l1, l2, l3, l4, l5, c25, bitcoind)
         rune_l21 = generate_runes_examples(l1, l2, l3)
         generate_datastore_examples(l2)
@@ -1790,7 +1813,8 @@ def test_generate_examples(node_factory, bitcoind, executor):
         generate_channels_examples(node_factory, bitcoind, l1, l3, l4, l5, regenerate_blockchain)
         generate_autoclean_delete_examples(l1, l2, l3, l4, l5, c12, c23)
         generate_backup_recovery_examples(node_factory, l4, l5, l6, regenerate_blockchain)
-        generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, c34_2, inv_l31, inv_l32, offer_l23, inv_req_l1_l22, address_l22)
+        generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, inv_l31, inv_l32, offer_l23, inv_req_l1_l22, address_l22)
+        generate_currencyrate_examples(l3)
         update_examples_in_schema_files()
         logger.info('All Done!!!')
     except Exception as e:
