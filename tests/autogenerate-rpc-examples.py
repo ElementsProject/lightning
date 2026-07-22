@@ -33,7 +33,7 @@ REGENERATING_RPCS = []
 ALL_RPC_EXAMPLES = {}
 EXAMPLES_JSON = {}
 LOG_FILE = './tests/autogenerate-examples-status.log'
-IGNORE_RPCS_LIST = ['dev-splice', 'reckless', 'sql-template', 'splicein', 'clnrest-register-path', 'graceful', 'askrene-remove-channel-update', 'spliceout']
+IGNORE_RPCS_LIST = ['dev-splice', 'reckless', 'sql-template', 'clnrest-register-path', 'graceful', 'askrene-remove-channel-update']
 EXPECTED_WALLET_TXIDS = defaultdict(set)
 
 
@@ -555,6 +555,7 @@ def setup_test_nodes(node_factory, bitcoind, regenerate_blockchain, fake_rateser
         l9, l10 for low level fundchannel examples (added later)
         l11, l12 for low level openchannel examples (added later)
         l13 for recover (added later)
+        l14, l15 for splicein/spliceout (added last)
         l1->l2, l2->l3, l3->l4, l2->l5 (unannounced), l9->l10, l11->l12
         l1.info['id']: 038194b5f32bdf0aa59812c86c4ef7ad2f294104fa027d1ace9b469bb6f88cf37b
         l2.info['id']: 033845802d25b4e074ccfd7cd8b339a41dc75bf9978a034800444b51d42b07799a
@@ -1265,6 +1266,45 @@ def generate_splice_examples(node_factory, bitcoind, regenerate_blockchain):
         raise
 
 
+def generate_splicein_spliceout_examples(node_factory, bitcoind):
+    """Generates splicein/spliceout examples."""
+    try:
+        logger.info('Splicein/Spliceout Start...')
+        options = [
+            {
+                'experimental-splicing': None,
+                'allow-deprecated-apis': True,
+                'allow_bad_gossip': True,
+                'broken_log': '.*',
+                'dev-bitcoind-poll': 3,
+                'no_entropy': True,
+                'base_port': BASE_PORTNUM,
+            }.copy()
+            for i in range(2)
+        ]
+        l14, l15 = node_factory.get_nodes(2, opts=options)
+        l14.fundwallet(FUND_WALLET_AMOUNT_SAT)
+        l14.rpc.connect(l15.info['id'], 'localhost', l15.port)
+        c1415, _ = l14.fundchannel(l15, FUND_CHANNEL_AMOUNT_SAT)
+        mine_funding_to_announce(bitcoind, [l14, l15])
+        l14.wait_channel_active(c1415)
+        chan_id_1415 = l14.get_channel_id(l15)
+        l14.daemon.wait_for_log(' to CHANNELD_NORMAL')
+
+        update_example(node=l14, method='splicein', params={'channel': chan_id_1415, 'amount': '5000'})
+        bitcoind.generate_block(1, wait_for_mempool=1)
+        sync_blockheight(bitcoind, [l14, l15])
+        l14.daemon.wait_for_log(' to CHANNELD_NORMAL')
+
+        update_example(node=l14, method='spliceout', params={'channel': chan_id_1415, 'amount': '5000'})
+        bitcoind.generate_block(6, wait_for_mempool=1)
+        sync_blockheight(bitcoind, [l14, l15])
+        logger.info('Splicein/Spliceout Done!')
+    except Exception as e:
+        logger.error(f'Error in generating splicein/spliceout examples: {e}')
+        raise
+
+
 def generate_channels_examples(node_factory, bitcoind, l1, l3, l4, l5, regenerate_blockchain):
     """Generates fundchannel and openchannel related examples"""
     try:
@@ -1517,6 +1557,12 @@ def generate_autoclean_delete_examples(l1, l2, l3, l4, l5, c12, c23):
         l2.rpc.close(l4.info['id'])
         l2.rpc.disconnect(l4.info['id'], True)
 
+        # Reconnect, then force l2 to re-broadcast an enabled
+        # channel_update (setchannel), and wait for l1 to see it as routable.
+        l2.rpc.connect(l3.info['id'], 'localhost', l3.port)
+        wait_for(lambda: all(c['peer_connected'] for c in l2.rpc.listpeerchannels(l3.info['id'])['channels']))
+        wait_for(lambda: any(c['source'] == l2.info['id'] and c['active'] for c in l1.rpc.listchannels(destination=l3.info['id'])['channels']))
+
         # Delinvoice
         l1.rpc.pay(inv_l35['bolt11'])
         l1.rpc.pay(inv_l37['bolt11'])
@@ -1681,9 +1727,15 @@ def generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, c34_2, inv_l31, inv
         update_example(node=l2, method='listpeerchannels', params={}, response=listpeerchannels_res2)
 
         update_example(node=l1, method='listchannels', params={'short_channel_id': c12})
-        # l4's database was deleted for the recoverchannel example, so l3 will
-        # disable its side of their channel; that channel_update is emitted
-        # lazily, so wait for it or the listchannels snapshot below races it.
+        # l4 lost its db (recoverchannel), so l3<->l4 can never resume.  l3's side
+        # is disabled once closing: l3 drops to chain itself when l4 rejects the
+        # reestablish (AWAITING_UNILATERAL), or our close() gets there first.
+        # Do not mine: we want it closing (disabled, still in gossip), not gone.
+        try:
+            l3.rpc.close(c34_2, unilateraltimeout=1)
+        except RpcError as e:
+            if 'AWAITING_UNILATERAL' not in str(e):
+                raise
         wait_for(lambda: [c['active'] for c in l3.rpc.listchannels(c34_2)['channels'] if c['source'] == l3.info['id']] == [False])
         update_example(node=l3, method='listchannels', params={})
 
@@ -1853,8 +1905,9 @@ def test_generate_examples(node_factory, bitcoind, executor, fake_rateserver):
         generate_channels_examples(node_factory, bitcoind, l1, l3, l4, l5, regenerate_blockchain)
         generate_autoclean_delete_examples(l1, l2, l3, l4, l5, c12, c23)
         generate_backup_recovery_examples(node_factory, l4, l5, l6, regenerate_blockchain)
-        generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, inv_l31, inv_l32, offer_l23, inv_req_l1_l22, address_l22)
+        generate_list_examples(bitcoind, l1, l2, l3, c12, c23_2, c34_2, inv_l31, inv_l32, offer_l23, inv_req_l1_l22, address_l22)
         generate_currencyrate_examples(l3)
+        generate_splicein_spliceout_examples(node_factory, bitcoind)
         update_examples_in_schema_files()
         logger.info('All Done!!!')
     except Exception as e:
