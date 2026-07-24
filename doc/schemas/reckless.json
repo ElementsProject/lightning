@@ -321,7 +321,7 @@
           "additionalProperties": false
         }
       },
-      "listintalled": {
+      "listinstalled": {
         "type": "array",
         "added": "v27.03",
         "items": {
