@@ -1294,6 +1294,18 @@ static const struct db_migration dbmigrations[] = {
      * our_addresses population and listaddresses). */
     {SQL("CREATE INDEX addresses_keyidx_idx ON addresses (keyidx)"), NULL,
      SQL("DROP INDEX addresses_keyidx_idx"), NULL},
+    {SQL("ALTER TABLE channels ADD COLUMN funding_tx_status INTEGER DEFAULT 0;"), NULL,
+     SQL("ALTER TABLE channels DROP COLUMN funding_tx_status"), NULL},
+    {SQL("ALTER TABLE channel_funding_inflights ADD COLUMN funding_tx_status INTEGER DEFAULT 0;"), NULL,
+     SQL("ALTER TABLE channel_funding_inflights DROP COLUMN funding_tx_status"), NULL},
+    /* Channels past lockin had their funding tx confirmed: don't block
+     * them.  Skips pre-lockin states (frozen enum channel_state values):
+     * DUALOPEND_OPEN_INIT=1, CHANNELD_AWAITING_LOCKIN=2, DUALOPEND_OPEN_COMMITTED=10,
+     * DUALOPEND_AWAITING_LOCKIN=11, DUALOPEND_OPEN_COMMIT_READY=13. */
+    {SQL("UPDATE channels SET funding_tx_status=2"
+	 " WHERE state NOT IN (1, 2, 10, 11, 13);"), NULL,
+     /* The revert drops the column */
+     NULL, NULL},
 };
 
 const struct db_migration *get_db_migrations(size_t *num)
