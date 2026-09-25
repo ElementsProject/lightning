@@ -654,6 +654,28 @@ size_t psbt_input_get_weight(const struct wally_psbt *psbt,
 	return weight;
 }
 
+size_t psbt_input_get_min_weight(const struct wally_psbt *psbt,
+				 size_t in)
+{
+	struct wally_psbt_input *input = &psbt->inputs[in];
+	struct wally_tx_output *utxo_out = NULL;
+	enum utxotype utxotype = UTXO_P2WPKH;
+
+	assert(in < psbt->num_inputs);
+
+	if (input->utxo)
+		utxo_out = &input->utxo->outputs[input->index];
+	else if (input->witness_utxo)
+		utxo_out = input->witness_utxo;
+
+	if (utxo_out
+	    && is_p2tr(utxo_out->script, utxo_out->script_len, NULL))
+		utxotype = UTXO_P2TR;
+
+	return bitcoin_tx_input_weight(false,
+				       bitcoin_tx_input_witness_weight(utxotype));
+}
+
 struct amount_sat psbt_output_get_amount(const struct wally_psbt *psbt,
 					 size_t out)
 {

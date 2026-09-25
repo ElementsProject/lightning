@@ -2017,8 +2017,6 @@ static void handle_peer_tx_sigs_sent(struct subd *dualopend,
 	 * Note this only happens if we're the only input-er */
 	if (psbt_finalize(inflight->funding_psbt) &&
 	    !inflight->tx_broadcast) {
-		inflight->tx_broadcast = true;
-
 		wtx = psbt_final_tx(tmpctx, inflight->funding_psbt);
 		if (!wtx) {
 			channel_internal_error(channel,
@@ -2059,6 +2057,7 @@ static void handle_peer_tx_sigs_sent(struct subd *dualopend,
 
 		/* Saves the now finalized version of the psbt */
 		wallet_inflight_save(dualopend->ld->wallet, inflight);
+		inflight->tx_broadcast = true;
 		send_funding_tx(channel, take(wtx));
 
 		/* Must be in an "init" state */
@@ -2426,8 +2425,6 @@ static void handle_peer_tx_sigs_msg(struct subd *dualopend,
 	if (psbt_finalize(cast_const(struct wally_psbt *,
 			  inflight->funding_psbt))
 	    && !inflight->tx_broadcast) {
-		inflight->tx_broadcast = true;
-
 		/* Saves the now finalized version of the psbt */
 		wallet_inflight_save(ld->wallet, inflight);
 		wtx = psbt_final_tx(tmpctx, inflight->funding_psbt);
@@ -2467,6 +2464,7 @@ static void handle_peer_tx_sigs_msg(struct subd *dualopend,
 				      take(towire_dualopend_fail(NULL, errmsg)));
 			return;
 		}
+		inflight->tx_broadcast = true;
 		send_funding_tx(channel, take(wtx));
 
 		assert(channel->state == DUALOPEND_OPEN_COMMITTED
