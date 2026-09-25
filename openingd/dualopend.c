@@ -849,6 +849,8 @@ static char *check_balances(const tal_t *ctx,
 	for (size_t i = 0; i < psbt->num_inputs; i++) {
 		struct amount_sat amt =
 			psbt_input_get_amount(psbt, i);
+		size_t input_weight;
+		bool opener_input;
 
 		/* Add to total balance check */
 		if (!amount_sat_add(&tot_input_amt,
@@ -858,22 +860,29 @@ static char *check_balances(const tal_t *ctx,
 						    tx_state->psbt);
 		}
 
-		if (is_openers(&psbt->inputs[i].unknowns)) {
+		opener_input = is_openers(&psbt->inputs[i].unknowns);
+
+		/* Peer's witnesses are unknown until tx_signatures */
+		if (opener_input == (state->our_role == TX_INITIATOR))
+			input_weight = psbt_input_get_weight(psbt, i,
+							     PSBT_GUESS_ZERO);
+		else
+			input_weight = psbt_input_get_min_weight(psbt, i);
+
+		if (opener_input) {
 			/* If the above additon passed,
 			 * this should also */
 			ok = amount_sat_add(&initiator_inputs,
 					    initiator_inputs, amt);
 			assert(ok);
 
-			initiator_weight +=
-				psbt_input_get_weight(psbt, i, PSBT_GUESS_ZERO);
+			initiator_weight += input_weight;
 		} else {
 			ok = amount_sat_add(&accepter_inputs,
 					    accepter_inputs, amt);
 			assert(ok);
 
-			accepter_weight +=
-				psbt_input_get_weight(psbt, i, PSBT_GUESS_ZERO);
+			accepter_weight += input_weight;
 		}
 	}
 	tot_output_amt = AMOUNT_SAT(0);
