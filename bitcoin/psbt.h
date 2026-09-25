@@ -284,6 +284,12 @@ size_t psbt_input_get_weight(const struct wally_psbt *psbt,
 			     size_t in,
 			     enum PSBT_GUESS guess);
 
+/* psbt_input_get_min_weight - Assumed minimum tx weight for unsigned
+ * input `in`: P2TR as key-path, anything else as P2WPKH.
+ */
+size_t psbt_input_get_min_weight(const struct wally_psbt *psbt,
+				 size_t in);
+
 /* psbt_output_get_amount - Returns the value of this output
  *
  * @psbt - psbt
