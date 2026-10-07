@@ -1366,6 +1366,10 @@ static struct command_result *json_sendonion(struct command *cmd,
 			 NULL))
 		return command_param_failed();
 
+	if (amount_msat_less(first_hop->amount, *msat))
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "first_hop.amount_msat must be at least amount_msat");
+
 	/* If groupid was not provided default to incrementing from the previous one. */
 	if (group == NULL) {
 		group = tal(tmpctx, u64);

@@ -99,7 +99,7 @@
       "amount_msat": {
         "type": "msat",
         "description": [
-          "Used to annotate the payment, and is returned by *waitsendpay* and *listsendpays*."
+          "Used to annotate the payment, and is returned by *waitsendpay* and *listsendpays*. If provided, it must not exceed *first_hop.amount_msat*."
         ]
       },
       "destination": {
