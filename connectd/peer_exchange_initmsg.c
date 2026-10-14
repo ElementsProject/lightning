@@ -48,6 +48,19 @@ static bool contains_common_chain(struct bitcoin_blkid *chains)
 	return false;
 }
 
+/* Only a node we connected to by IP has seen our address, and only of that type */
+static const char *why_ignore_remote_addr(const struct early_peer *peer,
+					  const struct wireaddr *remote_addr)
+{
+	if (peer->incoming)
+		return "they connected to us";
+	if (peer->addr.itype != ADDR_INTERNAL_WIREADDR)
+		return "we didn't connect to them by IP";
+	if (peer->addr.u.wireaddr.wireaddr.type != remote_addr->type)
+		return "not the address type we connected with";
+	return NULL;
+}
+
 /* Here in case we need to read another message. */
 static struct io_plan *read_init(struct io_conn *conn, struct early_peer *peer);
 
@@ -118,13 +131,24 @@ static struct io_plan *peer_init_received(struct io_conn *conn,
 
 		remote_addr = tal(peer, struct wireaddr);
 		if (fromwire_wireaddr(&cursor, &len, remote_addr) == FROMWIREADDR_OK) {
+			const char *why;
 			switch (remote_addr->type) {
 			case ADDR_TYPE_IPV4:
 			case ADDR_TYPE_IPV6:
 				/* Drop non-public addresses when not testing */
 				if (!address_routable(remote_addr,
-						      peer->daemon->dev_allow_localhost))
+						      peer->daemon->dev_allow_localhost)) {
 					remote_addr = tal_free(remote_addr);
+					break;
+				}
+				why = why_ignore_remote_addr(peer, remote_addr);
+				if (why) {
+					status_peer_debug(&peer->id,
+							  "Ignoring remote_addr %s: %s",
+							  fmt_wireaddr(tmpctx, remote_addr),
+							  why);
+					remote_addr = tal_free(remote_addr);
+				}
 				break;
 			/* We are only interested in IP addresses */
 			case ADDR_TYPE_TOR_V2_REMOVED:
