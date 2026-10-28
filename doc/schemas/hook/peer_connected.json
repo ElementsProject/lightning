@@ -52,7 +52,7 @@
           "remote_addr": {
             "type": "string",
             "description": [
-              "Our own address as reported by the remote peer. Helps with detecting our own IPv4 changes behind NAT."
+              "Our own address as reported by the remote peer. Helps with detecting our own IPv4 changes behind NAT. Only set if we connected to the peer over IP."
             ]
           },
           "features": {
