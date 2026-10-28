@@ -27013,7 +27013,7 @@
                       "remote_addr": {
                         "type": "string",
                         "description": [
-                          "The public IPv4/6 address the peer sees us from, e.g. 1.2.3.4:1234."
+                          "The public IPv4/6 address the peer sees us from, e.g. 1.2.3.4:1234. Only set if we connected to the peer over IP."
                         ]
                       },
                       "features": {
@@ -42765,7 +42765,7 @@
               "remote_addr": {
                 "type": "string",
                 "description": [
-                  "Our own address as reported by the remote peer. Helps with detecting our own IPv4 changes behind NAT."
+                  "Our own address as reported by the remote peer. Helps with detecting our own IPv4 changes behind NAT. Only set if we connected to the peer over IP."
                 ]
               },
               "features": {
