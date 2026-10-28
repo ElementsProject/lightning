@@ -48,7 +48,15 @@ static bool contains_common_chain(struct bitcoin_blkid *chains)
 	return false;
 }
 
-/* Only a node we connected to by IP has seen our address, and only of that type */
+/* BOLT #1:
+ * The sending node:
+ * ...
+ *  - SHOULD set `remote_addr` to reflect the remote IP address (and port) of an
+ *    incoming connection, if the node is the receiver and the connection was done
+ *    via IP.
+ */
+/* So only a node we connected to by IP has seen our address, and only of
+ * that type: anyone else could tell us anything. */
 static const char *why_ignore_remote_addr(const struct early_peer *peer,
 					  const struct wireaddr *remote_addr)
 {
