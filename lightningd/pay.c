@@ -1368,7 +1368,10 @@ static struct command_result *json_sendonion(struct command *cmd,
 
 	if (amount_msat_less(first_hop->amount, *msat))
 		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
-				    "first_hop.amount_msat must be at least amount_msat");
+				    "first_hop.amount_msat %s must be at"
+				    " least amount_msat %s",
+				    fmt_amount_msat(tmpctx, first_hop->amount),
+				    fmt_amount_msat(tmpctx, *msat));
 
 	/* If groupid was not provided default to incrementing from the previous one. */
 	if (group == NULL) {
@@ -1651,6 +1654,14 @@ static struct command_result *json_sendpay(struct command *cmd,
 					    fmt_amount_msat(tmpctx, final_amount),
 					    fmt_amount_msat(tmpctx, *msat));
 	}
+
+	/* The first hop pays for everything after it, so it can never be less than what we deliver */
+	if (amount_msat_less(route[0].amount, final_amount))
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "First hop amount %s is less than"
+				    " final amount %s",
+				    fmt_amount_msat(tmpctx, route[0].amount),
+				    fmt_amount_msat(tmpctx, final_amount));
 
 	if (*partid && !payment_secret)
 		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
@@ -2110,6 +2121,14 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 				       next_path_key);
 	} else
 		next_path_key = NULL;
+
+	/* We cant deliver more than we forward */
+	if (amount_msat_greater(*destination_msat, payload->amt_to_forward))
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "destination_msat %s is greater than"
+				    " onion amt_to_forward %s",
+				    fmt_amount_msat(tmpctx, *destination_msat),
+				    fmt_amount_msat(tmpctx, payload->amt_to_forward));
 
 	if (command_check_only(cmd))
 		return command_check_done(cmd);
