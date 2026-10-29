@@ -18292,7 +18292,7 @@
             "type": "msat",
             "added": "v24.11.1",
             "description": [
-              "Amount that is actually delivered to the destination (i.e. `amount_msat` minus fees), for showing in listsendpays (confusingly, as `amount_msat`)."
+              "Amount that is actually delivered to the destination (i.e. `amount_msat` minus fees), for showing in listsendpays (confusingly, as `amount_msat`). It must not exceed the onion's `amt_to_forward`."
             ]
           },
           "destination": {
@@ -35603,7 +35603,7 @@
           "amount_msat": {
             "type": "msat",
             "description": [
-              "Used to annotate the payment, and is returned by *waitsendpay* and *listsendpays*."
+              "Used to annotate the payment, and is returned by *waitsendpay* and *listsendpays*. If provided, it must not exceed *first_hop.amount_msat*."
             ]
           },
           "destination": {
@@ -35923,7 +35923,7 @@
                   "added": "v26.06",
                   "type": "msat",
                   "description": [
-                    "The amount expected at the far end of this hop."
+                    "The amount expected at the far end of this hop. The first hop's amount must be at least the last hop's amount."
                   ]
                 },
                 "cltv_out": {
