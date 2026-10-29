@@ -109,6 +109,15 @@ static char *opt_set_s32(const char *arg, s32 *u)
 	return NULL;
 }
 
+/* channeld puts it in splice_ack's s64 funding_contribution_satoshis */
+static char *opt_set_splice_ack_contribution(const char *arg, u64 *u)
+{
+	char *err = opt_set_u64(arg, u);
+	if (!err && *u > INT64_MAX)
+		return tal_fmt(tmpctx, "'%s' is out of range", arg);
+	return err;
+}
+
 char *opt_set_autobool_arg(const char *arg, enum opt_autobool *b)
 {
 	if (!strcasecmp(arg, "yes") ||
@@ -900,6 +909,10 @@ static void dev_register_opts(struct lightningd *ld)
 		     opt_set_bool,
 		     &ld->dev_any_channel_type,
 		     "Allow sending any channel type, and accept any");
+	clnopt_witharg("--dev-splice-ack-contribution", OPT_DEV|OPT_SHOWINT,
+		       opt_set_splice_ack_contribution, opt_show_u64,
+		       &ld->dev_splice_ack_contribution,
+		       "Contribute this many sats in every splice_ack, without funding it");
 	clnopt_noarg("--dev-allow-shutdown-destination-change", OPT_DEV,
 		     opt_set_bool,
 		     &ld->dev_allow_shutdown_destination_change,
