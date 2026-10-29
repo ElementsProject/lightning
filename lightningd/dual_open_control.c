@@ -1280,6 +1280,24 @@ REGISTER_PLUGIN_HOOK(rbf_channel,
 		     rbf_channel_hook_serialize,
 		     struct rbf_channel_payload *);
 
+static void unreserve_funding_inputs(struct lightningd *ld,
+				     const struct wally_psbt *psbt)
+{
+	for (size_t i = 0; i < psbt->num_inputs; i++) {
+		struct bitcoin_outpoint outpoint;
+		struct utxo *utxo;
+
+		wally_psbt_input_get_outpoint(&psbt->inputs[i], &outpoint);
+		utxo = wallet_utxo_get(tmpctx, ld->wallet, &outpoint);
+		if (!utxo || utxo->status != OUTPUT_STATE_RESERVED)
+			continue;
+
+		wallet_unreserve_utxo(ld->wallet, utxo,
+				      get_block_height(ld->topology),
+				      utxo->reserved_til);
+	}
+}
+
 static bool feerate_satisfied(struct wally_psbt *psbt,
 			      u32 funding_feerate)
 {
@@ -2049,6 +2067,9 @@ static void handle_peer_tx_sigs_sent(struct subd *dualopend,
 					       fmt_wally_psbt(tmpctx,
 							      inflight->funding_psbt));
 
+			unreserve_funding_inputs(dualopend->ld,
+						 inflight->funding_psbt);
+
 			/* Notify the peer we're failing */
 			subd_send_msg(dualopend,
 				      take(towire_dualopend_fail(NULL, errmsg)));
@@ -2458,6 +2479,8 @@ static void handle_peer_tx_sigs_msg(struct subd *dualopend,
 					       inflight->funding->feerate,
 					       fmt_wally_psbt(tmpctx,
 							      inflight->funding_psbt));
+
+			unreserve_funding_inputs(ld, inflight->funding_psbt);
 
 			/* Notify the peer we're failing */
 			subd_send_msg(dualopend,
