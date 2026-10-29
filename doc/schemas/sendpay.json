@@ -43,7 +43,7 @@
               "added": "v26.06",
               "type": "msat",
               "description": [
-                "The amount expected at the far end of this hop."
+                "The amount expected at the far end of this hop. The first hop's amount must be at least the last hop's amount."
               ]
             },
             "cltv_out": {
