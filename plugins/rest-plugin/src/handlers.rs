@@ -595,7 +595,7 @@ pub async fn auth_socket_io_middleware(
 
     let checkrune_params = CheckRuneParams {
         nodeid: None,
-        method: Some("listclnrest-notifications".to_owned()),
+        method: Some("clnrest-notifications".to_owned()),
         params: None,
     };
     verify_rune(&plugin, rune, &checkrune_params).await
