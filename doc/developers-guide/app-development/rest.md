@@ -85,9 +85,10 @@ This option should be used only when testing with self signed certificate.
 ## Websocket Server
 Websocket server is available at `https://127.0.0.1:3010`. clnrest broadcasts notifications to all listeners.
 
-This websocket server requires a `rune` with at least `readonly` access for authorization. The default method used
-for current validation is `listclnrest-notifications`. User can either provided a rune with minimum `readonly`
-access or can create a new special purpose rune, only for websocket validation, with restrictions='[["method=listclnrest-notifications"]]'.
+This websocket server requires a `rune` that allows the `clnrest-notifications` method. The method has its own name
+so that `readonly` runes, which allow `list*`, `get*` and `summary` methods, are refused. Notifications can include
+sensitive data, so only give a `clnrest-notifications` rune to clients you trust with it. Create a special purpose
+rune for websocket validation with restrictions='[["method=clnrest-notifications"]]'.
 The client will only receive notifications if `rune`, provided in headers, allows it.
 
 ### Websocket client examples

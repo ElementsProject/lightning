@@ -385,14 +385,14 @@ def test_websocket_rune_readonly(node_factory):
     http_session = http_session_with_retry()
     http_session.verify = ca_cert.as_posix()
 
-    # readonly rune provided => websocket connection and notifications received
+    # readonly rune provided => no websocket connection and no notification received
     rune_readonly = l1.rpc.createrune(restrictions="readonly")['rune']
     http_session.headers.update({"rune": rune_readonly})
-    notifications = notifications_received_via_websocket(l1, base_url, http_session)
-    assert len([n for n in notifications if not n.get('invoice_creation') is None]) == 1
+    notifications = notifications_received_via_websocket(l1, base_url, http_session, expect_error="Not permitted: method does not start with list AND method does not start with get AND method is not equal to summary")
+    assert len(notifications) == 0
 
 
-def test_websocket_rune_listnotifications(node_factory):
+def test_websocket_rune_notifications(node_factory):
     """Test websocket with default values for options."""
     # start a node with clnrest
     l1, base_url, ca_cert = start_node_with_clnrest(node_factory)
@@ -401,14 +401,14 @@ def test_websocket_rune_listnotifications(node_factory):
     http_session = http_session_with_retry()
     http_session.verify = ca_cert.as_posix()
 
-    # rune authorizing listclnrest-notifications method provided => websocket connection and notifications received
-    rune_clnrest_notifications = l1.rpc.createrune(restrictions=[["method=listclnrest-notifications"]])['rune']
+    # rune authorizing clnrest-notifications method provided => websocket connection and notifications received
+    rune_clnrest_notifications = l1.rpc.createrune(restrictions=[["method=clnrest-notifications"]])['rune']
     http_session.headers.update({"rune": rune_clnrest_notifications})
     notifications = notifications_received_via_websocket(l1, base_url, http_session)
     assert len([n for n in notifications if not n.get('invoice_creation') is None]) == 1
 
 
-def test_websocket_rune_no_listnotifications(node_factory):
+def test_websocket_rune_no_notifications(node_factory):
     """Test websocket with default values for options."""
     # start a node with clnrest
     l1, base_url, ca_cert = start_node_with_clnrest(node_factory)
@@ -417,10 +417,10 @@ def test_websocket_rune_no_listnotifications(node_factory):
     http_session = http_session_with_retry()
     http_session.verify = ca_cert.as_posix()
 
-    # with a rune which doesn't authorized listclnrest-notifications method => no websocket connection and no notification received
-    rune_no_clnrest_notifications = l1.rpc.createrune(restrictions=[["method/listclnrest-notifications"]])['rune']
+    # with a rune which doesn't authorized clnrest-notifications method => no websocket connection and no notification received
+    rune_no_clnrest_notifications = l1.rpc.createrune(restrictions=[["method/clnrest-notifications"]])['rune']
     http_session.headers.update({"rune": rune_no_clnrest_notifications})
-    notifications = notifications_received_via_websocket(l1, base_url, http_session, expect_error="Not permitted: method is equal to listclnrest-notifications")
+    notifications = notifications_received_via_websocket(l1, base_url, http_session, expect_error="Not permitted: method is equal to clnrest-notifications")
     assert len([n for n in notifications if n.find('invoice_creation') > 0]) == 0
 
 
@@ -436,8 +436,8 @@ def test_numeric_msat_notification(node_factory):
     # create an invoice on l2
     inv = l2.rpc.invoice(5000000, 'test_invoice_payment_notification', 'test_invoice_payment_notification_description')
 
-    # create rune authorizing listclnrest-notifications method
-    rune_clnrest_notifications = l2.rpc.createrune(restrictions=[["method=listclnrest-notifications"]])['rune']
+    # create rune authorizing clnrest-notifications method
+    rune_clnrest_notifications = l2.rpc.createrune(restrictions=[["method=clnrest-notifications"]])['rune']
     http_session.headers.update({"rune": rune_clnrest_notifications})
     notifications = notifications_received_via_websocket(
         l1, base_url, http_session, 'xpay', [inv['bolt11']],
