@@ -935,8 +935,11 @@ size_t bitcoin_tx_input_witness_weight(enum utxotype utxotype)
 		 * to `1` and witness: <remote_sig>
 		 * Otherwise, this output is a simple P2WPKH to `remotepubkey`.
 		 */
-		/* In practice, these predate anchors, so: */
-		return 1 + 1 + bitcoin_tx_input_sig_weight();
+		/* Only anchor channels give us a P2WSH to_remote (otherwise it's
+		 * P2WPKH): the witness is <sig> <wscript>, and a lease csv can
+		 * make wscript longer, so assume the longest. */
+		return bitcoin_tx_input_sig_weight()
+			+ 1 + TO_REMOTE_ANCHORED_WSCRIPT_MAX_LEN;
 	case UTXO_P2TR:
 		return 1 + 64;
 	}
