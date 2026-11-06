@@ -414,7 +414,8 @@ bool is_to_remote_anchored_witness_script(const u8 *script, size_t script_len)
 	 * 		MAX(1, lease_end - blockheight)
 	 * 		OP_CHECKSEQUENCEVERIFY
 	 */
-	if (script_len < len || script_len > len + 2)
+	if (script_len < len
+	    || script_len > TO_REMOTE_ANCHORED_WSCRIPT_MAX_LEN)
 		return false;
 	if (script[0] != OP_PUSHBYTES(33))
 		return false;

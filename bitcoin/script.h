@@ -182,6 +182,11 @@ bool is_known_scripttype(const u8 *script, size_t script_len);
 /* Is this a witness script type? */
 bool is_known_segwit_scripttype(const u8 *script, size_t script_len);
 
+/* Longest to-remote witness script: PUSH33 <key> OP_CHECKSIGVERIFY <csv>
+ * OP_CHECKSEQUENCEVERIFY, where <csv> is one byte unless it's a lease
+ * (option_will_fund), which can take two more. */
+#define TO_REMOTE_ANCHORED_WSCRIPT_MAX_LEN (34 + 1 + 1 + 1 + 2)
+
 /* Is this a to-remote witness script (used for option_anchor_outputs)? */
 bool is_to_remote_anchored_witness_script(const u8 *script, size_t script_len);
 
