@@ -11,7 +11,6 @@
 #define write my_write
 #define read my_read
 #define write_all my_write_all
-#define read_all my_read_all
 
 static char *my_rbuf, *my_wbuf;
 static size_t my_rbuf_off;
@@ -24,12 +23,6 @@ static ssize_t my_read(int fd, void *buf, size_t count)
 	my_rbuf_off += count;
 	return count;
 }
-static bool my_read_all(int fd, void *buf, size_t count)
-{
-	my_read(fd, buf, count);
-	return true;
-}
-
 static ssize_t my_write(int fd, const void *buf, size_t count)
 {
 	tal_arr_appendn(&my_wbuf, buf, count);
