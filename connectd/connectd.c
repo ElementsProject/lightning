@@ -726,6 +726,17 @@ static struct io_plan *connection_in(struct io_conn *conn,
 	return conn_in(conn, &conn_in_arg);
 }
 
+/* Each websocket connection costs us a whole helper process, so we cap how
+ * many can exist at once.  This covers the whole lifetime of the
+ * connection*/
+#define MAX_WEBSOCKET_HELPERS 256
+
+static void destroy_websocket_conn(struct io_conn *conn, struct daemon *daemon)
+{
+	assert(daemon->num_websocket_helpers > 0);
+	daemon->num_websocket_helpers--;
+}
+
 /*~ <hello>I speak web socket</hello>.
  *
  * Actually that's dumb, websocket (aka rfc6455) looks nothing like that. */
@@ -736,6 +747,7 @@ static struct io_plan *websocket_connection_in(struct io_conn *conn,
 	pid_t childpid;
 	int err;
 	struct conn_in conn_in_arg;
+	struct io_conn *helper_conn;
 
 	/* Did we fail to accept? */
 	if (!conn)
@@ -744,6 +756,16 @@ static struct io_plan *websocket_connection_in(struct io_conn *conn,
 	conn_in_arg.addr.u.wireaddr.is_websocket = true;
 	if (!get_remote_address(conn, &conn_in_arg.addr))
 		return io_close(conn);
+
+	/* validate if the node exceeds the set limits */
+	if (daemon->num_websocket_helpers >= MAX_WEBSOCKET_HELPERS) {
+		status_unusual("Too many websocket connections"
+			       " (%zu): dropping %s",
+			       daemon->num_websocket_helpers,
+			       fmt_wireaddr_internal(tmpctx,
+						     &conn_in_arg.addr));
+		return io_close(conn);
+	}
 
 	status_debug("Websocket connection in from %s",
 		     fmt_wireaddr_internal(tmpctx, &conn_in_arg.addr));
@@ -808,7 +830,15 @@ static struct io_plan *websocket_connection_in(struct io_conn *conn,
 	/* New connection actually talks to proxy process. */
 	conn_in_arg.daemon = daemon;
 	conn_in_arg.is_websocket = true;
-	io_new_conn(tal_parent(conn), childmsg[0], conn_in, &conn_in_arg);
+	helper_conn = io_new_conn(tal_parent(conn), childmsg[0],
+				  conn_in, &conn_in_arg);
+
+	/* The slot lives as long as this conn: through the handshake and,
+	 * if that succeeds, as peer->to_peer until the peer is freed. */
+	if (helper_conn) {
+		daemon->num_websocket_helpers++;
+		tal_add_destructor2(helper_conn, destroy_websocket_conn, daemon);
+	}
 
 	/* Abandon original (doesn't close since child has dup'd fd) */
 	return io_close(conn);
@@ -2586,6 +2616,7 @@ int main(int argc, char *argv[])
 	daemon->gossmap_raw = NULL;
 	daemon->shutting_down = false;
 	daemon->max_connect_in_flight = 10;
+	daemon->num_websocket_helpers = 0;
 	daemon->dev_suppress_gossip = false;
 	daemon->custom_msgs = NULL;
 	daemon->dev_exhausted_fds = false;

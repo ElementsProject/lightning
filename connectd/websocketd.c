@@ -12,6 +12,11 @@
 #include <common/setup.h>
 #include <common/utils.h>
 #include <connectd/sha1.h>
+#include <errno.h>
+#include <unistd.h>
+
+/* Max seconds to write one (<= 64k) frame to the client. */
+#define WS_WRITE_TIMEOUT 60
 
 /*
       0                   1                   2                   3
@@ -227,12 +232,56 @@ static void lightningd_to_websocket(int lightningfd, int wsfd)
 		off = 2;
 		len += 2;
 	}
+
+	alarm(WS_WRITE_TIMEOUT);
 	if (!write_all(wsfd, buf + off, len))
 		exit(0);
+	alarm(0);
+}
+
+/* wait until wsfd is readable */
+static void wait_for_ws(int wsfd, int lightningfd)
+{
+	struct pollfd pfds[2];
+
+	pfds[0].fd = wsfd;
+	pfds[0].events = POLLIN;
+	pfds[1].fd = lightningfd;
+	pfds[1].events = POLLIN;
+
+	for (;;) {
+		if (poll(pfds, 2, -1) < 0) {
+			if (errno == EINTR)
+				continue;
+			exit(1);
+		}
+		if (pfds[1].revents)
+			lightningd_to_websocket(lightningfd, wsfd);
+		if (pfds[0].revents)
+			return;
+	}
+}
+
+/* Like read_all(), but gives up if lightningfd hangs up. */
+static void ws_read_all(int wsfd, int lightningfd, void *data, size_t len)
+{
+	u8 *p = data;
+
+	while (len) {
+		ssize_t r;
+
+		wait_for_ws(wsfd, lightningfd);
+		r = read(wsfd, p, len);
+		if (r <= 0)
+			exit(0);
+		p += r;
+		len -= r;
+	}
 }
 
 /* Returns payload size, sets inmask, is_binframe */
-static size_t read_payload_header(int fd, u8 inmask[4], bool *is_binframe)
+static size_t read_payload_header(int fd, int lightningfd,
+				  u8 inmask[4], bool *is_binframe)
 {
 	/* Worst case header. */
 	u8 frame_hdr[20];
@@ -240,8 +289,7 @@ static size_t read_payload_header(int fd, u8 inmask[4], bool *is_binframe)
 	size_t hdrsize = 2, len;
 
 	/* First two bytes define hdr size. */
-	if (!read_all(fd, frame_hdr, 2))
-		exit(0);
+	ws_read_all(fd, lightningfd, frame_hdr, 2);
 
 	/* RFC-6455:
 	 *  %x2 denotes a binary frame
@@ -259,8 +307,8 @@ static size_t read_payload_header(int fd, u8 inmask[4], bool *is_binframe)
 		hdrsize += 4;
 
 	/* Read rest of hdr if necessary */
-	if (hdrsize > 2 && !read_all(fd, frame_hdr + 2, hdrsize - 2))
-		exit(0);
+	if (hdrsize > 2)
+		ws_read_all(fd, lightningfd, frame_hdr + 2, hdrsize - 2);
 
 	if (len == 126) {
 		be16 be16len;
@@ -293,7 +341,7 @@ static void websocket_to_lightningd(int wsfd, int lightningfd)
 	u8 inmask[4];
 	bool is_binframe;
 
-	len = read_payload_header(wsfd, inmask, &is_binframe);
+	len = read_payload_header(wsfd, lightningfd, inmask, &is_binframe);
 	while (len > 0) {
 		u8 buf[65536];
 		int rlen = len;
@@ -301,6 +349,7 @@ static void websocket_to_lightningd(int wsfd, int lightningfd)
 		if (rlen > sizeof(buf))
 			rlen = sizeof(buf);
 
+		wait_for_ws(wsfd, lightningfd);
 		rlen = read(wsfd, buf, rlen);
 		if (rlen <= 0)
 			exit(0);
@@ -315,8 +364,6 @@ static void websocket_to_lightningd(int wsfd, int lightningfd)
 /* stdin goes to the client, stdout goes to lightningd */
 int main(int argc, char *argv[])
 {
-	struct pollfd pfds[2];
-
 	common_setup(argv[0]);
 
 	if (argc != 1)
@@ -326,19 +373,11 @@ int main(int argc, char *argv[])
 	io_fd_block(STDIN_FILENO, true);
 	http_upgrade(STDIN_FILENO);
 
-	pfds[0].fd = STDIN_FILENO;
-	pfds[0].events = POLLIN;
-	pfds[1].fd = STDOUT_FILENO;
-	pfds[1].events = POLLIN;
-
-	for (;;) {
-		poll(pfds, 2, -1);
-
-		if (pfds[1].revents & POLLIN)
-			lightningd_to_websocket(STDOUT_FILENO, STDIN_FILENO);
-		if (pfds[0].revents & POLLIN)
-			websocket_to_lightningd(STDIN_FILENO, STDOUT_FILENO);
-	}
+	/* Every read from the client goes through wait_for_ws(), which
+	 * forwards traffic from lightningd meanwhile and exits once
+	 * lightningd hangs up (. */
+	for (;;)
+		websocket_to_lightningd(STDIN_FILENO, STDOUT_FILENO);
 
 	common_shutdown();
 	exit(0);

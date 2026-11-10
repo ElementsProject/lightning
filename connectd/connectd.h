@@ -365,6 +365,9 @@ struct daemon {
 	/* Subdaemon to proxy websocket requests. */
 	char *websocket_helper;
 
+	/* How many websocket helper processes are alive (one per connection). */
+	size_t num_websocket_helpers;
+
 	/* If non-zero, port to listen for websocket connections. */
 	u16 websocket_port;
 
