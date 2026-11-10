@@ -1258,9 +1258,17 @@ void channel_gossip_channel_reestablished(struct channel *channel,
 	case CGOSSIP_CHANNEL_UNANNOUNCED_DYING:
 	case CGOSSIP_CHANNEL_ANNOUNCED_DYING:
 	case CGOSSIP_CHANNEL_ANNOUNCED_DEAD:
-	case CGOSSIP_ANNOUNCED:
 	case CGOSSIP_WAITING_FOR_USABLE:
 	case CGOSSIP_PRIVATE_WAITING_FOR_USABLE:
+		check_channel_gossip(channel);
+		return;
+	case CGOSSIP_ANNOUNCED:
+		/* Re-enable if we previously disabled it while disconnected. */
+		if (update_channel_update(channel,
+					  channel_should_enable(channel, true)))
+			broadcast_new_gossip(channel->peer->ld,
+					     channel->channel_gossip->cupdate,
+					     NULL, "channel update");
 		check_channel_gossip(channel);
 		return;
 	case CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS:
@@ -1280,6 +1288,22 @@ void channel_gossip_channel_disconnect(struct channel *channel)
 {
 	channel->stable_conn_timer = tal_free(channel->stable_conn_timer);
 	channel->reestablished = false;
+}
+
+void channel_gossip_disable_if_disconnected(struct channel *channel)
+{
+	struct channel_gossip *cg = channel->channel_gossip;
+	struct lightningd *ld = channel->peer->ld;
+
+	if (!cg || cg->state != CGOSSIP_ANNOUNCED)
+		return;
+
+	if (!ld->gossip || ld->state == LD_STATE_SHUTDOWN)
+		return;
+
+	if (update_channel_update(channel, channel_should_enable(channel, false)))
+		broadcast_new_gossip(ld, cg->cupdate, NULL, "channel update");
+	check_channel_gossip(channel);
 }
 
 /* We *could* send channel_updates for private channels, or
@@ -1305,12 +1329,7 @@ const u8 *channel_gossip_update_for_error(const tal_t *ctx,
 		return cg->cupdate;
 	case CGOSSIP_ANNOUNCED:
 		/* At this point we actually disable disconnected peers. */
-		if (update_channel_update(channel, channel_should_enable(channel, false))) {
-			broadcast_new_gossip(channel->peer->ld,
-					     cg->cupdate, NULL,
-					     "channel update");
-		}
-		check_channel_gossip(channel);
+		channel_gossip_disable_if_disconnected(channel);
 		return cg->cupdate;
 	}
 	fatal("Bad channel_gossip_state %u", cg->state);

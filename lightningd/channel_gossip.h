@@ -54,6 +54,9 @@ void channel_gossip_set_remote_update(struct lightningd *ld,
 				      const struct peer_update *update TAKES,
 				      const struct node_id *source);
 
+/* Disable announced channel in gossip if peer is disconnected. */
+void channel_gossip_disable_if_disconnected(struct channel *channel);
+
 /* Get channel_update to send in an error onion reply (can give NULL!) */
 const u8 *channel_gossip_update_for_error(const tal_t *ctx,
 					  struct channel *channel);
