@@ -259,7 +259,7 @@ send_onion_reply(struct command *cmd,
 
 	return establish_onion_path(cmd, get_gossmap(cmd->plugin),
 				    &od->id, &onion_reply->reply_path->first_node_id.pubkey,
-				    od->disable_connect,
+				    true, /* if there's no onion message route, we simply don't reply */
 				    send_onion_reply_after_established,
 				    send_onion_reply_not_established,
 				    onion_reply);
