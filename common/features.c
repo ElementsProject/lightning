@@ -535,14 +535,9 @@ u8 *featurebits_or(const tal_t *ctx, const u8 *f1 TAKES, const u8 *f2 TAKES)
 	return result;
 }
 
-void featurebits_unset(u8 **ptr, size_t bit)
+void featurebits_unset(u8 **ptr, u32 bit)
 {
-	size_t len = tal_count(*ptr);
-	if (bit / 8 >= len)
-		return;
-
-	(*ptr)[len - 1 - bit / 8] &= (0 << (bit % 8));
-
+	clear_feature_bit(*ptr, bit);
 	trim_features(ptr);
 }
 
