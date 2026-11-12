@@ -1346,6 +1346,15 @@ static void update_knowledge_from_error(struct command *aux_cmd,
 		 * aren't onion_wire types at all (a one-byte reply gives -1).
 		 * No default: above, so the compiler flags a new type. */
 
+		/* A self-payment has no hops, so there is no channel to
+		 * blame. */
+		if (tal_count(attempt->hops) == 0) {
+			payment_give_up(aux_cmd, attempt->payment,
+					PAY_DESTINATION_PERM_FAIL,
+					"Self-payment failed: %s",
+					errmsg);
+			return;
+		}
 		/* Blame hop *leading to* final node */
 		index--;
 		add_result_summary(
