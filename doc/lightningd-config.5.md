@@ -864,8 +864,9 @@ features.
 
 * **fetchinvoice-noconnect**
 
-  Specifying this prevents `fetchinvoice`, `sendinvoice` and replying
-to invoice request from trying to connect directly to the offering node as a last resort.
+  Specifying this prevents `fetchinvoice` and `sendinvoice` from trying
+to connect directly to the offering node as a last resort. Replies to
+incoming onion messages never connect directly.
 
 * **experimental-shutdown-wrong-funding**
 
