@@ -30,6 +30,8 @@ struct cond_info {
 	struct timeabs now;
 	const jsmntok_t *params;
 	STRMAP(const jsmntok_t *) cached_params;
+	/* A parameter name contains a JSON escape */
+	bool escaped_pname;
 };
 
 /* This is lightningd->runes */
@@ -893,6 +895,10 @@ static const char *check_condition(const tal_t *ctx,
 							 cinfo->buf + t->start);
 				size_t off = strlen("pname");
 
+				if (memchr(cinfo->buf + t->start, '\\',
+					   t->end - t->start))
+					cinfo->escaped_pname = true;
+
 				/* First, add version with underscores intact. */
 				cache_param(cinfo, tal_strdup(tmpctx, pmemname), t+1);
 
@@ -912,6 +918,10 @@ static const char *check_condition(const tal_t *ctx,
 			}
 		}
 	}
+
+	/* Commands unescape parameter names, so we can't match an escaped one: refuse it */
+	if (cinfo->escaped_pname)
+		return tal_fmt(ctx, "%s: parameter names cannot contain escapes", alt->fieldname);
 
 	/* This references into the (cached) params array */
 	if (strstarts(alt->fieldname, "pinv"))
@@ -933,6 +943,14 @@ static const char *check_condition(const tal_t *ctx,
 
 		/* Otherwise, treat it as a string (< and > will fail with
 		 * "is not an integer field") */
+	} else if (ptok->type == JSMN_STRING) {
+		/* Compare what the command will see, "a\/b" is "a/b" */
+		const char *str = json_escape_unescape_len(tmpctx,
+							   cinfo->buf + ptok->start,
+							   ptok->end - ptok->start);
+		if (!str)
+			return tal_fmt(ctx, "%s: cannot check value with unicode escape", alt->fieldname);
+		return rune_alt_single_str(ctx, alt, str, strlen(str));
 	}
 	return rune_alt_single_str(ctx, alt,
 				   cinfo->buf + ptok->start,
@@ -1040,6 +1058,7 @@ static struct command_result *json_checkrune(struct command *cmd,
 	cinfo.params = methodparams;
 	cinfo.now = clock_time();
 	strmap_init(&cinfo.cached_params);
+	cinfo.escaped_pname = false;
 
 	err = rune_is_ours(cmd->ld, ras->rune);
 	if (err) {
