@@ -282,30 +282,8 @@ static struct command_result *execute_command(struct command *cmd,
 						 cinfo->cmdid_prefix,
 						 cmd_done, cinfo->incoming);
 	if (cinfo->params) {
-		size_t i;
-		const jsmntok_t *t;
-
-		/* FIXME: This is ugly! */
-		if (cinfo->params->type == JSMN_OBJECT) {
-			json_object_start(req->js, "params");
-			json_for_each_obj(i, t, cinfo->params) {
-				json_add_jsonstr(req->js,
-						 json_strdup(tmpctx, cinfo->buf, t),
-						 json_tok_full(cinfo->buf, t+1),
-						 json_tok_full_len(t+1));
-			}
-			json_object_end(req->js);
-		} else {
-			assert(cinfo->params->type == JSMN_ARRAY);
-			json_array_start(req->js, "params");
-			json_for_each_arr(i, t, cinfo->params) {
-				json_add_jsonstr(req->js,
-						 NULL,
-						 json_tok_full(cinfo->buf, t),
-						 json_tok_full_len(t));
-			}
-			json_array_end(req->js);
-		}
+		/* Copy as-is - keys may contain escapes, which checkrune saw */
+		json_add_tok(req->js, "params", cinfo->params, cinfo->buf);
 	} else {
 		json_object_start(req->js, "params");
 		json_object_end(req->js);
