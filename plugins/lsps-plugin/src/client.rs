@@ -289,11 +289,15 @@ async fn on_lsps_lsps2_approve(
         key: vec!["lsps".to_string(), "client".to_string(), req.lsp_id.clone()],
     };
     let _ds_res = cln_client.call_typed(&ds_req).await?;
+    let inv_rec = InvoiceDatastoreRecord {
+        lsp_id: req.lsp_id,
+        opening_fee_params: req.opening_fee_params,
+    };
     let ds_req = DatastoreRequest {
         generation: None,
         hex: None,
         mode: Some(DatastoreMode::CREATE_OR_REPLACE),
-        string: Some(req.lsp_id),
+        string: Some(serde_json::to_string(&inv_rec)?),
         key: vec!["lsps".to_string(), "invoice".to_string(), req.payment_hash],
     };
     let _ds_res = cln_client.call_typed(&ds_req).await?;
@@ -525,6 +529,7 @@ async fn on_lsps_lsps2_invoice(
         jit_channel_scid: ShortChannelId::from(buy_res.jit_channel_scid.to_u64()),
         payment_hash: public_inv.payment_hash.to_string(),
         client_trusts_lsp: Some(buy_res.client_trusts_lsp),
+        opening_fee_params: Some(selected_params),
     };
     let _: serde_json::Value = cln_client.call_raw("lsps-lsps2-approve", &appr_req).await?;
 
@@ -607,7 +612,7 @@ async fn on_htlc_accepted(
     );
 
     // If we don't know about this payment it's not an LSP payment, continue.
-    some_or_continue!(lsp_data.datastore.first());
+    let inv_rec = some_or_continue!(lsp_data.datastore.first());
 
     let extra_fee_msat = req
         .htlc
@@ -624,15 +629,6 @@ async fn on_htlc_accepted(
         onion_amt.msat(),
         extra_fee_msat
     );
-
-    if htlc_amt.msat() + extra_fee_msat != onion_amt.msat() {
-        warn!(
-            "amounts don't match (htlc_amt + extra_fee) = {} != onion_amt = {}",
-            (htlc_amt.msat() + extra_fee_msat),
-            onion_amt.msat()
-        );
-        // FIXME: If we are strict, we should reject the htlc here.
-    }
 
     let inv_res = ok_or_continue!(
         cln_client
@@ -655,7 +651,38 @@ async fn on_htlc_accepted(
         hex::encode(&req.htlc.payment_hash)
     );
 
-    let total_amt = invoice.amount_msat.unwrap_or(htlc_amt).msat();
+    let opening_fee_params = inv_rec
+        .string
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<InvoiceDatastoreRecord>(s).ok())
+        .and_then(|rec| rec.opening_fee_params);
+
+    let total_amt = match check_jit_htlc(
+        htlc_amt.msat(),
+        extra_fee_msat,
+        onion_amt.msat(),
+        req.onion.total_msat.map(|a| a.msat()),
+        invoice.amount_msat.map(|a| a.msat()),
+        opening_fee_params.as_ref(),
+    ) {
+        Ok(total_amt) => total_amt,
+        Err(e) => {
+            warn!(
+                "Rejecting jit-channel htlc with payment_hash={}: {}",
+                hex::encode(&req.htlc.payment_hash),
+                e
+            );
+            return Ok(serde_json::to_value(HtlcAcceptedResponse::fail(
+                Some(incorrect_or_unknown_payment_details(
+                    htlc_amt.msat(),
+                    req.htlc
+                        .cltv_expiry
+                        .saturating_sub(u32::from(req.htlc.cltv_expiry_relative)),
+                )),
+                None,
+            ))?);
+        }
+    };
 
     let mut payload = req.onion.payload.clone();
     payload.set_tu64(TLV_FORWARD_AMT, htlc_amt.msat());
@@ -681,6 +708,64 @@ async fn on_htlc_accepted(
         None,
     ))?;
     Ok(value)
+}
+
+fn check_jit_htlc(
+    htlc_msat: u64,
+    extra_fee_msat: u64,
+    onion_msat: u64,
+    onion_total_msat: Option<u64>,
+    invoice_msat: Option<u64>,
+    opening_fee_params: Option<&OpeningFeeParams>,
+) -> Result<u64, anyhow::Error> {
+    if htlc_msat.checked_add(extra_fee_msat) != Some(onion_msat) {
+        bail!(
+            "htlc_amt {}msat + extra_fee {}msat does not match onion_amt {}msat",
+            htlc_msat,
+            extra_fee_msat,
+            onion_msat
+        );
+    }
+
+    if let Some(invoice_msat) = invoice_msat {
+        return Ok(invoice_msat);
+    }
+
+    if onion_total_msat != Some(onion_msat) {
+        bail!(
+            "multi-part payment to a variable-amount invoice: onion_amt {}msat, total_msat {:?}",
+            onion_msat,
+            onion_total_msat
+        );
+    }
+
+    let params = opening_fee_params
+        .ok_or_else(|| anyhow!("no opening_fee_params recorded for variable-amount invoice"))?;
+    let opening_fee_msat = compute_opening_fee(
+        onion_msat,
+        params.min_fee_msat.msat(),
+        params.proportional.ppm() as u64,
+    )
+    .ok_or_else(|| anyhow!("opening fee for {}msat overflowed", onion_msat))?;
+    if extra_fee_msat > opening_fee_msat {
+        bail!(
+            "extra_fee {}msat exceeds the agreed opening fee {}msat",
+            extra_fee_msat,
+            opening_fee_msat
+        );
+    }
+
+    Ok(htlc_msat)
+}
+
+fn incorrect_or_unknown_payment_details(htlc_msat: u64, blockheight: u32) -> String {
+    const INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS: u16 = 0x4000 | 15;
+
+    let mut msg = Vec::with_capacity(14);
+    msg.extend(INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS.to_be_bytes());
+    msg.extend(htlc_msat.to_be_bytes());
+    msg.extend(blockheight.to_be_bytes());
+    hex::encode(msg)
 }
 
 /// Allows `zero_conf` channels to the client if the LSP is on the allowlist.
@@ -933,12 +1018,22 @@ struct ClnRpcLsps2Approve {
     payment_hash: String,
     #[serde(default)]
     client_trusts_lsp: Option<bool>,
+    /// The params the jit channel was bought with. Required to accept a payment to a variable-amount invoice
+    #[serde(default)]
+    opening_fee_params: Option<OpeningFeeParams>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DatastoreRecord {
     jit_channel_scid: ShortChannelId,
     client_trusts_lsp: bool,
+}
+
+/// Stored under 'lsps/invoice/<payment_hash>' for approved jit-channel invoices
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct InvoiceDatastoreRecord {
+    lsp_id: String,
+    opening_fee_params: Option<OpeningFeeParams>,
 }
 
 #[cfg(test)]
