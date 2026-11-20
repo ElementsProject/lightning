@@ -173,6 +173,7 @@ void json_add_unsaved_channel(struct command *cmd,
 }
 
 struct rbf_channel_payload {
+	struct lightningd *ld;
 	struct subd *dualopend;
 	struct channel *channel;
 	struct node_id peer_id;
@@ -248,6 +249,7 @@ static void rbf_channel_hook_serialize(struct rbf_channel_payload *payload,
   -> partially_signed_psbt
 */
 struct openchannel2_payload {
+	struct lightningd *ld;
 	struct subd *dualopend;
 	struct channel *channel;
 	struct node_id peer_id;
@@ -532,8 +534,12 @@ static void rbf_channel_hook_cb(struct rbf_channel_payload *payload STEALS)
 
 	tal_steal(tmpctx, payload);
 
-	if (!dualopend)
+	/* Our daemon died, so the attempt is over: let plugins
+	 * (funder) release whatever they reserved for it. */
+	if (!dualopend) {
+		notify_channel_open_failed(payload->ld, &payload->channel_id);
 		return;
+	}
 
 	tal_del_destructor2(dualopend, rbf_channel_remove_dualopend, payload);
 
@@ -706,9 +712,12 @@ openchannel2_hook_cb(struct openchannel2_payload *payload STEALS)
 	u32 *our_shutdown_script_wallet_index;
 	u8 *msg;
 
-	/* Our daemon died! */
-	if (!dualopend)
+	/* Our daemon died, so the attempt is over: let plugins
+	 * (funder) release whatever they reserved for it. */
+	if (!dualopend) {
+		notify_channel_open_failed(payload->ld, &payload->channel_id);
 		return;
+	}
 
 	/* Free payload regardless of what happens next */
 	tal_steal(tmpctx, payload);
@@ -2222,6 +2231,7 @@ static void rbf_got_offer(struct subd *dualopend, const u8 *msg)
 	channel = dualopend->channel;
 
 	payload = tal(dualopend, struct rbf_channel_payload);
+	payload->ld = dualopend->ld;
 	payload->dualopend = dualopend;
 	payload->channel = channel;
 
@@ -2306,6 +2316,7 @@ static void accepter_got_offer(struct subd *dualopend,
 	}
 
 	payload = tal(dualopend, struct openchannel2_payload);
+	payload->ld = dualopend->ld;
 	payload->dualopend = dualopend;
 	payload->channel = channel;
 	payload->psbt = NULL;

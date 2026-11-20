@@ -470,6 +470,7 @@ psbt_funded(struct command *cmd,
 	struct wally_psbt *psbt;
 	struct json_stream *response;
 	struct amount_msat our_funding_msat;
+	struct pending_open *stale;
 
 	const char *err;
 
@@ -486,6 +487,14 @@ psbt_funded(struct command *cmd,
 	 * can easily identify them for `signpsbt` later */
 	for (size_t i = 0; i < psbt->num_inputs; i++)
 		psbt_input_mark_ours(psbt, &psbt->inputs[i]);
+
+	stale = find_channel_pending_open(&info->cid);
+	if (stale) {
+		plugin_log(cmd->plugin, LOG_UNUSUAL,
+			   "Replacing stale funding attempt for channel %s",
+			   fmt_channel_id(tmpctx, &info->cid));
+		unreserve_psbt(cmd, stale);
+	}
 
 	new_channel_open(cmd->plugin, cmd->plugin,
 			 info->id, info->cid, psbt);
