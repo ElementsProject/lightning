@@ -342,9 +342,12 @@ def start_channels(connections):
         fc = src.rpc.fundchannel(dst.info["id"], fundamount, announce=True)
         txids.append(fc["txid"])
         channel_ids.append(fc['channel_id'])
-
-    # Confirm all channels
-    bitcoind.generate_block(1, wait_for_mempool=txids)
+        # Confirm each one: a peer only accepts a few unconfirmed channels
+        # opened to it at once, so wait until it has seen this one confirm.
+        bitcoind.generate_block(1, wait_for_mempool=fc["txid"])
+        wait_for(lambda: [c.get('short_channel_id') is not None
+                          for c in dst.rpc.listpeerchannels(src.info["id"])['channels']
+                          if c['channel_id'] == fc['channel_id']] == [True])
     scids = []
     for conn, channel_id in zip(connections, channel_ids):
         src = conn[0]
