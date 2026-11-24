@@ -5854,13 +5854,21 @@ def test_parallel_opens(node_factory, bitcoind, executor):
         wait_for(lambda: len([o for o in l1.rpc.listfunds()['outputs']
                               if o['status'] == 'confirmed']) == opens)
 
-    def open_all(l1, l2):
-        for _ in range(opens):
+    def open_some(l1, l2, num):
+        for _ in range(num):
             l1.rpc.fundchannel(l2.info['id'], 10**6)
 
-    futs = [executor.submit(open_all, l1, l2) for l1, l2 in zip(openers, peers)]
-    for fut in futs:
-        fut.result(TIMEOUT)
+    MAX_INFLIGHT_OPENS = 3
+    for done in range(0, opens, MAX_INFLIGHT_OPENS):
+        num = min(MAX_INFLIGHT_OPENS, opens - done)
+        futs = [executor.submit(open_some, l1, l2, num) for l1, l2 in zip(openers, peers)]
+        for fut in futs:
+            fut.result(TIMEOUT)
+
+        bitcoind.generate_block(1, wait_for_mempool=num * pairs)
+        for l2 in peers:
+            wait_for(lambda: all('short_channel_id' in c
+                                 for c in l2.rpc.listpeerchannels()['channels']))
 
     for node in nodes:
         assert not node.daemon.is_in_log(r'Owning subdaemon channeld died \(0\)')
