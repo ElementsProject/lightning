@@ -552,10 +552,17 @@ impl FromStr for ShortChannelIdDir {
                 "Malformed short_channel_id_dir: element count mismatch"
             ));
         }
+        let direction = dir_s.parse::<u32>()?;
+        if direction > 1 {
+            return Err(anyhow!(
+                "Malformed short_channel_id_dir: direction {} out of range",
+                direction
+            ));
+        }
 
         Ok(ShortChannelIdDir {
             short_channel_id: ShortChannelId::from_str(scid_s)?,
-            direction: dir_s.parse::<u32>()?,
+            direction,
         })
     }
 }
@@ -821,31 +828,32 @@ impl Display for ChannelTypeName {
     }
 }
 
-impl From<i32> for HtlcState {
-    fn from(value: i32) -> Self {
-        match value {
-            0 => HtlcState::SENT_ADD_HTLC,
-            1 => HtlcState::SENT_ADD_COMMIT,
-            2 => HtlcState::RCVD_ADD_REVOCATION,
-            3 => HtlcState::RCVD_ADD_ACK_COMMIT,
-            4 => HtlcState::SENT_ADD_ACK_REVOCATION,
-            5 => HtlcState::RCVD_ADD_ACK_REVOCATION,
-            6 => HtlcState::RCVD_REMOVE_HTLC,
-            7 => HtlcState::RCVD_REMOVE_COMMIT,
-            8 => HtlcState::SENT_REMOVE_REVOCATION,
-            9 => HtlcState::SENT_REMOVE_ACK_COMMIT,
-            10 => HtlcState::RCVD_REMOVE_ACK_REVOCATION,
-            11 => HtlcState::RCVD_ADD_HTLC,
-            12 => HtlcState::RCVD_ADD_COMMIT,
-            13 => HtlcState::SENT_ADD_REVOCATION,
-            14 => HtlcState::SENT_ADD_ACK_COMMIT,
-            15 => HtlcState::SENT_REMOVE_HTLC,
-            16 => HtlcState::SENT_REMOVE_COMMIT,
-            17 => HtlcState::RCVD_REMOVE_REVOCATION,
-            18 => HtlcState::RCVD_REMOVE_ACK_COMMIT,
-            19 => HtlcState::SENT_REMOVE_ACK_REVOCATION,
+impl TryFrom<i32> for HtlcState {
+    type Error = crate::Error;
 
-            n => panic!("Unmapped HtlcState variant: {}", n),
+    fn try_from(value: i32) -> std::result::Result<Self, Self::Error> {
+        match value {
+            0 => Ok(HtlcState::SENT_ADD_HTLC),
+            1 => Ok(HtlcState::SENT_ADD_COMMIT),
+            2 => Ok(HtlcState::RCVD_ADD_REVOCATION),
+            3 => Ok(HtlcState::RCVD_ADD_ACK_COMMIT),
+            4 => Ok(HtlcState::SENT_ADD_ACK_REVOCATION),
+            5 => Ok(HtlcState::RCVD_ADD_ACK_REVOCATION),
+            6 => Ok(HtlcState::RCVD_REMOVE_HTLC),
+            7 => Ok(HtlcState::RCVD_REMOVE_COMMIT),
+            8 => Ok(HtlcState::SENT_REMOVE_REVOCATION),
+            9 => Ok(HtlcState::SENT_REMOVE_ACK_COMMIT),
+            10 => Ok(HtlcState::RCVD_REMOVE_ACK_REVOCATION),
+            11 => Ok(HtlcState::RCVD_ADD_HTLC),
+            12 => Ok(HtlcState::RCVD_ADD_COMMIT),
+            13 => Ok(HtlcState::SENT_ADD_REVOCATION),
+            14 => Ok(HtlcState::SENT_ADD_ACK_COMMIT),
+            15 => Ok(HtlcState::SENT_REMOVE_HTLC),
+            16 => Ok(HtlcState::SENT_REMOVE_COMMIT),
+            17 => Ok(HtlcState::RCVD_REMOVE_REVOCATION),
+            18 => Ok(HtlcState::RCVD_REMOVE_ACK_COMMIT),
+            19 => Ok(HtlcState::SENT_REMOVE_ACK_REVOCATION),
+            n => Err(anyhow!("Unmapped HtlcState variant: {}", n)),
         }
     }
 }
@@ -1075,6 +1083,31 @@ mod test {
         ] {
             assert!(ShortChannelId::from_str(bad).is_err(), "{} parsed", bad);
         }
+    }
+
+    #[test]
+    fn test_short_channel_id_dir_from_str() {
+        let d0 = ShortChannelIdDir::from_str("1x2x3/0").unwrap();
+        assert_eq!(d0.short_channel_id.to_string(), "1x2x3");
+        assert_eq!(d0.direction, 0);
+
+        let d1 = ShortChannelIdDir::from_str("1x2x3/1").unwrap();
+        assert_eq!(d1.direction, 1);
+
+        for bad in ["1x2x3", "1x2x3/2", "1x2x3/-1", "1x2x3/0/1", "1x2x3/a"] {
+            assert!(ShortChannelIdDir::from_str(bad).is_err(), "{} parsed", bad);
+        }
+    }
+
+    #[test]
+    fn test_htlc_state_try_from_i32() {
+        assert_eq!(HtlcState::try_from(0).unwrap(), HtlcState::SENT_ADD_HTLC);
+        assert_eq!(
+            HtlcState::try_from(19).unwrap(),
+            HtlcState::SENT_REMOVE_ACK_REVOCATION
+        );
+        assert!(HtlcState::try_from(-1).is_err());
+        assert!(HtlcState::try_from(20).is_err());
     }
 
     #[test]
