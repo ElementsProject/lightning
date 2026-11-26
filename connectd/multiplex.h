@@ -6,6 +6,7 @@
 #include <common/msg_queue.h>
 #include <common/node_id.h>
 
+struct channel_id;
 struct peer;
 struct io_conn;
 struct feature_set;
@@ -36,6 +37,10 @@ void set_custommsgs(struct daemon *daemon, const u8 *msg);
 
 /* Lightningd wants to talk to you. */
 void peer_connect_subd(struct daemon *daemon, const u8 *msg, int fd);
+
+/* Free any subd for this channel_id which lightningd never connected */
+void drop_unclaimed_subd(struct peer *peer,
+			 const struct channel_id *channel_id);
 
 /* Disconnect peer: give outgoing msgs time to drain though. */
 void disconnect_peer(struct peer *peer);
