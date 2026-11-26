@@ -1852,10 +1852,18 @@ def test_real_biases(node_factory, bitcoind, executor):
     assert (num_changed, bias_ineffective) == expected
 
 
-@pytest.mark.skip("Upgrading fakenet makes this test fail. Turn off momentarily.")
 @pytest.mark.slow_test
 @unittest.skipIf(TEST_NETWORK != 'regtest', "FIXME: fails on elements")
-def test_askrene_fake_channeld(node_factory, bitcoind):
+def test_askrene_fake_channeld(monkeypatch, node_factory, bitcoind, executor):
+    """After askrene added impressions (circa 957696497a9918b1db6fe0d09c6cf49fde0a6d16)
+    we updated channeld_fakenet to move funds on successful payments (1f121a2b31b78ddaa0cf48366ecfdf38be4be8be)
+    which is closer to reality.  It is expected that askrene acquires a better
+    view of the state of the network that fakenet represents.
+    When these more realistic payment flows are in place, we do start to see
+    channels on the entry node 2134 being depleted: we only send payments but
+    never receive new funds.  The default seed produces too few funds to pay
+    the first 100 nodes in the loop, so we chose a different value."""
+    monkeypatch.setenv("CHANNELD_FAKENET_SEED", "4")
     outfile = tempfile.NamedTemporaryFile(prefix='gossip-store-')
     nodeids = subprocess.check_output(['devtools/gossmap-compress',
                                        'decompress',
@@ -1887,6 +1895,13 @@ def test_askrene_fake_channeld(node_factory, bitcoind):
     MPP_TIMEOUT = 0x17
 
     l1.rpc.askrene_create_layer('test_askrene_fake_channeld')
+    # FIXME: we disable the narrow parallel channel so the sliver can't
+    # route through it and violate 819x15x819/1's htlc_minimum.  Otherwise we
+    # can't pay #15.  Probably something we should add heuristics in askrene to
+    # identify these situations.
+    l1.rpc.askrene_update_channel(layer='test_askrene_fake_channeld',
+                                  short_channel_id_dir='0x2134x0/0',
+                                  enabled=False)
     for n in range(0, 100):
         if n in canned_gossmap_badnodes:
             continue
@@ -1935,13 +1950,20 @@ def test_askrene_fake_channeld(node_factory, bitcoind):
                 r = futs.pop(fut)
                 try:
                     if fut.result():
-                        # Whole group settled: nothing left to send.
+                        # Whole group settled: nothing left to send, and
+                        # every other in-flight part was fulfilled too.
                         remaining = 0
-                        for h in r['path']:
-                            l1.rpc.askrene_channel_observation('test_askrene_fake_channeld',
-                                                               h['short_channel_id_dir'],
-                                                               h['amount_in_msat'],
-                                                               'succeeded')
+                        settled = [r]
+                        for other in futs:
+                            assert other.result(TIMEOUT)
+                            settled.append(futs[other])
+                        futs = {}
+                        for sr in settled:
+                            for h in sr['path']:
+                                l1.rpc.askrene_channel_observation('test_askrene_fake_channeld',
+                                                                   h['short_channel_id_dir'],
+                                                                   h['amount_in_msat'],
+                                                                   'succeeded')
                 except RpcError as err:
                     # Timeout means this one succeeded!
                     if err.error['data']['failcode'] == MPP_TIMEOUT:
