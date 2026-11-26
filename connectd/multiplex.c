@@ -1498,6 +1498,34 @@ static struct subd *new_subd(struct peer *peer,
 	return subd;
 }
 
+void drop_unclaimed_subd(struct peer *peer,
+			 const struct channel_id *channel_id)
+{
+	for (size_t i = 0; i < tal_count(peer->subds); i++) {
+		struct subd *subd = peer->subds[i];
+
+		/* Connected subds go away when their conn closes */
+		if (subd->conn)
+			continue;
+
+		if (!channel_id_eq(&subd->channel_id, channel_id)
+		    && !(subd->temporary_channel_id
+			 && channel_id_eq(subd->temporary_channel_id,
+					  channel_id)))
+			continue;
+
+		status_peer_debug(&peer->id,
+				  "Dropping unclaimed subd for %s",
+				  fmt_channel_id(tmpctx, channel_id));
+		tal_arr_remove(&peer->subds, i);
+		tal_free(subd);
+		i--;
+	}
+
+	/* We may have been waiting for that subd to take a message */
+	io_wake(&peer->peer_in);
+}
+
 static struct io_plan *close_peer_dev_disconnect(struct io_conn *peer_conn,
 						 struct peer *peer)
 {

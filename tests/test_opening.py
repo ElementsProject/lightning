@@ -3773,9 +3773,7 @@ def test_openchannel2_inflight_limit(node_factory, bitcoind):
             break
     assert rejected, "over-cap open_channel2 was not rejected"
 
-    # And we hang up on them: connectd has already allocated a subd for the
-    # rejected temporary channel id, and dropping the connection is the only
-    # way to reclaim it.
+    # And we hang up on them
     with pytest.raises(ConnectionError):
         for _ in range(50):
             lconn.read_message()

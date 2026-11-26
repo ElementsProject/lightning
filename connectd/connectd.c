@@ -2152,8 +2152,17 @@ static void peer_send_msg(struct io_conn *conn,
 	/* This can happen if peer hung up on us (or wrong counter
 	 * if it reconnected). */
 	peer = peer_htable_get(daemon->peers, &id);
-	if (peer && peer->counter == counter)
-		inject_peer_msg(peer, take(sendmsg));
+	if (!peer || peer->counter != counter)
+		return;
+
+	if (fromwire_peektype(sendmsg) == WIRE_ERROR
+	    || fromwire_peektype(sendmsg) == WIRE_WARNING) {
+		struct channel_id channel_id;
+		if (extract_channel_id(sendmsg, &channel_id))
+			drop_unclaimed_subd(peer, &channel_id);
+	}
+
+	inject_peer_msg(peer, take(sendmsg));
 }
 
 /* lightningd tells us about a new short_channel_id for a peer. */
