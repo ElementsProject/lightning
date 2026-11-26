@@ -25,7 +25,6 @@
 #include <backtrace.h>
 #include <ccan/array_size/array_size.h>
 #include <ccan/cast/cast.h>
-#include <ccan/crypto/siphash24/siphash24.h>
 #include <ccan/htable/htable.h>
 #include <ccan/intmap/intmap.h>
 #include <ccan/list/list.h>
@@ -79,14 +78,42 @@ void *notleak_(void *ptr, bool plus_children)
 	return cast_const(void *, ptr);
 }
 
+/* Fast bijective integer mixer for memtable (local heap pointers only, never
+ * attacker-controlled keys, so keyed hash-flooding resistance is unneeded).
+ * ccan/htable indexes buckets by low bits, where aligned/clustered heap
+ * pointers have poor entropy; every xorshift and odd multiply mod 2^W is
+ * invertible, spreading entropy across all bits without collisions. */
 static size_t hash_ptr(const void *elem, void *unused UNNEEDED)
 {
-	static struct siphash_seed seed;
-	return siphash24(&seed, &elem, sizeof(elem));
+	uintptr_t h = (uintptr_t)elem;
+
+#if UINTPTR_MAX > 0xffffffffU
+	/* SplitMix64 / Stafford Mix13 (Steele, Lea & Flood, OOPSLA 2014;
+	 * https://prng.di.unimi.it/splitmix64.c).  Shifts (30, 27, 31) and odd
+	 * multipliers were chosen by search for minimal 64x64 avalanche bias. */
+	h ^= h >> 30;
+	h *= 0xbf58476d1ce4e5b9ULL;
+	h ^= h >> 27;
+	h *= 0x94d049bb133111ebULL;
+	h ^= h >> 31;
+#else
+	/* Thomas Mueller's 32-bit bijective hash (2012,
+	 * https://stackoverflow.com/a/12996028): odd multiplier 0x45d9f3b
+	 * (inverse 0x119de1f3 mod 2^32) chosen for minimal 32x32 avalanche bias. */
+	h = ((h >> 16) ^ h) * 0x45d9f3bU;
+	h = ((h >> 16) ^ h) * 0x45d9f3bU;
+	h = (h >> 16) ^ h;
+#endif
+	return h;
 }
 
 bool memleak_ptr(struct htable *memtable, const void *p)
 {
+	/* Fast reject: any pointer in memtable matches common_mask/common_bits. */
+	if (memtable->elems == 0
+	    || ((uintptr_t)p & memtable->common_mask) != memtable->common_bits)
+		return false;
+
 	return htable_del(memtable, hash_ptr(p, NULL), p);
 }
 
