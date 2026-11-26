@@ -173,12 +173,12 @@ impl DatastoreProvider for ClnApiRpc {
             scid.to_string(),
         ];
 
-        let _ = rpc
-            .call_typed(&DeldatastoreRequest {
-                generation: None,
-                key,
-            })
-            .await;
+        rpc.call_typed(&DeldatastoreRequest {
+            generation: None,
+            key,
+        })
+        .await
+        .with_context(|| "calling deldatastore")?;
 
         Ok(())
     }

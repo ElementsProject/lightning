@@ -39,6 +39,8 @@ pub enum RejectReason {
     FeeOverflow,
     PolicyDenied,
     FundingFailed,
+    AlreadyClaimed,
+    ChannelReadyTimeout,
 
     // temporarily
     MppNotSupported,
@@ -47,7 +49,7 @@ pub enum RejectReason {
 impl RejectReason {
     pub fn failure_code(&self) -> &'static str {
         match self {
-            Self::OfferExpired { .. } => TEMPORARY_CHANNEL_FAILURE,
+            Self::OfferExpired { .. } | Self::ChannelReadyTimeout => TEMPORARY_CHANNEL_FAILURE,
             _ => UNKNOWN_NEXT_PEER,
         }
     }
@@ -83,10 +85,13 @@ pub struct Onion {
     pub payload: TlvStream,
 }
 
+const CHANNEL_READY_TIMEOUT: Duration = Duration::from_secs(90);
+
 pub struct HtlcAcceptedHookHandler<A> {
     api: A,
     htlc_minimum_msat: u64,
     backoff_listpeerchannels: Duration,
+    channel_ready_timeout: Duration,
 }
 
 impl<A> HtlcAcceptedHookHandler<A> {
@@ -95,6 +100,7 @@ impl<A> HtlcAcceptedHookHandler<A> {
             api,
             htlc_minimum_msat,
             backoff_listpeerchannels: Duration::from_secs(10),
+            channel_ready_timeout: CHANNEL_READY_TIMEOUT,
         }
     }
 }
@@ -131,10 +137,10 @@ impl<A: DatastoreProvider + Lsps2OfferProvider + LightningProvider> HtlcAccepted
         }
 
         // C) Is the amount in the boundaries of the fee menu?
-        if htlc.amount_msat.msat() < ds_rec.opening_fee_params.min_fee_msat.msat() {
+        if htlc.amount_msat.msat() < ds_rec.opening_fee_params.min_payment_size_msat.msat() {
             return Ok(HtlcDecision::Reject {
                 reason: RejectReason::AmountBelowMinimum {
-                    minimum: ds_rec.opening_fee_params.min_fee_msat,
+                    minimum: ds_rec.opening_fee_params.min_payment_size_msat,
                 },
             });
         }
@@ -153,14 +159,21 @@ impl<A: DatastoreProvider + Lsps2OfferProvider + LightningProvider> HtlcAccepted
             ds_rec.opening_fee_params.min_fee_msat.msat(),
             ds_rec.opening_fee_params.proportional.ppm() as u64,
         ) {
-            Some(fee) if fee + self.htlc_minimum_msat < htlc.amount_msat.msat() => fee,
-            Some(fee) => {
-                return Ok(HtlcDecision::Reject {
-                    reason: RejectReason::InsufficientForFee {
-                        fee: Msat::from_msat(fee),
-                    },
-                });
-            }
+            Some(fee) => match fee.checked_add(self.htlc_minimum_msat) {
+                Some(needed) if needed < htlc.amount_msat.msat() => fee,
+                Some(_) => {
+                    return Ok(HtlcDecision::Reject {
+                        reason: RejectReason::InsufficientForFee {
+                            fee: Msat::from_msat(fee),
+                        },
+                    });
+                }
+                None => {
+                    return Ok(HtlcDecision::Reject {
+                        reason: RejectReason::FeeOverflow,
+                    });
+                }
+            },
             None => {
                 return Ok(HtlcDecision::Reject {
                     reason: RejectReason::FeeOverflow,
@@ -195,27 +208,50 @@ impl<A: DatastoreProvider + Lsps2OfferProvider + LightningProvider> HtlcAccepted
         // (amount_msat - opening fee) in the future.
         // Fixme: Make this configurable, maybe return the whole request from
         // the policy giver?
-        let (channel_id, _) = self
-            .api
-            .fund_jit_channel(&ds_rec.peer_id, &cap)
-            .await
-            .map_err(HtlcError::FundChannel)?;
 
-        // F) Wait for the peer to send `channel_ready`.
+        // Consume the buy request before funding, so it opens at most one
+        // channel. Deleting fails if a concurrent or earlier HTLC already claimed it
+        if self
+            .api
+            .del_buy_request(&onion.short_channel_id)
+            .await
+            .is_err()
+        {
+            return Ok(HtlcDecision::Reject {
+                reason: RejectReason::AlreadyClaimed,
+            });
+        }
+
+        // F) Open the channel and wait for the peer to send `channel_ready`,
+        // both under one timeout: fundchannel has no opener-side timeout, so
+        // a client that never answers would otherwise hold this HTLC forever.
         // Fixme: Use event to check for channel ready,
-        // Fixme: Check for htlc timeout if peer refuses to send "ready".
         // Fixme: handle unexpected channel states.
-        loop {
-            match self
+        let open_and_wait = async {
+            let (channel_id, _) = self
+                .api
+                .fund_jit_channel(&ds_rec.peer_id, &cap)
+                .await
+                .map_err(HtlcError::FundChannel)?;
+            while !self
                 .api
                 .is_channel_ready(&ds_rec.peer_id, &channel_id)
                 .await
+                .map_err(HtlcError::ChannelReadyCheck)?
             {
-                Ok(true) => break,
-                Ok(false) => tokio::time::sleep(self.backoff_listpeerchannels).await,
-                Err(e) => return Err(HtlcError::ChannelReadyCheck(e)),
+                tokio::time::sleep(self.backoff_listpeerchannels).await;
+            }
+            Ok::<_, HtlcError>(channel_id)
+        };
+        let channel_id =
+            match tokio::time::timeout(self.channel_ready_timeout, open_and_wait).await {
+                Ok(res) => res?,
+                Err(_) => {
+                    return Ok(HtlcDecision::Reject {
+                        reason: RejectReason::ChannelReadyTimeout,
+                    });
+                }
             };
-        }
 
         // G) We got a working channel, deduct fee and forward htlc.
         let deducted_amt_msat = htlc.amount_msat.msat() - opening_fee;
@@ -313,6 +349,7 @@ mod tests {
         // Datastore
         buy_request: Arc<Mutex<Option<DatastoreEntry>>>,
         buy_request_error: Arc<Mutex<bool>>,
+        buy_request_claimed: Arc<Mutex<bool>>,
         del_called: Arc<AtomicUsize>,
 
         // Policy
@@ -322,6 +359,7 @@ mod tests {
         // Lightning
         fund_result: Arc<Mutex<Option<(Sha256, String)>>>,
         fund_error: Arc<Mutex<bool>>,
+        fund_calls: Arc<AtomicUsize>,
         channel_ready: Arc<Mutex<bool>>,
         channel_ready_checks: Arc<AtomicUsize>,
     }
@@ -378,6 +416,10 @@ mod tests {
         fn channel_ready_check_count(&self) -> usize {
             self.channel_ready_checks.load(Ordering::SeqCst)
         }
+
+        fn fund_call_count(&self) -> usize {
+            self.fund_calls.load(Ordering::SeqCst)
+        }
     }
 
     #[async_trait]
@@ -405,7 +447,15 @@ mod tests {
 
         async fn del_buy_request(&self, _scid: &ShortChannelId) -> AnyResult<()> {
             self.del_called.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+            if *self.buy_request_claimed.lock().unwrap() {
+                return Err(anyhow!("not found"));
+            }
+            self.buy_request
+                .lock()
+                .unwrap()
+                .take()
+                .map(|_| ())
+                .ok_or_else(|| anyhow!("not found"))
         }
     }
 
@@ -443,6 +493,7 @@ mod tests {
             _peer_id: &PublicKey,
             _amount: &Msat,
         ) -> AnyResult<(Sha256, String)> {
+            self.fund_calls.fetch_add(1, Ordering::SeqCst);
             if *self.fund_error.lock().unwrap() {
                 return Err(anyhow!("fund error"));
             }
@@ -468,6 +519,7 @@ mod tests {
             api,
             htlc_minimum_msat: 1_000,
             backoff_listpeerchannels: Duration::from_millis(1), // Fast for tests
+            channel_ready_timeout: Duration::from_secs(5),
         }
     }
 
@@ -522,22 +574,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fails_when_amount_below_min_fee() {
+    async fn fails_when_amount_below_min_payment_size() {
         let entry = test_datastore_entry(None);
         let api = MockApi::new().with_buy_request(entry);
-        let h = handler(api);
+        let h = handler(api.clone());
 
-        // min_fee_msat is 2_000
+        // min_payment_size_msat is 1_000_000. The amount is above min_fee_msat (2_000) and covers fee + htlc_minimum
         let onion = test_onion(test_scid(), TlvStream::default());
-        let htlc = test_htlc(1_000, TlvStream::default());
+        let htlc = test_htlc(500_000, TlvStream::default());
         let result = h.handle(&htlc, &onion).await.unwrap();
 
-        assert!(matches!(
+        assert_eq!(
             result,
             HtlcDecision::Reject {
-                reason: RejectReason::AmountBelowMinimum { .. }
+                reason: RejectReason::AmountBelowMinimum {
+                    minimum: Msat(1_000_000)
+                }
             }
-        ));
+        );
+        assert_eq!(api.fund_call_count(), 0);
     }
 
     #[tokio::test]
@@ -561,7 +616,8 @@ mod tests {
 
     #[tokio::test]
     async fn fails_when_amount_doesnt_cover_fee_plus_minimum() {
-        let entry = test_datastore_entry(None);
+        let mut entry = test_datastore_entry(None);
+        entry.opening_fee_params.min_payment_size_msat = Msat(1);
         let api = MockApi::new().with_buy_request(entry);
         let h = handler(api);
 

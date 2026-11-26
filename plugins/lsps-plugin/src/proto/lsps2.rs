@@ -2,7 +2,7 @@ use crate::proto::{
     jsonrpc::{JsonRpcRequest, RpcError},
     lsps0::{DateTime, Msat, Ppm, ShortChannelId},
 };
-use bitcoin::hashes::{Hash, HashEngine, Hmac, HmacEngine, sha256};
+use bitcoin::hashes::{Hash, HashEngine, Hmac, HmacEngine, cmp::fixed_time_eq, sha256};
 use chrono::Utc;
 use log::debug;
 use serde::{Deserialize, Serialize};
@@ -196,7 +196,8 @@ impl OpeningFeeParams {
             .iter()
             .map(|b| format!("{:02x}", b))
             .collect();
-        if self.promise != Promise(promise) {
+        let theirs = self.promise.0.as_bytes();
+        if theirs.len() != promise.len() || !fixed_time_eq(theirs, promise.as_bytes()) {
             return Err(Error::InvalidOpeningFeeParams);
         }
 
