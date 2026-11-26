@@ -1,4 +1,4 @@
-use bitcoin::hashes::{Hash, HashEngine, Hmac, HmacEngine, sha256};
+use bitcoin::hashes::{Hash, HashEngine, Hmac, HmacEngine, cmp::fixed_time_eq, sha256};
 use lsps_types::{
     lsps0::{DateTime, Msat, Ppm, ShortChannelId},
     lsps2::{Lsps2GetInfoRequest, OpeningFeeParams, Promise},
@@ -128,7 +128,9 @@ impl From<&OpeningFeeParams> for PolicyOpeningFeeParams {
 /// LSPs MUST check that the opening_fee_params.promise does in fact prove
 /// that it previously promised the specified opening_fee_params.
 pub fn verify_promise(params: &OpeningFeeParams, secret: &[u8]) -> bool {
-    PolicyOpeningFeeParams::from(params).get_hmac_hex(secret) == params.promise.as_str()
+    let expected = PolicyOpeningFeeParams::from(params).get_hmac_hex(secret);
+    let promise = params.promise.as_str();
+    expected.len() == promise.len() && fixed_time_eq(expected.as_bytes(), promise.as_bytes())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
