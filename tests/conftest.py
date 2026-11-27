@@ -1,7 +1,88 @@
-import pytest
+import json
 import os
+import pytest
 
 from pyln.testing.utils import EXPERIMENTAL_DUAL_FUND, VALGRIND, SLOW_MACHINE
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--balanced-group",
+        action="store",
+        default=None,
+        help="Run shard G of N using duration-balanced LPT bin-packing (format: G/N, 1-indexed)",
+    )
+
+
+def _skip_reason(item):
+    open_versions = [mark.args[0] for mark in item.iter_markers(name='openchannel')]
+    if open_versions:
+        if 'v1' not in open_versions and not EXPERIMENTAL_DUAL_FUND:
+            return 'v2-only test, EXPERIMENTAL_DUAL_FUND=0'
+        if 'v2' not in open_versions and EXPERIMENTAL_DUAL_FUND:
+            return 'v1-only test, EXPERIMENTAL_DUAL_FUND=1'
+    elif EXPERIMENTAL_DUAL_FUND:
+        return 'v1-only test, EXPERIMENTAL_DUAL_FUND=1'
+    if "slow_test" in item.keywords and VALGRIND and SLOW_MACHINE:
+        return "Skipping slow tests under VALGRIND"
+    return None
+
+
+def pytest_collection_modifyitems(config, items):
+    spec = config.getoption("--balanced-group")
+    if not spec:
+        return
+    try:
+        group_s, count_s = spec.split("/", 1)
+        group = int(group_s)
+        count = int(count_s)
+        if not (1 <= group <= count):
+            raise ValueError
+    except ValueError:
+        raise pytest.UsageError(
+            f"--balanced-group expects G/N with 1 <= G <= N, got {spec!r}"
+        )
+
+    if count == 1:
+        return
+
+    # Refresh periodically from CI report.xml artifacts via tools/update-test-durations.py.
+    dur_file = "test_durations_valgrind.json" if VALGRIND else "test_durations.json"
+    dur_path = os.path.join(os.path.dirname(__file__), dur_file)
+    try:
+        with open(dur_path, "r") as f:
+            durations = json.load(f)
+    except OSError:
+        durations = {}
+
+    default_dur = 20.0 if VALGRIND else 3.0
+
+    def weight(item):
+        if _skip_reason(item) is not None:
+            return 0.001
+        nid = item.nodeid
+        if nid.startswith("tests/"):
+            nid = nid[len("tests/"):]
+        return float(durations.get(nid, default_dur))
+
+    # Longest Processing Time first (LPT) greedy bin-packing across shards.
+    # Preserve original collection order within each shard so heavy/multi-node
+    # tests are spread naturally instead of all launching simultaneously at t=0.
+    orig_pos = {id(it): pos for pos, it in enumerate(items)}
+    weighted = sorted(
+        ((weight(it), it.nodeid, it) for it in items),
+        key=lambda t: (-t[0], t[1]),
+    )
+    loads = [0.0] * count
+    buckets = [[] for _ in range(count)]
+    for w, _, it in weighted:
+        idx = min(range(count), key=lambda i: (loads[i], i))
+        buckets[idx].append(it)
+        loads[idx] += w
+
+    selected = buckets[group - 1]
+    selected.sort(key=lambda it: orig_pos[id(it)])
+    items[:] = selected
 
 
 # This function is based upon the example of how to
@@ -29,17 +110,9 @@ def pytest_configure(config):
 
 
 def pytest_runtest_setup(item):
-    open_versions = [mark.args[0] for mark in item.iter_markers(name='openchannel')]
-    if open_versions:
-        if 'v1' not in open_versions and not EXPERIMENTAL_DUAL_FUND:
-            pytest.skip('v2-only test, EXPERIMENTAL_DUAL_FUND=0')
-        if 'v2' not in open_versions and EXPERIMENTAL_DUAL_FUND:
-            pytest.skip('v1-only test, EXPERIMENTAL_DUAL_FUND=1')
-    else:  # If there's no openchannel marker, skip if EXP_DF
-        if EXPERIMENTAL_DUAL_FUND:
-            pytest.skip('v1-only test, EXPERIMENTAL_DUAL_FUND=1')
-    if "slow_test" in item.keywords and VALGRIND and SLOW_MACHINE:
-        pytest.skip("Skipping slow tests under VALGRIND")
+    reason = _skip_reason(item)
+    if reason is not None:
+        pytest.skip(reason)
 
 
 @pytest.hookimpl(tryfirst=True)
