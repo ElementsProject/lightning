@@ -1163,12 +1163,13 @@ class LightningNode(object):
         if dsn is not None:
             self.daemon.opts['wallet'] = dsn
         if VALGRIND:
-            trace_skip_pattern = '*python*,*bitcoin-cli*,*elements-cli*,*cln-grpc*,*clnrest*,*wss-proxy*,*cln-bip353*,*reckless,*cln-currencyrate*'
+            trace_skip_pattern = '*python*,*bitcoin-cli*,*elements-cli*,*cln-grpc*,*clnrest*,*wss-proxy*,*cln-bip353*,*cln-lsps-client*,*cln-lsps-service*,*reckless,*cln-currencyrate*'
             if not valgrind_plugins:
                 trace_skip_pattern += ',*plugins*'
             self.daemon.cmd_prefix = [
                 'valgrind',
                 '-q',
+                '--vgdb=no',
                 '--trace-children=yes',
                 '--trace-children-skip={}'.format(trace_skip_pattern),
                 '--error-exitcode=7',
@@ -2108,10 +2109,13 @@ class NodeFactory(object):
                 n.wait_channel_active(scid)
 
         # Make sure we have all node announcements, too
+        expected_aliases = {n2.info['id']: n2.rpc.getinfo()['alias'] for n2 in nodes}
         for n in nodes:
-            for n2 in nodes:
-                alias = n2.rpc.getinfo()['alias']
-                wait_for(lambda: [n.get('alias') for n in n.rpc.listnodes(n2.info['id'])['nodes']] == [alias])
+            wait_for(lambda: {
+                x['nodeid']: x.get('alias')
+                for x in n.rpc.listnodes()['nodes']
+                if x['nodeid'] in expected_aliases
+            } == expected_aliases)
 
     def line_graph(self, num_nodes, fundchannel=True, fundamount=FUNDAMOUNT, wait_for_announce=False, opts=None, announce_channels=True):
         """ Create nodes, connect them and optionally fund channels.
