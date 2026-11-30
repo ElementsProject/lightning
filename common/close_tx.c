@@ -110,9 +110,25 @@ struct bitcoin_tx *create_close_tx(const tal_t *ctx,
  *   * `txin[0]` script bytes: 0
  *   * `txin[0]` witness: `0 <signature_for_pubkey1> <signature_for_pubkey2>`
  */
+/* Mark the output we just added as ours, if we know our wallet key. */
+static bool add_wallet_keypath(struct bitcoin_tx *tx,
+			       const u32 *local_wallet_index,
+			       const struct ext_key *local_wallet_ext_key,
+			       const u8 *script)
+{
+	assert((local_wallet_index == NULL) == (local_wallet_ext_key == NULL));
+	if (!local_wallet_index)
+		return true;
+	return psbt_add_keypath_to_last_output(tx, *local_wallet_index,
+					       local_wallet_ext_key,
+					       is_p2tr(script, tal_bytelen(script),
+						       NULL));
+}
+
 struct bitcoin_tx *create_simple_close_tx(const tal_t *ctx,
 					  u32 *local_wallet_index,
 					  const struct ext_key *local_wallet_ext_key,
+					  bool local_is_closer,
 					  const u8 *closer_script,
 					  const u8 *closee_script,
 					  const u8 *funding_wscript,
@@ -150,14 +166,10 @@ struct bitcoin_tx *create_simple_close_tx(const tal_t *ctx,
 
 		script = tal_dup_talarr(tx, u8, closer_script);
 		bitcoin_tx_add_output(tx, script, NULL, amt);
-		assert((local_wallet_index == NULL) == (local_wallet_ext_key == NULL));
-		if (local_wallet_index) {
-			size_t script_len = tal_bytelen(script);
-			if (!psbt_add_keypath_to_last_output(
-				    tx, *local_wallet_index, local_wallet_ext_key,
-				    is_p2tr(script, script_len, NULL)))
-				return tal_free(tx);
-		}
+		if (local_is_closer
+		    && !add_wallet_keypath(tx, local_wallet_index,
+					   local_wallet_ext_key, script))
+			return tal_free(tx);
 		num_outputs++;
 	}
 
@@ -176,6 +188,10 @@ struct bitcoin_tx *create_simple_close_tx(const tal_t *ctx,
 
 		script = tal_dup_talarr(tx, u8, closee_script);
 		bitcoin_tx_add_output(tx, script, NULL, amt);
+		if (!local_is_closer
+		    && !add_wallet_keypath(tx, local_wallet_index,
+					   local_wallet_ext_key, script))
+			return tal_free(tx);
 		num_outputs++;
 	}
 

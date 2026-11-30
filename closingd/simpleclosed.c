@@ -80,6 +80,7 @@ static struct bitcoin_txid master_got_sig_ourtx(const struct bitcoin_tx *tx,
 /* Build one closing tx variant.  closer_script or closee_script may be NULL
  * to omit that output. */
 static struct bitcoin_tx *make_close_tx(const tal_t *ctx,
+					bool local_is_closer,
 					u32 *local_wallet_index,
 					const struct ext_key *local_wallet_ext_key,
 					const u8 *closer_script,
@@ -92,6 +93,7 @@ static struct bitcoin_tx *make_close_tx(const tal_t *ctx,
 					u32 locktime)
 {
 	return create_simple_close_tx(ctx, local_wallet_index, local_wallet_ext_key,
+		local_is_closer,
 		closer_script, closee_script, funding_wscript, funding, funding_sats,
 		closer_amount, closee_amount, locktime);
 }
@@ -175,7 +177,7 @@ static struct tlv_closing_tlvs *send_closing_complete(
 		 */
 		if (closer_dust) {
 			/* Our output is dust: sign tx with only closee output */
-			tx_closee_only = make_close_tx(tmpctx, NULL, NULL, NULL,
+			tx_closee_only = make_close_tx(tmpctx, true, NULL, NULL, NULL,
 				remote_script, funding_wscript, funding, funding_sats,
 				AMOUNT_SAT(0), closee_amount, locktime);
 			if (tx_closee_only) {
@@ -185,7 +187,7 @@ static struct tlv_closing_tlvs *send_closing_complete(
 			}
 		} else {
 			/* Both outputs present; closee can use this. */
-			tx_both = make_close_tx(tmpctx, local_wallet_index,
+			tx_both = make_close_tx(tmpctx, true, local_wallet_index,
 				local_wallet_ext_key, local_script, remote_script,
 				funding_wscript, funding, funding_sats, closer_amount,
 				closee_amount, locktime);
@@ -204,7 +206,7 @@ static struct tlv_closing_tlvs *send_closing_complete(
 		*     - MAY send a `closer_scriptpubkey` that is a valid `OP_RETURN` script.
 		*     - If it does, the output value MUST be set to zero so that all funds go to fees, as specified in [BOLT #3]...
 		*/
-		tx_closer_only = make_close_tx(tmpctx, local_wallet_index,
+		tx_closer_only = make_close_tx(tmpctx, true, local_wallet_index,
 			local_wallet_ext_key, local_script, NULL, funding_wscript, funding,
 			funding_sats, closer_amount, AMOUNT_SAT(0), locktime);
 		if (tx_closer_only) {
@@ -222,7 +224,7 @@ static struct tlv_closing_tlvs *send_closing_complete(
 		 */
 		if (!closee_dust) {
 			/* Also sign the both-outputs variant. */
-			tx_both = make_close_tx(tmpctx, local_wallet_index,
+			tx_both = make_close_tx(tmpctx, true, local_wallet_index,
 				local_wallet_ext_key, local_script, remote_script,
 				funding_wscript, funding, funding_sats, closer_amount,
 				closee_amount, locktime);
@@ -424,7 +426,7 @@ static struct bitcoin_tx *handle_closing_complete(
 			peer_failed_warn(pps, &their_cid,
 					 "Our output is dust but no "
 					 "closer_output_only sig provided");
-		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
+		chosen_tx = make_close_tx(tmpctx, false, local_wallet_index,
 			local_wallet_ext_key, closer_script, NULL, funding_wscript,
 			funding, funding_sats, closer_amount, AMOUNT_SAT(0), locktime);
 		their_sig = check_their_sig(tlvs->closer_output_only, chosen_tx,
@@ -433,7 +435,7 @@ static struct bitcoin_tx *handle_closing_complete(
 		reply_tlvs->closer_output_only = our_sig(reply_tlvs, chosen_tx,
 			remote_fundingkey, &sig, "closer_output_only");
 	} else if (tlvs->closer_and_closee_outputs) {
-		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
+		chosen_tx = make_close_tx(tmpctx, false, local_wallet_index,
 			local_wallet_ext_key, closer_script, closee_script,
 			funding_wscript, funding, funding_sats, closer_amount,
 			closee_amount, locktime);
@@ -446,7 +448,7 @@ static struct bitcoin_tx *handle_closing_complete(
 		if (!tlvs->closee_output_only)
 			peer_failed_warn(pps, &their_cid, "No valid sig variant in "
 				"closing_complete");
-		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
+		chosen_tx = make_close_tx(tmpctx, false, local_wallet_index,
 			local_wallet_ext_key, NULL, closee_script, funding_wscript,
 			funding, funding_sats, AMOUNT_SAT(0), closee_amount, locktime);
 		their_sig = check_their_sig(tlvs->closee_output_only, chosen_tx,
@@ -568,17 +570,17 @@ static struct bitcoin_tx *handle_closing_sig(
 
 	if (tlvs->closer_output_only) {
 		their_sig.s = *tlvs->closer_output_only;
-		signed_tx = make_close_tx(tmpctx, local_wallet_index,
+		signed_tx = make_close_tx(tmpctx, true, local_wallet_index,
 			local_wallet_ext_key, closer_script, NULL, funding_wscript,
 			funding, funding_sats, closer_amount, AMOUNT_SAT(0), locktime);
 	} else if (tlvs->closee_output_only) {
 		their_sig.s = *tlvs->closee_output_only;
-		signed_tx = make_close_tx(tmpctx, NULL, NULL, NULL, closee_script,
+		signed_tx = make_close_tx(tmpctx, true, NULL, NULL, NULL, closee_script,
 			funding_wscript, funding, funding_sats, AMOUNT_SAT(0),
 			closee_amount, locktime);
 	} else {
 		their_sig.s = *tlvs->closer_and_closee_outputs;
-		signed_tx = make_close_tx(tmpctx, local_wallet_index,
+		signed_tx = make_close_tx(tmpctx, true, local_wallet_index,
 			local_wallet_ext_key, closer_script, closee_script,
 			funding_wscript, funding, funding_sats, closer_amount,
 			closee_amount, locktime);

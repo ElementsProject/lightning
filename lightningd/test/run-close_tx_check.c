@@ -224,7 +224,7 @@ static struct bitcoin_tx *close_tx_with_scripts(const tal_t *ctx,
 	if (!amount_sat_sub(&to_closer, to_closer,
 			    amount_sat((u64)feerate * SIMPLE_CLOSE_WEIGHT / 1000)))
 		abort();
-	tx = create_simple_close_tx(ctx, NULL, NULL, closer_script, closee_script,
+	tx = create_simple_close_tx(ctx, NULL, NULL, true, closer_script, closee_script,
 		funding_wscript, funding, AMOUNT_SAT(1000000),
 		to_closer, AMOUNT_SAT(400000), 0);
 	assert(tx != NULL);
