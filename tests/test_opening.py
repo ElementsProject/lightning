@@ -2206,6 +2206,17 @@ def test_funder_options(node_factory, bitcoind):
     assert chan_info['funding']['local_funds_msat'] == Millisatoshi('1000000000msat')
 
 
+def test_funder_large_lease_fee_base_sat(node_factory):
+    """Verify lease-fee-base-sat > UINT32_MAX / 1000 does not overflow on init."""
+    opts = {'lease-fee-base-sat': '5000000sat',
+            'lease-fee-basis': 50,
+            'channel-fee-max-base-msat': '500sat',
+            'channel-fee-max-proportional-thousandths': 200}
+    l1 = node_factory.get_node(options=opts)
+    rates = l1.rpc.call('funderupdate')
+    assert rates['lease_fee_base_msat'] == Millisatoshi('5000000sat')
+
+
 @unittest.skipIf(TEST_NETWORK != 'regtest', 'elementsd doesnt yet support PSBT features we need')
 def test_funder_contribution_limits(node_factory, bitcoind):
     opts = {'experimental-dual-fund': None,
