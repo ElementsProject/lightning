@@ -106,14 +106,20 @@ fi
 # Both arm rows: run every binary on the oldest Pi's CPU.  This catches
 # code the attributes do not declare (rustc's armv7 target used D16-D31
 # under a VFPv3 tag).  The plugins exit with no lightningd on stdin, which
-# is fine; a signal is not.  qemu is the pinned one, not the host's.
+# is fine; a signal is not.  qemu is the pinned one, not the host's: the
+# driver passes it in CHECK_QEMU_DIR when it runs this in its container, and
+# otherwise it comes from the host's nix.
 cpu_bad=0
 if [ -n "$qemu" ]; then
-    top=$(cd "$(dirname "$0")/../.." && pwd)
-    qemudir=$(nix --extra-experimental-features 'nix-command flakes' build --impure \
-        --no-link --print-out-paths --expr \
-        "(import (builtins.getFlake \"git+file://$top?submodules=1\").inputs.nixpkgs { system = \"x86_64-linux\"; }).qemu-user" |
-        head -1)
+    if [ -n "${CHECK_QEMU_DIR:-}" ]; then
+        qemudir=${CHECK_QEMU_DIR%/bin}
+    else
+        top=$(cd "$(dirname "$0")/../.." && pwd)
+        qemudir=$(nix --extra-experimental-features 'nix-command flakes' build --impure \
+            --no-link --print-out-paths --expr \
+            "(import (builtins.getFlake \"git+file://$top?submodules=1\").inputs.nixpkgs { }).qemu-user" |
+            head -1)
+    fi
     [ -x "$qemudir/bin/$qemu" ] || { echo "CHECK FAILED: no $qemu in $qemudir" >&2; exit 1; }
     echo "--- running every ELF on $cpu"
     # shellcheck disable=SC2044
