@@ -306,6 +306,7 @@ static struct bitcoin_tx *handle_closing_complete(
 					struct amount_sat remote_sat,
 					struct amount_sat dust_limit,
 					const u8 *our_last_script,
+					const u8 *their_shutdown_script,
 					const u8 *msg,
 					struct amount_sat *their_fee_out)
 {
@@ -359,6 +360,18 @@ static struct bitcoin_tx *handle_closing_complete(
 		peer_failed_warn(pps, &their_cid,
 			"Invalid closer_scriptpubkey in closing_complete: %s",
 			tal_hex(tmpctx, closer_script));
+
+	/* The peer may pick a new script here, but master only accepts a
+	 * closing tx paying the script from their shutdown (or an
+	 * OP_RETURN), and onchaind recognizes the close by it.  So don't
+	 * sign for a new one: a reconnect lets them send it in shutdown. */
+	if (!is_valid_op_return(closer_script, tal_bytelen(closer_script))
+	    && !scripteq(closer_script, their_shutdown_script))
+		peer_failed_warn(pps, &their_cid,
+			"closing_complete closer_script %s != shutdown script %s: "
+			"reconnect to resync",
+			tal_hex(tmpctx, closer_script),
+			tal_hex(tmpctx, their_shutdown_script));
 
 	funding_wscript = bitcoin_redeem_2of2(tmpctx, local_fundingkey,
 		remote_fundingkey);
@@ -665,7 +678,7 @@ int main(int argc, char *argv[])
 			handle_closing_complete(&funding, funding_sats,
 				&local_fundingkey, &remote_fundingkey, local_wallet_index,
 				local_wallet_ext_key, local_sat, remote_sat, dust_limit,
-				local_script, msg, &their_fee);
+				local_script, remote_script, msg, &their_fee);
 			got_peer_complete = true;
 			break;
 
