@@ -1,10 +1,8 @@
 > [!IMPORTANT]
 >
-> 26.09 FREEZE August 5th: Non-bugfix PRs not ready by this date will wait for 26.12.
+> v26.12rc1 was tagged on _November 17th_. The final release is scheduled for _December 7th_.
 >
-> RC1 is scheduled on _August 17th_
->
-> The final release is scheduled for September 7th.
+> There is no merge freeze: `master` stays open. Fixes for the release land on `master` first and are cherry-picked into `release-26.12`.
 
 
 ## Checklist
