@@ -1510,7 +1510,8 @@ static void tell_lightningd_lease_rates(struct command *init_cmd,
 	jout = json_out_new(NULL);
 	json_out_start(jout, NULL, '{');
 
-	mval = amount_msat(rates->lease_fee_base_sat * 1000);
+	if (!amount_sat_to_msat(&mval, amount_sat(rates->lease_fee_base_sat)))
+		abort();
 	json_out_addstr(jout, "lease_fee_base_msat",
 			fmt_amount_msat(tmpctx, mval));
 	json_out_add(jout, "lease_fee_basis", false,
