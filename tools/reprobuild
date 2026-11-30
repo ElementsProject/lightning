@@ -301,7 +301,10 @@ class Driver:
         check: bool = True,
         merge: bool = False,
         stream_stderr: bool = False,
+        mounts: tuple[str, ...] = (),
     ) -> str:
+        """`mounts` are extra read-only host paths for the container; the
+        host's nix sees them anyway."""
         subs = self.substituters()
         sub = "true" if self.substitute else "false"
         if self.args.host_nix:
@@ -345,7 +348,10 @@ class Driver:
                           "--git-common-dir", capture=True))
         if not common.is_absolute():
             common = self.top / common
-        mounts = [] if common == self.top / ".git" else ["-v", f"{common}:{common}:ro"]
+        docker_mounts = [] if common == self.top / ".git" else ["-v", f"{common}:{common}:ro"]
+        for m in mounts:
+            if not Path(m).is_relative_to(self.top):
+                docker_mounts += ["-v", f"{m}:{m}:ro"]
         # nix's libgit2 fetcher refuses a repository it does not own, and the
         # container runs as root against a tree owned by the invoking user.
         with tempfile.NamedTemporaryFile("w", suffix=".gitconfig") as gc:
@@ -361,7 +367,7 @@ class Driver:
                 "--privileged",
                 "-v",
                 f"{self.top}:{self.top}:ro",
-                *mounts,
+                *docker_mounts,
                 "-v",
                 f"{self.store_dir()}:/nix",
                 "-v",
@@ -605,7 +611,28 @@ class Driver:
         info("building " + ", ".join(name for _, name, _, _ in specs))
         for dst in self._artifacts(specs):
             if dst.name.endswith(".tar.xz"):
-                run(str(self.top / "contrib/reprobuild/check.sh"), str(dst))
+                self.check_tarball(dst)
+
+    def check_tarball(self, tarball: Path) -> None:
+        """check.sh needs readelf and, for the arm rows, qemu-user from the
+        pinned nixpkgs.  Without --host-nix the host has no nix to get them
+        from, so the check runs in the same pinned container as the build,
+        with those tools from the flake's nixpkgs."""
+        script = self.top / "contrib/reprobuild/check.sh"
+        if self.args.host_nix:
+            run(str(script), str(tarball))
+            return
+        flake = self.flake_ref or f"git+file://{self.top}?submodules=1"
+        tools = " ".join(["binutils", "coreutils", "findutils", "gnugrep",
+                          "gnused", "gnutar", "xz", "qemu-user"])
+        expr = (f'let p = import (builtins.getFlake "{flake}").inputs.nixpkgs {{ }};'
+                f' in p.buildEnv {{ name = "reprobuild-check"; paths = with p; [ {tools} ]; }}')
+        self.nix(
+            "shell", "--impure", "--expr", expr, "-c",
+            "sh", "-c", 'CHECK_QEMU_DIR=$(dirname "$(command -v qemu-arm)") exec sh "$0" "$1"',
+            str(script), str(tarball),
+            mounts=(str(tarball.parent),),
+        )
 
     def verb_build(self, archs: list[str]) -> None:
         self.build_release(archs)
