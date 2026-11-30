@@ -303,6 +303,7 @@ static struct bitcoin_tx *handle_closing_complete(
 					u32 *local_wallet_index,
 					const struct ext_key *local_wallet_ext_key,
 					struct amount_sat local_sat,
+					struct amount_sat remote_sat,
 					struct amount_sat dust_limit,
 					const u8 *our_last_script,
 					const u8 *msg,
@@ -320,7 +321,6 @@ static struct bitcoin_tx *handle_closing_complete(
 	const u8 *funding_wscript;
 	u8 *reply;
 	bool anysegwit = true, option_simple_close = true;
-	struct amount_sat remote_sat;
 
 	if (!fromwire_closing_complete(tmpctx, msg, &their_cid, &closer_script,
 			&closee_script, &fee_sat, &locktime, &tlvs))
@@ -363,15 +363,13 @@ static struct bitcoin_tx *handle_closing_complete(
 	funding_wscript = bitcoin_redeem_2of2(tmpctx, local_fundingkey,
 		remote_fundingkey);
 
-	/* Compute amounts: closer pays fee, closee gets remote_sat. */
-	if (!amount_sat_sub(&remote_sat, funding_sats, local_sat))
-		remote_sat = AMOUNT_SAT(0);
-
 	/* BOLT #2:
 	 * The receiver of `closing_complete` (aka. "the closee"):
 	 * - If `fee_satoshis` is greater than the closer's outstanding balance:
 	 *   - MUST either send a `warning` and close the connection, or send an `error` and fail the channel.
 	 */
+	/* Closer pays the fee from its balance, which master rounded down
+	 * like ours: funding_sats - local_sat would round it up instead. */
 	if (is_valid_op_return(closer_script, tal_bytelen(closer_script)))
 		closer_amount = AMOUNT_SAT(0);
 	else if (!amount_sat_sub(&closer_amount, remote_sat, fee_sat))
@@ -666,8 +664,8 @@ int main(int argc, char *argv[])
 			}
 			handle_closing_complete(&funding, funding_sats,
 				&local_fundingkey, &remote_fundingkey, local_wallet_index,
-				local_wallet_ext_key, local_sat, dust_limit, local_script,
-				msg, &their_fee);
+				local_wallet_ext_key, local_sat, remote_sat, dust_limit,
+				local_script, msg, &their_fee);
 			got_peer_complete = true;
 			break;
 
