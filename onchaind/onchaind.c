@@ -11,6 +11,7 @@
 #include <common/lease_rates.h>
 #include <common/memleak.h>
 #include <common/peer_billboard.h>
+#include <common/shutdown_scriptpubkey.h>
 #include <common/status.h>
 #include <common/subdaemon.h>
 #include <hsmd/hsmd_wiregen.h>
@@ -895,6 +896,7 @@ static bool is_mutual_close(const struct tx_parts *tx,
 {
 	size_t i;
 	bool local_matched = false, remote_matched = false;
+	bool op_return_matched = false;
 
 	/* BOLT #3:
 	 *
@@ -921,9 +923,21 @@ static bool is_mutual_close(const struct tx_parts *tx,
 			local_matched = true;
 		} else if (wally_tx_output_scripteq(tx->outputs[i],
 						    remote_scriptpubkey)
-			   && !remote_matched)
+			   && !remote_matched) {
 			remote_matched = true;
-		else
+		/* BOLT #3:
+		 * * The closer output: * `txout` amount:
+		 *   * 0 if the `scriptpubkey` starts with `OP_RETURN`
+		 */
+		/* With option_simple_close, the closer can give up its output
+		 * to an OP_RETURN.  It is unspendable, so it can't be anyone's
+		 * funds; lightningd only signs such a close with a zero
+		 * value. */
+		} else if (is_valid_op_return(tx->outputs[i]->script,
+					      tx->outputs[i]->script_len)
+			   && !op_return_matched) {
+			op_return_matched = true;
+		} else
 			return false;
 	}
 
