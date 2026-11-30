@@ -414,21 +414,21 @@ static struct bitcoin_tx *handle_closing_complete(
 		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
 			local_wallet_ext_key, closer_script, NULL, funding_wscript,
 			funding, funding_sats, closer_amount, AMOUNT_SAT(0), locktime);
-		reply_tlvs->closer_output_only = our_sig(reply_tlvs, chosen_tx,
-			remote_fundingkey, &sig, "closer_output_only");
 		their_sig = check_their_sig(tlvs->closer_output_only, chosen_tx,
 			funding_wscript, remote_fundingkey, &their_cid,
 			"closer_output_only");
+		reply_tlvs->closer_output_only = our_sig(reply_tlvs, chosen_tx,
+			remote_fundingkey, &sig, "closer_output_only");
 	} else if (tlvs->closer_and_closee_outputs) {
 		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
 			local_wallet_ext_key, closer_script, closee_script,
 			funding_wscript, funding, funding_sats, closer_amount,
 			closee_amount, locktime);
-		reply_tlvs->closer_and_closee_outputs = our_sig(reply_tlvs, chosen_tx,
-			remote_fundingkey, &sig, "closer_and_closee_outputs");
 		their_sig = check_their_sig(tlvs->closer_and_closee_outputs, chosen_tx,
 			funding_wscript, remote_fundingkey, &their_cid,
 			"closer_and_closee_outputs");
+		reply_tlvs->closer_and_closee_outputs = our_sig(reply_tlvs, chosen_tx,
+			remote_fundingkey, &sig, "closer_and_closee_outputs");
 	} else {
 		if (!tlvs->closee_output_only)
 			peer_failed_warn(pps, &their_cid, "No valid sig variant in "
@@ -436,11 +436,11 @@ static struct bitcoin_tx *handle_closing_complete(
 		chosen_tx = make_close_tx(tmpctx, local_wallet_index,
 			local_wallet_ext_key, NULL, closee_script, funding_wscript,
 			funding, funding_sats, AMOUNT_SAT(0), closee_amount, locktime);
-		reply_tlvs->closee_output_only = our_sig(reply_tlvs, chosen_tx,
-			remote_fundingkey, &sig, "closee_output_only");
 		their_sig = check_their_sig(tlvs->closee_output_only, chosen_tx,
 			funding_wscript, remote_fundingkey, &their_cid,
 			"closee_output_only");
+		reply_tlvs->closee_output_only = our_sig(reply_tlvs, chosen_tx,
+			remote_fundingkey, &sig, "closee_output_only");
 	}
 
 	/* BOLT #2:
