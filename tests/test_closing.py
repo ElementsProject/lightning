@@ -4734,7 +4734,6 @@ def test_simple_close_basic(node_factory, bitcoind, chainparams):
              {o['txid'] for o in l2.rpc.listfunds()['outputs']})
 
 
-@pytest.mark.xfail(strict=True)
 def test_simple_close_msat_balances(node_factory, bitcoind, executor):
     """Both balances have a sub-satoshi remainder: each side rounds the other's
     balance down too, so both closing transactions verify."""
