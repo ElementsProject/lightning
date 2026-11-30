@@ -234,6 +234,22 @@ class Driver:
                 capture=True)
         return self._version
 
+    def require_release_tag(self) -> None:
+        """Without --version, the artifacts are named by `git describe`, so on
+        an untagged commit they get a label like v26.12rc1-95-g7efb97c that no
+        release has.  That is fine for an experiment and wrong for anything
+        signed: a co-signer who checked out the commit and ran `zip` signed a
+        file nobody else had.  Co-signers use `verify <manifest>`, which takes
+        the version from the manifest."""
+        if self.args.version or self.args.no_sign:
+            return
+        if subprocess.run(["git", "-C", str(self.top), "describe", "--tags",
+                           "--exact-match", "HEAD"], capture_output=True).returncode:
+            die(f"HEAD is not tagged, so the artifacts would be labelled "
+                f"{self.version()}.\n"
+                "  Tag the release first.  To co-sign someone else's build, run\n"
+                "  `tools/reprobuild verify SHA256SUMS-<version>` instead.")
+
     # --- the tree a release is built from ---------------------------------
 
     def prepare_tree(self) -> None:
@@ -931,6 +947,7 @@ class Driver:
         # can block for half an hour.  Summoning someone to unlock a smartcard
         # and then refusing the run for a dirty tree is the wrong order.
         self.prepare_tree()
+        self.require_release_tag()
         self.preflight_sign()
         ver, vlsver, out = self.version(), self.vls_version(), Path(self.args.out)
         if not out.is_dir():
@@ -1281,6 +1298,8 @@ class Driver:
         info('publish: done.  REMEMBER to re-enable the "Release 🚀" workflow')
 
     def verb_all(self) -> None:
+        # Before an hour of building, not after it.
+        self.require_release_tag()
         # Normally first, to fail before an hour of building.  --wait-for-key
         # trades that away deliberately: the key is expected to arrive later,
         # so the wait belongs in `sign`, not here.
