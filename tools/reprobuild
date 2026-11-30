@@ -1321,9 +1321,24 @@ class Driver:
              f'  gh workflow run "Release 🚀" --repo {repo} --ref {ver} '
              f"-f version={ver} -f dist-location={dist}")
 
+    def require_emulation(self) -> None:
+        """The smoke tests run every row's container on this host, the
+        foreign ones under binfmt.  A reboot drops binfmt registrations
+        that were made by hand, and finding that out after an hour of
+        building is too late."""
+        for arch in self.arch_list(None):
+            platform = self.platform_of(arch)
+            if subprocess.run(["docker", "run", "--rm", "--platform", platform,
+                               RELEASE_SMOKE_IMAGE, "true"],
+                              capture_output=True).returncode:
+                die(f"this host cannot run {platform} containers.\n"
+                    "  Register the qemu binfmt handlers (they do not survive a reboot):\n"
+                    "  docker run --privileged --rm tonistiigi/binfmt --install arm64,arm")
+
     def verb_all(self) -> None:
         # Before an hour of building, not after it.
         self.require_release_tag()
+        self.require_emulation()
         # Normally first, to fail before an hour of building.  --wait-for-key
         # trades that away deliberately: the key is expected to arrive later,
         # so the wait belongs in `sign`, not here.
