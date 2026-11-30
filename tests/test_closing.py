@@ -4734,6 +4734,27 @@ def test_simple_close_basic(node_factory, bitcoind, chainparams):
              {o['txid'] for o in l2.rpc.listfunds()['outputs']})
 
 
+@pytest.mark.xfail(strict=True)
+def test_simple_close_msat_balances(node_factory, bitcoind, executor):
+    """Both balances have a sub-satoshi remainder: each side rounds the other's
+    balance down too, so both closing transactions verify."""
+    opts = {'experimental-simple-close': None}
+    l1, l2 = node_factory.line_graph(2, opts=opts)
+
+    l1.pay(l2, 123456789)
+    wait_for(lambda: only_one(l2.rpc.listpeerchannels()['channels'])['htlcs'] == [])
+
+    executor.submit(l1.rpc.close, l2.info['id'])
+
+    for n in (l1, l2):
+        n.daemon.wait_for_log(r'Simple close: stored our tx|Bad closer_and_closee_outputs sig')
+        assert n.daemon.is_in_log('Simple close: stored our tx')
+        assert not n.daemon.is_in_log('Bad closer_and_closee_outputs sig')
+
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    wait_for(lambda: only_one(l1.rpc.listpeerchannels()['channels'])['state'] == 'ONCHAIN')
+
+
 def test_simple_close_closer_pays_fee(node_factory, bitcoind):
     """The closing node (the closer) pays the on-chain fee; the closee gets
     its exact channel balance as an output with no deduction."""
