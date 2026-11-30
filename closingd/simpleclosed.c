@@ -331,8 +331,6 @@ static struct bitcoin_tx *handle_closing_complete(
 				 "Bad closing_complete: %s",
 				 tal_hex(tmpctx, msg));
 
-	*their_fee_out = fee_sat;
-
 	/* BOLT #2:
 	 * The receiver of `closing_complete` (aka. "the closee"):
 	 * ...
@@ -468,6 +466,10 @@ static struct bitcoin_tx *handle_closing_complete(
 	peer_write(pps, take(reply));
 
 	status_debug("Sent closing_sig (as closee), notifying master");
+
+	/* What their tx really pays: with an OP_RETURN closer output that
+	 * is their whole balance, whatever fee_satoshis says. */
+	*their_fee_out = bitcoin_tx_compute_fee(chosen_tx);
 
 	/* Tell master to validate, store, and handle broadcast. */
 	wire_sync_write(REQ_FD,
