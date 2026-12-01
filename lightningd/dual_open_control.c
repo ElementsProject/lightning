@@ -3144,7 +3144,7 @@ static void validate_input_unspent(struct bitcoind *bitcoind,
 		pv->next_index = i + 1;
 
 		/* Confirm input is in a block */
-		bitcoind_getutxout(pv, pv->channel->owner->ld->topology->bitcoind,
+		bitcoind_getutxout(pv, pv->channel->peer->ld->topology->bitcoind,
 				   &outpoint,
 				   validate_input_unspent,
 				   pv);
@@ -3154,22 +3154,43 @@ static void validate_input_unspent(struct bitcoind *bitcoind,
 	pv->success(pv);
 }
 
+static void destroy_openchannel_validator(struct psbt_validator *pv)
+{
+	/* dualopend went away before validation finished */
+	if (pv->cmd)
+		was_pending(command_fail(pv->cmd, FUNDING_PEER_NOT_CONNECTED,
+					 "Peer disconnected while validating"
+					 " inputs"));
+}
+
 static void openchannel_update_valid_psbt(struct psbt_validator *pv)
 {
-	u8 *msg;
-	assert(pv->cmd);
-	pv->channel->open_attempt->cmd = pv->cmd;
+	struct command *cmd = pv->cmd;
+	struct channel *channel = pv->channel;
 
-	msg = towire_dualopend_psbt_updated(NULL, pv->psbt);
-	subd_send_msg(pv->channel->owner, take(msg));
+	assert(cmd);
+	pv->cmd = NULL;
+
+	if (!channel->open_attempt) {
+		was_pending(command_fail(cmd, FUNDING_STATE_INVALID,
+					 "Channel open not in progress"));
+	} else {
+		channel->open_attempt->cmd = cmd;
+		subd_send_msg(channel->owner,
+			      take(towire_dualopend_psbt_updated(NULL,
+								 pv->psbt)));
+	}
+	tal_free(pv);
 }
 
 static void openchannel_invalid_psbt(struct psbt_validator *pv, const char *err_msg)
 {
-	assert(pv->cmd);
-	was_pending(command_fail(pv->cmd,
-				 FUNDING_PSBT_INVALID,
-				 "%s", err_msg));
+	struct command *cmd = pv->cmd;
+
+	assert(cmd);
+	pv->cmd = NULL;
+	was_pending(command_fail(cmd, FUNDING_PSBT_INVALID, "%s", err_msg));
+	tal_free(pv);
 }
 
 static struct channel_inflight *find_inprogress_inflight(struct channel *channel,
@@ -3285,7 +3306,7 @@ static struct command_result *json_openchannel_update(struct command *cmd,
 
 	/* Set up the psbt-validator, we only validate in the
 	 * case of requiring confirmations */
-	pv = tal(cmd, struct psbt_validator);
+	pv = tal(channel->owner, struct psbt_validator);
 	pv->cmd = cmd;
 	pv->channel = channel;
 	pv->next_index = 0;
@@ -3293,6 +3314,7 @@ static struct command_result *json_openchannel_update(struct command *cmd,
 	pv->role_to_validate = TX_INITIATOR;
 	pv->success = openchannel_update_valid_psbt;
 	pv->invalid_input = openchannel_invalid_psbt;
+	tal_add_destructor(pv, destroy_openchannel_validator);
 
 	if (channel->req_confirmed_ins[REMOTE]) {
 		/* We might fail/terminate in validate's first call,
@@ -3608,30 +3630,17 @@ static struct command_result *json_openchannel_init(struct command *cmd,
 
 static void psbt_request_valid(struct psbt_validator *pv)
 {
-	struct subd *dualopend = pv->channel->owner;
-
-	if (!dualopend)
-		goto done;
-
 	assert(!pv->cmd);
-	subd_send_msg(dualopend,
+	subd_send_msg(pv->channel->owner,
 		      take(towire_dualopend_validate_inputs_reply(NULL)));
-done:
 	tal_free(pv);
 }
 
 static void psbt_request_invalid(struct psbt_validator *pv, const char *err_msg)
 {
-	struct subd *dualopend = pv->channel->owner;
-
-	if (!dualopend)
-		goto done;
-
 	assert(!pv->cmd);
-	subd_send_msg(dualopend,
+	subd_send_msg(pv->channel->owner,
 		      take(towire_dualopend_fail(NULL, err_msg)));
-
-done:
 	tal_free(pv);
 }
 
@@ -3658,11 +3667,12 @@ static void handle_validate_inputs(struct subd *dualopend,
 				   const u8 *msg)
 {
 	struct psbt_validator *pv;
-	pv = tal(NULL, struct psbt_validator);
+	pv = tal(dualopend, struct psbt_validator);
 
 	if (!fromwire_dualopend_validate_inputs(pv, msg,
 						&pv->psbt,
 						&pv->role_to_validate)) {
+		tal_free(pv);
 		channel_internal_error(dualopend->channel,
 				       "Bad DUALOPEND_VALIDATE_INPUTS: %s",
 				       tal_hex(msg, msg));
