@@ -779,30 +779,6 @@ static char *check_balances(const tal_t *ctx,
 				    &state->our_funding_pubkey,
 				    &state->their_funding_pubkey);
 
-	/*
-	 * BOLT #2:
-	 * The receiving node: ...
-	 * - MUST fail the negotiation if: ...
-	 *  - there are more than 252 inputs
-	 */
-	if (tx_state->psbt->num_inputs > MAX_FUNDING_INPUTS)
-		return tal_fmt(ctx,
-			       "Too many inputs. Have %zu,"
-			       " Max allowed %u",
-			       tx_state->psbt->num_inputs,
-			       MAX_FUNDING_INPUTS);
-	/*
-	 * BOLT #2:
-	 * The receiving node: ...
-	 * - MUST fail the negotiation if: ...
-	 *  - there are more than 252 outputs
-	 */
-	if (tx_state->psbt->num_outputs > MAX_FUNDING_OUTPUTS)
-		return tal_fmt(ctx, "Too many inputs. Have %zu,"
-			       " Max allowed %u",
-			       tx_state->psbt->num_outputs,
-			       MAX_FUNDING_OUTPUTS);
-
 	/* Find funding output, check balance */
 	if (find_txout(psbt,
 		       scriptpubkey_p2wsh(tmpctx, funding_wscript),
@@ -2232,6 +2208,33 @@ static bool run_tx_interactive(struct state *state,
 			if (aborted)
 				return false;
 		}
+	}
+
+	/* Check these before anything else looks at the inputs - with
+	 * require_confirmed_inputs, each one costs a bitcoind lookup
+	 *
+	 * BOLT #2:
+	 * The receiving node: ...
+	 * - MUST fail the negotiation if: ...
+	 *  - there are more than 252 inputs
+	 */
+	if (psbt->num_inputs > MAX_FUNDING_INPUTS) {
+		open_abort(state, "Too many inputs. Have %zu,"
+			   " Max allowed %u",
+			   psbt->num_inputs, MAX_FUNDING_INPUTS);
+		return false;
+	}
+	/*
+	 * BOLT #2:
+	 * The receiving node: ...
+	 * - MUST fail the negotiation if: ...
+	 *  - there are more than 252 outputs
+	 */
+	if (psbt->num_outputs > MAX_FUNDING_OUTPUTS) {
+		open_abort(state, "Too many outputs. Have %zu,"
+			   " Max allowed %u",
+			   psbt->num_outputs, MAX_FUNDING_OUTPUTS);
+		return false;
 	}
 
 	/* Sort psbt! */
