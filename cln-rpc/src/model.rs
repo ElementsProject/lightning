@@ -461,12 +461,10 @@ pub mod requests {
 	        "getinfo"
 	    }
 	}
-	/// ['Supplying level will show log entries related to that peer at the given log level.']
+	/// ['Supplying level will show log entries related to that peer at the given log level. Note that *io* is not accepted here: io logs are only available in the log file, via *log-level=io*.']
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum ListpeersLevel {
-	    #[serde(rename = "io")]
-	    IO = 0,
 	    #[serde(rename = "debug")]
 	    DEBUG = 1,
 	    #[serde(rename = "info")]
@@ -483,7 +481,6 @@ pub mod requests {
 	    type Error = anyhow::Error;
 	    fn try_from(c: i32) -> Result<ListpeersLevel, anyhow::Error> {
 	        match c {
-	    0 => Ok(ListpeersLevel::IO),
 	    1 => Ok(ListpeersLevel::DEBUG),
 	    2 => Ok(ListpeersLevel::INFO),
 	    3 => Ok(ListpeersLevel::UNUSUAL),
@@ -497,7 +494,6 @@ pub mod requests {
 	impl ToString for ListpeersLevel {
 	    fn to_string(&self) -> String {
 	        match self {
-	            ListpeersLevel::IO => "IO",
 	            ListpeersLevel::TRACE => "TRACE",
 	            ListpeersLevel::DEBUG => "DEBUG",
 	            ListpeersLevel::INFO => "INFO",
