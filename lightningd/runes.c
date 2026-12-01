@@ -1075,6 +1075,11 @@ static struct command_result *json_checkrune(struct command *cmd,
 		return command_fail(cmd, RUNE_NOT_PERMITTED,
 				    "Not permitted: only a rune without restrictions can create a new rune");
 
+	if (tal_count(ras->rune->restrs) > 1
+	    && method && streq(method, "clnrest-register-path"))
+		return command_fail(cmd, RUNE_NOT_PERMITTED,
+				    "Not permitted: only a rune without restrictions can register clnrest paths");
+
 	update_rune_usage_time(cmd->ld->runes, ras->rune, cinfo.now);
 
 	js = json_stream_success(cmd);
