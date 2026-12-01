@@ -35,7 +35,6 @@ def load(name):
 
 check_comments = load('check-comments')
 check_commit_msgs = load('check-commit-msgs')
-check_switch_default = load('check-switch-default')
 check_tab_indent = load('check-tab-indent')
 check_take_parent = load('check-take-parent')
 check_unused_functions = load('check-unused-functions')
@@ -221,64 +220,6 @@ def test_subject_length_is_capped():
 def test_commit_tx_in_message_is_not_by_position():
     assert msg_complaints('channeld: resend the last commit tx\n\n'
                           'We retransmit the last commit tx we signed.\n') == []
-
-
-# ----------------------------------------------------------------------
-# check-switch-default: a switch over an enum lists every case.
-# ----------------------------------------------------------------------
-
-def switch_hits(code, names=frozenset()):
-    return list(check_switch_default.enum_defaults(
-        check_switch_default.code_only(code), names))
-
-
-def test_default_in_enum_switch_is_rejected():
-    code = ('void f(enum color c)\n{\n'
-            '\tswitch (c) {\n'
-            '\tcase COLOR_RED:\n\t\tbreak;\n'
-            '\tdefault:\n\t\tbreak;\n'
-            '\t}\n}\n')
-    assert switch_hits(code, {'COLOR_RED', 'COLOR_BLUE'}) != []
-
-
-def test_wire_cases_count_as_enum_without_harvest():
-    code = ('void f(int t)\n{\n'
-            '\tswitch (t) {\n'
-            '\tcase WIRE_PING:\n\t\tbreak;\n'
-            '\tdefault:\n\t\tbreak;\n'
-            '\t}\n}\n')
-    assert switch_hits(code) != []
-
-
-def test_errno_switch_keeps_its_default():
-    code = ('void f(int e)\n{\n'
-            '\tswitch (e) {\n'
-            '\tcase EINTR:\n\t\tbreak;\n'
-            '\tdefault:\n\t\tbreak;\n'
-            '\t}\n}\n')
-    assert switch_hits(code, {'COLOR_RED'}) == []
-
-
-def test_exhaustive_enum_switch_passes():
-    code = ('void f(enum color c)\n{\n'
-            '\tswitch (c) {\n'
-            '\tcase COLOR_RED:\n\tcase COLOR_BLUE:\n\t\tbreak;\n'
-            '\t}\n}\n')
-    assert switch_hits(code, {'COLOR_RED', 'COLOR_BLUE'}) == []
-
-
-def test_inner_integer_switch_keeps_its_default():
-    code = ('void f(enum color c, int x)\n{\n'
-            '\tswitch (c) {\n'
-            '\tcase COLOR_RED: {\n'
-            '\t\tswitch (x) {\n'
-            '\t\tcase 3:\n\t\t\tbreak;\n'
-            '\t\tdefault:\n\t\t\tbreak;\n'
-            '\t\t}\n'
-            '\t\tbreak;\n'
-            '\t}\n'
-            '\t}\n}\n')
-    assert switch_hits(code, {'COLOR_RED'}) == []
 
 
 # ----------------------------------------------------------------------

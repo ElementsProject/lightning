@@ -86,6 +86,10 @@ default_cwarnflags()
 	# Recent clang understands that, but at least our MacOS CI doesn't, so keep
 	# this gcc-only.
 	F="$F -Wshadow=local"
+    else
+	# A switch over an enum must list every case, so adding a value
+	# warns; gcc has no -Wcovered-switch-default.
+	F="$F -Wswitch-enum -Wcovered-switch-default"
     fi
     # Debug builds get -Werror (great for CI!)
     if [ "$4" = 1 ]; then
