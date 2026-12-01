@@ -4231,7 +4231,6 @@ def test_duplicate_channel_id_in_db(node_factory, bitcoind):
 @pytest.mark.openchannel('v1')
 @pytest.mark.openchannel('v2')
 @unittest.skipIf(VALGRIND, "dev-memleak is disabled under VALGRIND")
-@pytest.mark.xfail(strict=True)
 def test_openingd_dev_memleak_during_hook(node_factory, executor):
     release_file = os.path.join(node_factory.directory, 'release_openchannel')
     plugin_path = os.path.join(node_factory.directory, 'hold_openchannel.py')
