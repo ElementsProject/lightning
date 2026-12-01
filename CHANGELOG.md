@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [26.12rc3] - 2026-12-01: "CODENAME"
+## [26.12rc3] - 2026-12-01: "Unjammable Taproot Channels"
+
+This release was named by @nGoline.
 
 ### Added
 
