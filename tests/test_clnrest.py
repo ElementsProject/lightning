@@ -470,6 +470,32 @@ def test_options(node_factory):
     assert l1.daemon.is_in_log(r'plugin-clnrest: Killing plugin: disabled itself at init: `clnrest-host` should be a valid IP.')
 
 
+@pytest.mark.xfail(strict=True)
+def test_custom_certs_no_retry_wait(node_factory):
+    """Custom --clnrest-certs skips waiting for cln-grpc certificate generation."""
+    rest_port = str(node_factory.get_unused_port())
+    rest_certs = node_factory.directory + '/custom-clnrest-certs'
+    l1 = node_factory.get_node(options={
+        'clnrest-port': rest_port,
+        'clnrest-certs': rest_certs,
+    })
+    l1.daemon.logsearch_start = 0
+    l1.daemon.wait_for_log(f'plugin-clnrest: REST server running at https://127.0.0.1:{rest_port}')
+    assert (Path(rest_certs) / 'ca.pem').exists()
+    assert not l1.daemon.is_in_log('Certificates incomplete. Retrying')
+
+    # A relative path resolving to the default lightning directory must still
+    # wait for cln-grpc rather than racing it.
+    rest_port2 = str(node_factory.get_unused_port())
+    l2 = node_factory.get_node(options={
+        'disable-plugin': 'cln-grpc',
+        'clnrest-port': rest_port2,
+        'clnrest-certs': '.',
+    })
+    l2.daemon.logsearch_start = 0
+    l2.daemon.wait_for_log('Certificates incomplete. Retrying')
+
+
 def test_http_headers(node_factory):
     """Test HTTP headers set with `clnrest-csp` and `clnrest-cors-origins` options."""
     # start a node with clnrest
