@@ -7045,7 +7045,7 @@
       "rpc": "clnrest-register-path",
       "title": "Command to add a path to clnrest",
       "description": [
-        "`clnrest-register-path` is a low-level rpc command for plugin developers to register a custom REST API path with an associated RPC method and optional rune validation."
+        "`clnrest-register-path` is a low-level rpc command for plugin developers to register a custom REST API path with an associated RPC method and optional rune validation. When called through a rune (e.g. via commando or clnrest), only a rune without restrictions is permitted."
       ],
       "request": {
         "required": [
