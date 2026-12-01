@@ -23,7 +23,7 @@ if [ "$TEST_NETWORK" = "liquid-regtest" ]; then
     if [ -f "$1/${EFILENAME}" ]; then
 	cp "$1/${EFILENAME}" .
     else
-	wget "https://github.com/ElementsProject/elements/releases/download/elements-${ELEMENTS_VERSION}/${EFILENAME}"
+	wget --dns-timeout=30 --connect-timeout=30 --read-timeout=90 --tries=3 --waitretry=5 "https://github.com/ElementsProject/elements/releases/download/elements-${ELEMENTS_VERSION}/${EFILENAME}"
     fi
     tar -xf "${EFILENAME}"
     [ "$1" = "" ] || cp "${EFILENAME}" "$1"/
@@ -33,7 +33,7 @@ else
     if [ -f "$1/${FILENAME}" ]; then
 	cp "$1/${FILENAME}" .
     else
-	wget "https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}/${FILENAME}"
+	wget --dns-timeout=30 --connect-timeout=30 --read-timeout=90 --tries=3 --waitretry=5 "https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}/${FILENAME}"
     fi
     tar -xf "${FILENAME}"
     [ "$1" = "" ] || cp "${FILENAME}" "$1"/
