@@ -801,21 +801,6 @@ def test_io_logging(node_factory, executor):
     assert not l1.daemon.is_in_log(r'channeld.*: \[IN\] 0082',
                                    start=l1.daemon.logsearch_start)
 
-    # IO logs should not appear in peer logs.
-    peerlog = only_one(l2.rpc.listpeers(l1.info['id'], "io")['peers'])['log']
-    assert not any(l['type'] == 'IO_OUT' or l['type'] == 'IO_IN'
-                   for l in peerlog)
-
-    # Turn on in l2 channel logging.
-    pid2 = l2.subd_pid('channeld')
-    subprocess.run(['kill', '-USR1', pid2])
-    l1.pay(l2, 200000000)
-
-    # Now it should find it.
-    peerlog = only_one(l2.rpc.listpeers(l1.info['id'], "io")['peers'])['log']
-    assert any(l['type'] == 'IO_OUT' for l in peerlog)
-    assert any(l['type'] == 'IO_IN' for l in peerlog)
-
 
 def test_address(node_factory):
     l1 = node_factory.get_node()

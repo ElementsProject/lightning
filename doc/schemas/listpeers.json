@@ -30,10 +30,9 @@
       "level": {
         "type": "string",
         "description": [
-          "Supplying level will show log entries related to that peer at the given log level."
+          "Supplying level will show log entries related to that peer at the given log level. Note that *io* is not accepted here: io logs are only available in the log file, via *log-level=io*."
         ],
         "enum": [
-          "io",
           "trace",
           "debug",
           "info",

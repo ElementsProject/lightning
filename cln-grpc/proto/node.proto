@@ -257,7 +257,7 @@ message GetinfoOurFeatures {
 message ListpeersRequest {
 	// ListPeers.level
 	enum ListpeersLevel {
-		IO = 0;
+		IO = 0 [deprecated = true];
 		DEBUG = 1;
 		INFO = 2;
 		UNUSUAL = 3;
