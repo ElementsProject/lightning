@@ -144,35 +144,36 @@ const char *plugin_hook_register(struct plugin *plugin,
 	struct hook_instance *h;
 	struct plugin_hook *hook;
 	const char *err;
-	const char **strfilters;
-	u64 *intfilters;
+	const char **strfilters = NULL;
+	u64 *intfilters = NULL;
 
 	hook = plugin_hook_by_name(method);
 	if (!hook)
 		return tal_fmt(plugin, "Unknown hook name %s", method);
 
+	/* Enums can contain values outside their named cases. */
+	if ((unsigned int)hook->filter_type > JSMN_PRIMITIVE)
+		abort();
+
 	switch (hook->filter_type) {
 	case JSMN_UNDEFINED:
 		if (filterstok)
 			return tal_fmt(plugin, "Hook %s does not allow filters", method);
-		intfilters = NULL;
-		strfilters = NULL;
 		break;
 	case JSMN_PRIMITIVE:
-		strfilters = NULL;
 		err = parse_int_filters(plugin, buf, filterstok, &intfilters);
 		if (err)
 			return err;
 		break;
 	case JSMN_STRING:
-		intfilters = NULL;
 		err = parse_str_filters(plugin, buf, filterstok, &strfilters);
 		if (err)
 			return err;
 		break;
 
 	/* Nothing else is valid (yet?) */
-	default:
+	case JSMN_OBJECT:
+	case JSMN_ARRAY:
 		abort();
 	}
 

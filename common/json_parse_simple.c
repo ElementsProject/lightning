@@ -362,7 +362,7 @@ validate_jsmn_datum(const char *buf,
 			*valid = false;
 		else
 			++p;
-		break;
+		return p;
 
 	case JSMN_ARRAY:
 		/* Save the array size; we will advance p.  */
@@ -374,7 +374,7 @@ validate_jsmn_datum(const char *buf,
 			if (!*valid)
 				break;
 		}
-		break;
+		return p;
 
 	case JSMN_OBJECT:
 		/* Save the object size; we will advance p.  */
@@ -386,13 +386,10 @@ validate_jsmn_datum(const char *buf,
 			if (!*valid)
 				break;
 		}
-		break;
-
-	default:
-		*valid = false;
-		break;
+		return p;
 	}
 
+	*valid = false;
 	return p;
 }
 /* Key-value pairs *must* be strings with size 1.  */

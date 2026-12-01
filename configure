@@ -75,7 +75,7 @@ default_coptflags()
 # Given COPTFLAGS, HAVE_GCC, HAVE_MODERN_GCC and DEBUGBUILD, what CWARNFLAGS to default to?
 default_cwarnflags()
 {
-    F=$BASE_WARNFLAGS
+    F="$BASE_WARNFLAGS -Wswitch-enum"
     # Clang doesn't like -Wno-maybe-uninitialized, but doesn't seem
     # to give spurious warnings, either.
     if [ "$2" = 1 ]; then
@@ -86,6 +86,9 @@ default_cwarnflags()
 	# Recent clang understands that, but at least our MacOS CI doesn't, so keep
 	# this gcc-only.
 	F="$F -Wshadow=local"
+    else
+	# GCC can check enum coverage but does not warn about a redundant default.
+	F="$F -Wcovered-switch-default"
     fi
     # Debug builds get -Werror (great for CI!)
     if [ "$4" = 1 ]; then
