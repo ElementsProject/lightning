@@ -4754,7 +4754,6 @@ def test_simple_close_msat_balances(node_factory, bitcoind, executor):
     wait_for(lambda: only_one(l1.rpc.listpeerchannels()['channels'])['state'] == 'ONCHAIN')
 
 
-@pytest.mark.xfail(strict=True)
 def test_simple_close_msat_balances_no_delay(node_factory, bitcoind, executor):
     """Equal feerates with sub-satoshi balances: both txs pay the same real
     fee, so neither side holds its tx back for an hour."""

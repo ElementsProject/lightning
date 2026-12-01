@@ -625,7 +625,7 @@ int main(int argc, char *argv[])
 	bool got_peer_complete, got_our_sig;
 	struct tlv_closing_tlvs *sent_tlvs;
 	u8 *sent_closer_script, *sent_closee_script;
-	struct amount_sat sent_fee, their_fee;
+	struct amount_sat sent_fee, our_fee, their_fee;
 	u32 sent_locktime = 0;
 
 	subdaemon_setup(argc, argv);
@@ -697,6 +697,9 @@ int main(int argc, char *argv[])
 				local_wallet_index, local_wallet_ext_key, local_sat,
 				remote_sat, dust_limit, sent_closer_script, sent_closee_script,
 				sent_fee, sent_locktime, sent_tlvs, msg, &their_sig);
+			/* Rounding down sub-satoshi balances can make this one more
+			 * than sent_fee; compare it with their tx's real fee. */
+			our_fee = bitcoin_tx_compute_fee(closing_tx);
 			txid = master_got_sig_ourtx(closing_tx, &their_sig);
 			status_debug("Closer tx stored by master: %s",
 				fmt_bitcoin_txid(tmpctx, &txid));
@@ -787,13 +790,13 @@ int main(int argc, char *argv[])
 		closer_amount = AMOUNT_SAT(0);
 	bool delay_broadcast = amount_sat_greater(closer_amount, AMOUNT_SAT(0))
 		&& amount_sat_less(closer_amount, remote_sat)
-		&& amount_sat_less(sent_fee, their_fee);
+		&& amount_sat_less(our_fee, their_fee);
 	if (delay_broadcast)
 		status_debug("Simple close: requesting delayed broadcast"
 			" (our output %s < peer %s, our fee %s < their fee %s)",
 			fmt_amount_sat(tmpctx, closer_amount),
 			fmt_amount_sat(tmpctx, remote_sat),
-			fmt_amount_sat(tmpctx, sent_fee),
+			fmt_amount_sat(tmpctx, our_fee),
 			fmt_amount_sat(tmpctx, their_fee));
 
 	wire_sync_write(REQ_FD, take(towire_simpleclosed_complete(NULL, delay_broadcast)));
