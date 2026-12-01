@@ -470,7 +470,6 @@ def test_options(node_factory):
     assert l1.daemon.is_in_log(r'plugin-clnrest: Killing plugin: disabled itself at init: `clnrest-host` should be a valid IP.')
 
 
-@pytest.mark.xfail(strict=True)
 def test_custom_certs_no_retry_wait(node_factory):
     """Custom --clnrest-certs skips waiting for cln-grpc certificate generation."""
     rest_port = str(node_factory.get_unused_port())
