@@ -4215,6 +4215,39 @@ def test_quiescence(node_factory, executor):
         pass
 
 
+@pytest.mark.xfail(strict=True)
+def test_quiescence_announcement_signatures(node_factory, bitcoind):
+    plugin_path = Path(__file__).parent / "plugins" / "zeroconf-selective.py"
+    l1, l2 = node_factory.get_nodes(2, opts=[
+        {},
+        {'plugin': str(plugin_path),
+         'zeroconf_allow': '038194b5f32bdf0aa59812c86c4ef7ad2f294104fa027d1ace9b469bb6f88cf37b',
+         'zeroconf_mindepth': '0'},
+    ])
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6, mindepth=0, announce=True)
+    wait_for(lambda: only_one(l1.rpc.listpeerchannels()['channels'])['state'] == 'CHANNELD_NORMAL')
+    wait_for(lambda: only_one(l2.rpc.listpeerchannels()['channels'])['state'] == 'CHANNELD_NORMAL')
+
+    assert l1.rpc.call('dev-quiesce', [l2.info['id']]) == {}
+    l1.daemon.wait_for_log("STFU complete: setting stfu_wait_single_msg = true")
+    l2.daemon.wait_for_log("STFU complete: setting stfu_wait_single_msg = true")
+
+    # Confirm the zeroconf channel so both sides send announcement_signatures
+    # while channeld is in STFU mode with stfu_wait_single_msg set.
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    l1.daemon.wait_for_log('peer_in WIRE_ANNOUNCEMENT_SIGNATURES')
+    l2.daemon.wait_for_log('peer_in WIRE_ANNOUNCEMENT_SIGNATURES')
+
+    l1.daemon.wait_for_log(r'CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH')
+    l2.daemon.wait_for_log(r'CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH')
+    assert not l1.daemon.is_in_log('Got invalid message during STFU mode')
+    assert not l2.daemon.is_in_log('Got invalid message during STFU mode')
+    assert l1.rpc.getpeer(l2.info['id'])['connected']
+    assert l2.rpc.getpeer(l1.info['id'])['connected']
+
+
 def test_htlc_failed_noclose(node_factory):
     """Test a bug where the htlc timeout would kick in even if the HTLC failed"""
     l1, l2 = node_factory.line_graph(2)
