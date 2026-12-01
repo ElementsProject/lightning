@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [26.12rc2] - 2026-11-25: "CODENAME"
+## [26.12rc3] - 2026-12-01: "CODENAME"
 
 ### Added
 
@@ -118,11 +118,15 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
  - xpay: instantly disable nodes that return plain wrong or impossible to recover error codes, eg. incorrect_or_unknown_payment_details from an intermediate node or permanent_node_failure, the disable operation applies to the current payment session and in addition a negative bias is applied to this node for all subsequent payments. ([#9681])
  - xpay: avoid channel and nodes that fail too often with weird errors ([#9681])
  - Tools: `lightning-downgrade` is now installed by `make install` and included in the release archives. ([#9747])
+ - channeld: an `announcement_signatures` arriving while a splice waits for its STFU message no longer makes us warn the peer and stall the channel. ([#9788])
+ - clnrest: no longer waits 5 seconds before generating certificates in a custom `clnrest-certs` directory. ([#9792])
 
 ### EXPERIMENTAL
 
  - wallet: Add bwatch-driven wallet transaction and UTXO tracking behind --experimental-bwatch. ([#9298])
  - Protocol: implement `option_simple_close` (BOLT2) for simpler one-shot mutual close fee negotiation. Enable with `--experimental-simple-close`. ([#9104])
+ - `experimental-simple-close` now doesn't save peer's closing transaction, so it can't be stuck with a too-low-fee tx. ([#9784])
+ - `experimental-simple-close`: closes between two Core Lightning nodes with sub-satoshi balances now complete, we check the closer's signature and closing script before signing, our wallet keypath goes on our own output, onchaind recognizes a close with an OP_RETURN closer output, and the one-hour broadcast delay compares the fees the transactions really pay. ([#9784])
 
 
 [#8557]: https://github.com/ElementsProject/lightning/pull/8557
@@ -189,7 +193,10 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
 [#9711]: https://github.com/ElementsProject/lightning/pull/9711
 [#9684]: https://github.com/ElementsProject/lightning/pull/9684
 [#9718]: https://github.com/ElementsProject/lightning/pull/9718
-[26.12rc2]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc2
+[#9784]: https://github.com/ElementsProject/lightning/pull/9784
+[#9788]: https://github.com/ElementsProject/lightning/pull/9788
+[#9792]: https://github.com/ElementsProject/lightning/pull/9792
+[26.12rc3]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc3
 
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
 
