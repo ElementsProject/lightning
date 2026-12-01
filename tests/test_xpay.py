@@ -1999,6 +1999,7 @@ def setup_failing_hub(node_factory, num_spokes, alt_ppm,
     return payer, hub, alt, dest
 
 
+@pytest.mark.xdist_group("heavy")
 def test_xpay_fee_insufficient_bias(node_factory, bitcoind):
     """A hub repeatedly returning fee_insufficient gets a node bias.
 
@@ -2025,6 +2026,7 @@ def test_xpay_fee_insufficient_bias(node_factory, bitcoind):
     assert "fee_insufficient" in node_bias["description"]
 
 
+@pytest.mark.xdist_group("heavy")
 def test_xpay_fee_insufficient_disable(node_factory, bitcoind):
     """A hub repeatedly returning fee_insufficient gets disabled.
 
