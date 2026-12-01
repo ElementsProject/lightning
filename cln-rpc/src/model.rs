@@ -453,7 +453,7 @@ pub mod requests {
 	        "getinfo"
 	    }
 	}
-	/// ['Supplying level will show log entries related to that peer at the given log level.']
+	/// ['Supplying level will show log entries related to that peer at the given log level. Note that *io* is not accepted here: io logs are only available in the log file, via *log-level=io*.']
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum ListpeersLevel {
