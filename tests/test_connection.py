@@ -4211,7 +4211,6 @@ def test_quiescence(node_factory, executor):
         pass
 
 
-@pytest.mark.xfail(strict=True)
 def test_quiescence_announcement_signatures(node_factory, bitcoind):
     plugin_path = Path(__file__).parent / "plugins" / "zeroconf-selective.py"
     l1, l2 = node_factory.get_nodes(2, opts=[
