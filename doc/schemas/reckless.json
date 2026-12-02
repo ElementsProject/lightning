@@ -437,6 +437,25 @@
       }
     }
   },
+  "errors": [
+    "All errors include a structured *data* object containing an *error* identifier string and the command *log* array (plus optional fields such as *option* or *tool*):",
+    "",
+    "- -32602 (`invalid_params`): Invalid command, arguments, target, or plugin options.",
+    "- -3 (`internal_error`): Unexpected internal error.",
+    "- 2100 (`plugin_not_found`): Plugin was not found in any configured source.",
+    "- 2101 (`not_installed`): Plugin is not installed.",
+    "- 2102 (`already_installed`): Plugin is already installed.",
+    "- 2103 (`already_running`): Plugin is already running.",
+    "- 2104 (`missing_option`): A required plugin option was not provided (*data.option* names the missing option).",
+    "- 2105 (`missing_build_tool`): A required build tool is missing on the host (*data.tool* names the missing tool).",
+    "- 2106 (`build_failed`): Building the plugin or installing its dependencies failed.",
+    "- 2107 (`start_failed`): The plugin failed to answer `getmanifest` or failed to start/enable.",
+    "- 2108 (`source_error`): A plugin source URL, path, or git operation failed.",
+    "- 2109 (`update_failed`): No updates succeeded.",
+    "- 2110 (`uninstall_failed`): Stopping the plugin or removing its configuration/files failed.",
+    "- 2111 (`tip_failed`): No BOLT12 offer was found for the plugin or the tip payment failed.",
+    "- 2112 (`not_installable`): Plugin is not installable by reckless."
+  ],
   "author": [
     "Alex Myers [alex@endothermic.dev](mailto:alex@endothermic.dev) is mainly responsible for the original python reckless.",
     "daywalker90 [daywalker990@gmx.de](mailto:daywalker990@gmx.de) is mainly responsible for the current rust reckless."

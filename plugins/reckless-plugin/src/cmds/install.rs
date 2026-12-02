@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::anyhow;
 use cln_plugin::Plugin;
 use cln_rpc::notifications::LogLevel;
 use serde_json::json;
@@ -11,6 +10,7 @@ use tokio::{fs, process::Command};
 
 use crate::{
     cmds::enable::enable_plugin,
+    error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     installers::{
         install_custom_plugin, install_go_plugin, install_nodejs_plugin, install_poetry_plugin,
         install_python_plugin, install_rust_plugin, install_uv_legacy_plugin, install_uv_plugin,
@@ -23,7 +23,7 @@ use crate::{
     util::{
         cln_list_plugin_entries, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
         matching_running_plugins, parse_install_target, parse_target, purge_plugin_from_config,
-        read_metadata, run_logged_command, search_sources, write_metadata,
+        read_metadata, run_logged_command, search_sources_detailed, write_metadata,
     },
 };
 
@@ -35,6 +35,7 @@ pub async fn handle_install(
     let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Install, verbose);
 
     let mut search_results: HashMap<String, RecklessPlugin> = HashMap::new();
+    let mut missing_tools: HashMap<String, RecklessError> = HashMap::new();
 
     let (plugin_name, git_ref) = match parse_install_target(
         &mut logger,
@@ -47,27 +48,40 @@ pub async fn handle_install(
         Ok((pn, g)) => (pn, g),
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
 
     if search_results.is_empty() {
-        search_results = match search_sources(&plugin, Some(plugin_name.clone()), &mut logger).await
-        {
-            Ok(o) => o,
-            Err(e) => {
-                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-                return Err(e);
-            }
-        };
+        let detailed =
+            match search_sources_detailed(&plugin, Some(plugin_name.clone()), &mut logger).await {
+                Ok(o) => o,
+                Err(e) => {
+                    logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                    return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+                }
+            };
+        search_results = detailed.plugins;
+        missing_tools = detailed.missing_tools;
     }
     let Some(rl_plugin) = search_results.get_mut(&plugin_name) else {
+        if let Some(tool_err) = missing_tools.remove(&plugin_name) {
+            logger.log(&tool_err.to_string(), LogLevel::UNUSUAL).await?;
+            return Err(to_rpc_error(
+                tool_err.into(),
+                RecklessErrorCode::MissingBuildTool,
+                logger,
+            ));
+        }
         let line = format!("{plugin_name} not found in any known sources");
         logger.log(&line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(rpc_error(RecklessErrorCode::PluginNotFound, line, logger));
     };
 
-    pre_install_checks(rl_plugin, &plugin_name, git_ref.as_ref(), &mut logger).await?;
+    if let Err(e) = pre_install_checks(rl_plugin, &plugin_name, git_ref.as_ref(), &mut logger).await
+    {
+        return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
+    }
 
     let install_result = install(
         rl_plugin,
@@ -95,12 +109,18 @@ pub async fn handle_install(
                 );
                 logger.log(&line, LogLevel::UNUSUAL).await?;
             }
-            if let Err(e) = uninstall(plugin.clone(), plugin_name.clone(), &mut logger).await {
-                let line = format!("{plugin_name} uninstall failed: {e}");
+            if let Err(uninst_err) =
+                uninstall(plugin.clone(), plugin_name.clone(), &mut logger).await
+            {
+                let line = format!("{plugin_name} uninstall failed: {uninst_err}");
                 logger.log(&line, LogLevel::BROKEN).await?;
-                return Err(e);
+                return Err(to_rpc_error(
+                    uninst_err,
+                    RecklessErrorCode::UninstallFailed,
+                    logger,
+                ));
             }
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::BuildFailed, logger));
         }
     }
 
@@ -135,38 +155,53 @@ async fn install(
     logger: &mut RecklessLogger<'_>,
 ) -> Result<PathBuf, anyhow::Error> {
     if !rl_plugin.origin_plugin_path().exists() {
-        return Err(anyhow!(
-            "origin path does not exist: {}",
-            rl_plugin.origin_repo_path().display()
-        ));
+        return Err(RecklessError::new(
+            RecklessErrorCode::SourceError,
+            format!(
+                "origin path does not exist: {}",
+                rl_plugin.origin_repo_path().display()
+            ),
+        )
+        .into());
     }
 
     fs::create_dir_all(rl_plugin.path()).await?;
 
     if !rl_plugin.is_local_path() {
+        let map_source_err = |e: anyhow::Error| -> anyhow::Error {
+            RecklessError::new(RecklessErrorCode::SourceError, e.to_string()).into()
+        };
         let mut command = Command::new("git");
         command
             .args(["pull", "--ff-only"])
             .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
 
         let mut command = Command::new("git");
         command
             .args(["submodule", "sync", "--recursive"])
             .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
 
         let mut command = Command::new("git");
         command
             .args(["submodule", "update", "--init", "--recursive"])
             .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
 
         let mut command = Command::new("git");
         command
             .args(["checkout", git_ref.as_deref().unwrap_or("HEAD")])
             .current_dir(rl_plugin.origin_plugin_path());
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
     }
 
     fs::create_dir_all(rl_plugin.source_path()).await?;
@@ -228,7 +263,7 @@ async fn pre_install_checks(
     if rl_plugin.path().exists() {
         let line = format!("{plugin_name} is already installed");
         logger.log(&line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(RecklessError::new(RecklessErrorCode::AlreadyInstalled, line).into());
     }
 
     if let Some(installable) = rl_plugin.manifest().installable {
@@ -236,14 +271,14 @@ async fn pre_install_checks(
             let line =
                 format!("{plugin_name} is not reckless-installable according to their manifest");
             logger.log(&line, LogLevel::UNUSUAL).await?;
-            return Err(anyhow!(line));
+            return Err(RecklessError::new(RecklessErrorCode::NotInstallable, line).into());
         }
     }
 
     if rl_plugin.is_local_path() && git_ref.is_some() {
         let line = "git refs are not supported for local paths";
         logger.log(line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(RecklessError::new(RecklessErrorCode::InvalidParams, line).into());
     }
 
     Ok(())
@@ -260,13 +295,13 @@ pub async fn handle_uninstall(
         Ok((pn, g)) => (pn, g),
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
     }
 
     let common_result = match uninstall(plugin.clone(), plugin_name.clone(), &mut logger).await {
@@ -274,7 +309,9 @@ pub async fn handle_uninstall(
         Err(e) => {
             let line = format!("{plugin_name} NOT uninstalled: {e}");
             logger.log(&line, LogLevel::BROKEN).await?;
-            return Err(anyhow!(line));
+            let kind = crate::error::extract_reckless_error(&e)
+                .map_or(RecklessErrorCode::UninstallFailed, |re| re.kind);
+            return Err(rpc_error(kind, line, logger));
         }
     };
 
@@ -373,14 +410,22 @@ async fn uninstall(
         };
 
     if !errors.is_empty() {
-        return Err(anyhow!(
-            "failed to cleanly uninstall {plugin_name}: {}",
-            errors.join("; ")
-        ));
+        return Err(RecklessError::new(
+            RecklessErrorCode::UninstallFailed,
+            format!(
+                "failed to cleanly uninstall {plugin_name}: {}",
+                errors.join("; ")
+            ),
+        )
+        .into());
     }
 
     if !dir_exists && running_matches.is_empty() && !config_cleaned {
-        return Err(anyhow!("{plugin_name} is not installed"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::NotInstalled,
+            format!("{plugin_name} is not installed"),
+        )
+        .into());
     }
 
     if dir_exists {

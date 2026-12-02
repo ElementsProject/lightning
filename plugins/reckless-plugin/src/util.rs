@@ -26,9 +26,12 @@ use tokio_util::codec::FramedRead;
 use url::Url;
 use which::which;
 
-use crate::structs::{
-    GetManifestResponse, Installer, PluginOrigin, PluginState, RecklessLogger, RecklessManifest,
-    RecklessPlugin, parse_key_val,
+use crate::{
+    error::{RecklessError, RecklessErrorCode, extract_reckless_error},
+    structs::{
+        GetManifestResponse, Installer, PluginOrigin, PluginState, RecklessLogger,
+        RecklessManifest, RecklessPlugin, parse_key_val,
+    },
 };
 
 const DEFAULT_REPO: &str = "https://github.com/lightningd/plugins";
@@ -137,7 +140,8 @@ pub async fn get_plugin_manifest(
     let mut child = Command::new(entrypoint)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|e| RecklessError::new(RecklessErrorCode::StartFailed, e.to_string()))?;
 
     let line = format!("spawned: {}", entrypoint.display());
     logger.log(&line, LogLevel::DEBUG).await?;
@@ -173,15 +177,20 @@ pub async fn get_plugin_manifest(
         let mut message_count = 0;
 
         loop {
-            let message = reader
-                .next()
-                .await
-                .ok_or_else(|| anyhow!("plugin exited before sending getmanifest response"))??;
+            let message = reader.next().await.ok_or_else(|| {
+                RecklessError::new(
+                    RecklessErrorCode::StartFailed,
+                    "plugin exited before sending getmanifest response",
+                )
+            })??;
 
             message_count += 1;
 
             if message_count > 100 {
-                return Err(anyhow!("plugin send alot, but no manifest found"));
+                return Err(anyhow::Error::new(RecklessError::new(
+                    RecklessErrorCode::StartFailed,
+                    "plugin send alot, but no manifest found",
+                )));
             }
 
             let line = format!("got message: `{message}`");
@@ -201,7 +210,12 @@ pub async fn get_plugin_manifest(
             if json.get("id") == Some(&serde_json::Value::String("reckless-1".into())) {
                 let result = json
                     .get_mut("result")
-                    .ok_or_else(|| anyhow!("invalid getmanifest response, no `result`"))?
+                    .ok_or_else(|| {
+                        RecklessError::new(
+                            RecklessErrorCode::StartFailed,
+                            "invalid getmanifest response, no `result`",
+                        )
+                    })?
                     .take();
 
                 return Ok(result);
@@ -209,7 +223,12 @@ pub async fn get_plugin_manifest(
         }
     })
     .await
-    .map_err(|_| anyhow!("timed out reading getmanifest response"))??;
+    .map_err(|_| {
+        RecklessError::new(
+            RecklessErrorCode::StartFailed,
+            "timed out reading getmanifest response",
+        )
+    })??;
 
     let parsed: GetManifestResponse = serde_json::from_value(result.clone())?;
     let line = format!("got manifest: {parsed:#?}");
@@ -242,12 +261,19 @@ pub fn parse_options(
     let mut result = Vec::new();
 
     for (option_name, value_str) in options {
-        let manifest_opt = manifest_options
-            .get(option_name)
-            .ok_or_else(|| anyhow!("option {option_name} not found in manifest"))?;
+        let manifest_opt = manifest_options.get(option_name).ok_or_else(|| {
+            RecklessError::new(
+                RecklessErrorCode::InvalidParams,
+                format!("option {option_name} not found in manifest"),
+            )
+        })?;
 
         if !manifest_opt.is_multi() && !seen.insert(option_name) {
-            return Err(anyhow!("{option_name} is not a multi option"));
+            return Err(RecklessError::new(
+                RecklessErrorCode::InvalidParams,
+                format!("{option_name} is not a multi option"),
+            )
+            .into());
         }
 
         let value = match (&manifest_opt.value_type, value_str) {
@@ -255,17 +281,33 @@ pub fn parse_options(
                 Some(options::Value::String(v.clone()))
             }
             (cln_plugin::options::ValueType::Integer, Some(v)) => {
-                Some(options::Value::Integer(i64::from_str(v)?))
+                let parsed = i64::from_str(v).map_err(|e| {
+                    RecklessError::new(
+                        RecklessErrorCode::InvalidParams,
+                        format!("invalid integer value for {option_name}: {e}"),
+                    )
+                })?;
+                Some(options::Value::Integer(parsed))
             }
             (cln_plugin::options::ValueType::Boolean, Some(v)) => {
-                Some(options::Value::Boolean(bool::from_str(v)?))
+                let parsed = bool::from_str(v).map_err(|e| {
+                    RecklessError::new(
+                        RecklessErrorCode::InvalidParams,
+                        format!("invalid boolean value for {option_name}: {e}"),
+                    )
+                })?;
+                Some(options::Value::Boolean(parsed))
             }
             (cln_plugin::options::ValueType::Flag, None) => None,
             _ => {
-                return Err(anyhow!(
-                    "Invalid option value, expected {:#?} for {option_name}",
-                    manifest_opt.value_type
-                ));
+                return Err(RecklessError::new(
+                    RecklessErrorCode::InvalidParams,
+                    format!(
+                        "Invalid option value, expected {:#?} for {option_name}",
+                        manifest_opt.value_type
+                    ),
+                )
+                .into());
             }
         };
 
@@ -278,27 +320,39 @@ pub fn parse_options(
 pub fn repo_path_from_url(url: &Url) -> Result<PathBuf, anyhow::Error> {
     let mut segments = url
         .path_segments()
-        .ok_or_else(|| anyhow!("No paths in git URL"))?;
-    let last = segments
-        .next_back()
-        .ok_or(anyhow!("Missing repo name in git URL"))?;
+        .ok_or_else(|| RecklessError::new(RecklessErrorCode::SourceError, "No paths in git URL"))?;
+    let last = segments.next_back().ok_or_else(|| {
+        RecklessError::new(
+            RecklessErrorCode::SourceError,
+            "Missing repo name in git URL",
+        )
+    })?;
 
     let repo_name = last.trim_end_matches(".git");
 
     if repo_name.is_empty() {
-        return Err(anyhow!("could not determine repo name"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::SourceError,
+            "could not determine repo name",
+        )
+        .into());
     }
 
-    let repo_owner = segments
-        .next_back()
-        .ok_or(anyhow!("Missing repo owner in git URL"))?;
+    let repo_owner = segments.next_back().ok_or_else(|| {
+        RecklessError::new(
+            RecklessErrorCode::SourceError,
+            "Missing repo owner in git URL",
+        )
+    })?;
 
     for segment in segments {
         if segment == "tree" {
-            return Err(anyhow!(
+            return Err(RecklessError::new(
+                RecklessErrorCode::SourceError,
                 "Please provide a URL with only the repo owner and name, not a tree reference. \
-                You can specify a branch when installing a plugin."
-            ));
+                You can specify a branch when installing a plugin.",
+            )
+            .into());
         }
     }
 
@@ -319,56 +373,81 @@ pub async fn init_plugin_repo(
             if let Some(github_redir) = &plugin.state().github_redir {
                 let line = format!("using github redirect: file://{github_redir}");
                 logger.log(&line, LogLevel::INFO).await?;
-                url = Url::from_str(&format!("file://{github_redir}"))?;
+                url = Url::from_str(&format!("file://{github_redir}")).map_err(|e| {
+                    RecklessError::new(RecklessErrorCode::SourceError, e.to_string())
+                })?;
             }
         }
     }
+
+    let map_source_err = |e: anyhow::Error| -> anyhow::Error {
+        RecklessError::new(RecklessErrorCode::SourceError, e.to_string()).into()
+    };
 
     if repo_path.exists() {
         let mut command = Command::new("git");
         command
             .args(["remote", "set-head", "origin", "-a"])
             .current_dir(&repo_path);
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
 
         let mut command = Command::new("git");
         command
             .args(["symbolic-ref", "refs/remotes/origin/HEAD", "--short"])
             .current_dir(&repo_path);
-        let default_branch = run_logged_command(command, logger).await?;
+        let default_branch = run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
         let default_branch = default_branch.trim_start_matches("origin/");
 
         let mut command = Command::new("git");
         command
             .args(["checkout", default_branch])
             .current_dir(&repo_path);
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
 
         let mut command = Command::new("git");
         command.args(["pull", "--ff-only"]).current_dir(&repo_path);
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
     } else {
         let repo_path_str = repo_path
             .to_str()
-            .ok_or_else(|| anyhow!("path is invalid"))?;
+            .ok_or_else(|| RecklessError::new(RecklessErrorCode::SourceError, "path is invalid"))?;
         let mut command = Command::new("git");
         command.args(["clone", "--recursive", url.as_str(), repo_path_str]);
-        run_logged_command(command, logger).await?;
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
     }
 
     let mut command = Command::new("git");
     command
         .args(["submodule", "sync", "--recursive"])
         .current_dir(&repo_path);
-    run_logged_command(command, logger).await?;
+    run_logged_command(command, logger)
+        .await
+        .map_err(map_source_err)?;
 
     let mut command = Command::new("git");
     command
         .args(["submodule", "update", "--init", "--recursive"])
         .current_dir(&repo_path);
-    run_logged_command(command, logger).await?;
+    run_logged_command(command, logger)
+        .await
+        .map_err(map_source_err)?;
 
     Ok(repo_path)
+}
+
+pub struct SourceSearchResult {
+    pub plugins: HashMap<String, RecklessPlugin>,
+    pub missing_tools: HashMap<String, RecklessError>,
 }
 
 pub async fn find_plugin_locs(
@@ -376,6 +455,7 @@ pub async fn find_plugin_locs(
     origin: String,
     repo_dir: PathBuf,
     max_depth: usize,
+    missing_tools: &mut HashMap<String, RecklessError>,
     logger: &mut RecklessLogger<'_>,
 ) -> Result<HashMap<String, RecklessPlugin>, anyhow::Error> {
     let line = format!("trying to find plugins in: `{}`", repo_dir.display());
@@ -437,6 +517,11 @@ pub async fn find_plugin_locs(
                 continue;
             }
             Err(e) => {
+                if let Some(re) = extract_reckless_error(&e) {
+                    if re.kind == RecklessErrorCode::MissingBuildTool {
+                        missing_tools.insert(normalize_plugin_name(name), re.clone());
+                    }
+                }
                 let line = format!("could not detect installer for {}: {e}", path.display());
                 logger.log(&line, LogLevel::UNUSUAL).await?;
             }
@@ -594,7 +679,11 @@ pub async fn read_metadata(
     plugin_dir: &Path,
 ) -> Result<RecklessPlugin, anyhow::Error> {
     if !plugin_dir.exists() {
-        return Err(anyhow!("{plugin_name} is not installed"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::NotInstalled,
+            format!("{plugin_name} is not installed"),
+        )
+        .into());
     }
 
     let metadata_file = plugin_dir.join(".metadata.json");
@@ -613,11 +702,17 @@ pub fn parse_target(target: &str) -> Result<(String, Option<String>), anyhow::Er
         (normalize_plugin_name(target), None)
     };
     if name.contains('/') {
-        return Err(anyhow!("invalid plugin name"));
+        return Err(
+            RecklessError::new(RecklessErrorCode::InvalidParams, "invalid plugin name").into(),
+        );
     }
     let name = if let Some((base, extension)) = name.split_once('.') {
         if extension.contains('.') {
-            return Err(anyhow!("invalid plugin name, too many `.`"));
+            return Err(RecklessError::new(
+                RecklessErrorCode::InvalidParams,
+                "invalid plugin name, too many `.`",
+            )
+            .into());
         }
         // We don't want file extensions in the name but we also had plugin names
         // like go-lnmetrics.reporter
@@ -688,7 +783,11 @@ pub async fn parse_install_target(
             Err(e2) => {
                 logger.log(&e1.to_string(), LogLevel::BROKEN).await?;
                 logger.log(&e2.to_string(), LogLevel::BROKEN).await?;
-                return Err(anyhow!("neither a valid target or path"));
+                return Err(RecklessError::new(
+                    RecklessErrorCode::InvalidParams,
+                    "neither a valid target or path",
+                )
+                .into());
             }
         },
     };
@@ -838,7 +937,12 @@ pub async fn detect_installer(
         if which("cargo").is_ok() {
             return Ok(Installer::Rust);
         }
-        return Err(anyhow!("rust plugin requires cargo"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "rust plugin requires cargo",
+        )
+        .with_detail("tool", "cargo")
+        .into());
     }
 
     if has("go.mod").is_some() {
@@ -848,7 +952,12 @@ pub async fn detect_installer(
         if which("go").is_ok() {
             return Ok(Installer::Go);
         }
-        return Err(anyhow!("go plugin requires go"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "go plugin requires go",
+        )
+        .with_detail("tool", "go")
+        .into());
     }
 
     let entry_is_python = entry_file.as_ref().is_some_and(|ef| {
@@ -864,7 +973,12 @@ pub async fn detect_installer(
         if which("npm").is_ok() {
             return Ok(Installer::Nodejs);
         }
-        return Err(anyhow!("node plugin requires npm"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "node plugin requires npm",
+        )
+        .with_detail("tool", "npm")
+        .into());
     }
 
     let actual_python_entry =
@@ -885,28 +999,48 @@ pub async fn detect_installer(
         if which("uv").is_ok() {
             return Ok(Installer::PythonUvShebang);
         }
-        return Err(anyhow!("python plugin uses uv shebang but uv not found"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "python plugin uses uv shebang but uv not found",
+        )
+        .with_detail("tool", "uv")
+        .into());
     }
 
     if has("uv.lock").is_some() {
         if which("uv").is_ok() {
             return Ok(Installer::PythonUv);
         }
-        return Err(anyhow!("python plugin uses uv but uv not found"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "python plugin uses uv but uv not found",
+        )
+        .with_detail("tool", "uv")
+        .into());
     }
 
     if has("poetry.lock").is_some() {
         if which("poetry").is_ok() {
             return Ok(Installer::PoetryVenv);
         }
-        return Err(anyhow!("python plugin uses poetry but poetry not found"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "python plugin uses poetry but poetry not found",
+        )
+        .with_detail("tool", "poetry")
+        .into());
     }
 
     if has("pyproject.toml").is_some() {
         if which("pip").is_ok() {
             return Ok(Installer::PyprojectViaPip);
         }
-        return Err(anyhow!("python pyproject.toml detected but no pip found"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "python pyproject.toml detected but no pip found",
+        )
+        .with_detail("tool", "pip")
+        .into());
     }
 
     if has("requirements.txt").is_some() {
@@ -916,12 +1050,19 @@ pub async fn detect_installer(
         if which("pip").is_ok() {
             return Ok(Installer::Python);
         }
-        return Err(anyhow!("python requirements.txt detected but no pip found"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::MissingBuildTool,
+            "python requirements.txt detected but no pip found",
+        )
+        .with_detail("tool", "pip")
+        .into());
     }
 
-    Err(anyhow!(
-        "plugin language could not be detected or is unsupported"
-    ))
+    Err(RecklessError::new(
+        RecklessErrorCode::NotInstallable,
+        "plugin language could not be detected or is unsupported",
+    )
+    .into())
 }
 
 async fn has_uv_shebang(path: PathBuf) -> Result<bool, anyhow::Error> {
@@ -1180,7 +1321,11 @@ pub async fn cln_start_plugin(
             logger.log(&line, LogLevel::INFO).await?;
         }
         Err(e) => {
-            return Err(anyhow!("{plugin_name} failed to start: {}", e.message));
+            return Err(RecklessError::new(
+                RecklessErrorCode::StartFailed,
+                format!("{plugin_name} failed to start: {}", e.message),
+            )
+            .into());
         }
     }
 
@@ -1227,8 +1372,19 @@ pub async fn search_sources(
     search_name: Option<String>,
     logger: &mut RecklessLogger<'_>,
 ) -> Result<HashMap<String, RecklessPlugin>, anyhow::Error> {
+    Ok(search_sources_detailed(plugin, search_name, logger)
+        .await?
+        .plugins)
+}
+
+pub async fn search_sources_detailed(
+    plugin: &Plugin<PluginState>,
+    search_name: Option<String>,
+    logger: &mut RecklessLogger<'_>,
+) -> Result<SourceSearchResult, anyhow::Error> {
     let (sources, _source_file) = read_sources_file(plugin).await?;
     let mut rl_plugins = HashMap::new();
+    let mut missing_tools = HashMap::new();
 
     let mut urls: Vec<String> = Vec::new();
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -1241,7 +1397,8 @@ pub async fn search_sources(
     }
 
     for url_str in &urls {
-        let url = Url::from_str(url_str)?;
+        let url = Url::from_str(url_str)
+            .map_err(|e| RecklessError::new(RecklessErrorCode::SourceError, e.to_string()))?;
         let repo_dir = init_plugin_repo(plugin, url.clone(), logger).await?;
         rl_plugins.extend(
             find_plugin_locs(
@@ -1249,6 +1406,7 @@ pub async fn search_sources(
                 url.as_str().to_owned(),
                 repo_dir,
                 5,
+                &mut missing_tools,
                 logger,
             )
             .await?,
@@ -1264,6 +1422,7 @@ pub async fn search_sources(
                     .to_owned(),
                 path,
                 3,
+                &mut missing_tools,
                 logger,
             )
             .await?,
@@ -1306,7 +1465,10 @@ pub async fn search_sources(
         logger.log(line, LogLevel::INFO).await?;
     }
 
-    Ok(exact_matches)
+    Ok(SourceSearchResult {
+        plugins: exact_matches,
+        missing_tools,
+    })
 }
 
 pub async fn add_plugin_to_config(

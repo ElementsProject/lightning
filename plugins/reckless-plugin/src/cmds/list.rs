@@ -1,12 +1,12 @@
 use std::{collections::HashMap, path::Path};
 
-use anyhow::anyhow;
 use cln_plugin::Plugin;
 use cln_rpc::notifications::LogLevel;
 use serde_json::json;
 use tokio::fs;
 
 use crate::{
+    error::{RecklessErrorCode, to_rpc_error},
     structs::{
         ListavailableResponse, ListavailableResult, ListinstalledResponse, ListinstalledResult,
         Metadata, PluginState, RecklessLogger, RecklessTopic,
@@ -26,7 +26,7 @@ pub async fn handle_list_available(
         Ok(o) => o,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     };
 
@@ -50,7 +50,7 @@ pub async fn handle_list_installed(
         Ok(i) => i,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(anyhow!(e.to_string()));
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
         }
     };
 
@@ -63,7 +63,7 @@ pub async fn handle_list_installed(
         Ok(l) => l,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(anyhow!(e.to_string()));
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
         }
     };
     for plugin_name in legacy {

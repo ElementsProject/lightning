@@ -16,7 +16,11 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use url::Url;
 
-use crate::{RECKLESS_NOTIFICATION, util::validate_path};
+use crate::{
+    RECKLESS_NOTIFICATION,
+    error::{RecklessError, RecklessErrorCode},
+    util::validate_path,
+};
 
 #[derive(Clone)]
 pub struct PluginState {
@@ -52,6 +56,9 @@ impl<'a> RecklessLogger<'a> {
             topic,
             verbose,
         }
+    }
+    pub fn into_log(self) -> Vec<String> {
+        self.log
     }
     #[allow(clippy::cast_precision_loss)]
     pub async fn log(&mut self, line: &str, log_level: LogLevel) -> Result<(), anyhow::Error> {
@@ -452,13 +459,21 @@ impl PluginOrigin {
                 if matches!(url.scheme(), "http" | "https") {
                     Ok(PluginOrigin::Url(original_source.to_owned()))
                 } else {
-                    Err(anyhow!(
-                        "only http/https are supported for remote git \
-                        repositories: {original_source}"
-                    ))
+                    Err(RecklessError::new(
+                        RecklessErrorCode::SourceError,
+                        format!(
+                            "only http/https are supported for remote git \
+                            repositories: {original_source}"
+                        ),
+                    )
+                    .into())
                 }
             }
-            _ => Ok(PluginOrigin::LocalPath(validate_path(original_source)?)),
+            _ => Ok(PluginOrigin::LocalPath(
+                validate_path(original_source).map_err(|e| {
+                    RecklessError::new(RecklessErrorCode::SourceError, e.to_string())
+                })?,
+            )),
         }
     }
 }

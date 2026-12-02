@@ -20,10 +20,12 @@ use crate::{
         tip::handle_tip,
         update::handle_update,
     },
+    error::{RecklessErrorCode, rpc_error_no_log, to_rpc_error_with_log},
     structs::PluginState,
 };
 
 mod cmds;
+mod error;
 mod installers;
 mod structs;
 mod util;
@@ -149,7 +151,8 @@ async fn reckless(
     plugin: Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let gather_args = structs::json_to_argv(&args)?;
+    let gather_args = structs::json_to_argv(&args)
+        .map_err(|e| to_rpc_error_with_log(e, RecklessErrorCode::InvalidParams, Vec::new()))?;
 
     let parsed = match RecklessArgs::try_parse_from(gather_args) {
         Ok(p) => p,
@@ -159,9 +162,9 @@ async fn reckless(
             );
         }
         Err(e) => {
-            return Err(anyhow::anyhow!(
-                "{}",
-                e.render().to_string().replace('\n', " ")
+            return Err(rpc_error_no_log(
+                RecklessErrorCode::InvalidParams,
+                e.render().to_string().replace('\n', " "),
             ));
         }
     };

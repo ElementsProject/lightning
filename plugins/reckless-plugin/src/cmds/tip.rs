@@ -1,9 +1,9 @@
-use anyhow::anyhow;
 use cln_plugin::Plugin;
 use cln_rpc::{model::requests::XpayRequest, notifications::LogLevel, primitives::Amount};
 use serde_json::json;
 
 use crate::{
+    error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     structs::{PluginState, RecklessLogger, RecklessTopic, TipArgs, TipResponse},
     util::{parse_target, read_metadata, search_sources},
 };
@@ -19,13 +19,13 @@ pub async fn handle_tip(
         Ok(res) => res,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
     }
 
     let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
@@ -38,7 +38,10 @@ pub async fn handle_tip(
                 let line =
                     format!("installed version of {plugin_name} has no offer, checking sources...");
                 logger.log(&line, LogLevel::INFO).await?;
-                get_offer_from_sources(&plugin, &plugin_name, &mut logger).await?
+                match get_offer_from_sources(&plugin, &plugin_name, &mut logger).await {
+                    Ok(o) => o,
+                    Err(e) => return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger)),
+                }
             }
         }
         Err(e) => {
@@ -46,14 +49,17 @@ pub async fn handle_tip(
             let line = format!("{plugin_name} not installed, searching in sources...");
             logger.log(&line, LogLevel::INFO).await?;
 
-            get_offer_from_sources(&plugin, &plugin_name, &mut logger).await?
+            match get_offer_from_sources(&plugin, &plugin_name, &mut logger).await {
+                Ok(o) => o,
+                Err(e) => return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger)),
+            }
         }
     };
 
     let Some(offer) = offer else {
-        return Err(anyhow!(
-            "no offer found in reckless manifest for {plugin_name}"
-        ));
+        let line = format!("no offer found in reckless manifest for {plugin_name}");
+        logger.log(&line, LogLevel::UNUSUAL).await?;
+        return Err(rpc_error(RecklessErrorCode::TipFailed, line, logger));
     };
 
     let line = format!(
@@ -87,7 +93,7 @@ pub async fn handle_tip(
                 args.amount_msat
             );
             logger.log(&line, LogLevel::UNUSUAL).await?;
-            return Err(anyhow!(line));
+            return Err(rpc_error(RecklessErrorCode::TipFailed, line, logger));
         }
     };
 
@@ -115,7 +121,11 @@ async fn get_offer_from_sources(
         }
     };
     let Some(rlp) = search_results.get(plugin_name) else {
-        return Err(anyhow!("{plugin_name} not found installed or in sources"));
+        return Err(RecklessError::new(
+            RecklessErrorCode::PluginNotFound,
+            format!("{plugin_name} not found installed or in sources"),
+        )
+        .into());
     };
 
     Ok(rlp.manifest().offer.clone())

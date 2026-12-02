@@ -11,6 +11,7 @@ use tokio::{
 use url::Url;
 
 use crate::{
+    error::{RecklessErrorCode, rpc_error, to_rpc_error},
     structs::{PluginOrigin, PluginState, RecklessLogger, RecklessTopic, SourcesResponse},
     util::{init_plugin_repo, read_sources_file, repo_path_from_url},
 };
@@ -25,7 +26,7 @@ pub async fn handle_source_list(
         Ok(res) => res,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     };
 
@@ -45,7 +46,7 @@ pub async fn handle_source_add(
         Ok(res) => res,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     };
 
@@ -53,23 +54,46 @@ pub async fn handle_source_add(
         Ok(f) => f,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(anyhow!(e));
+            return Err(to_rpc_error(
+                anyhow!(e),
+                RecklessErrorCode::SourceError,
+                logger,
+            ));
         }
     };
 
-    let add_source = PluginOrigin::new(&target)?;
+    let add_source = match PluginOrigin::new(&target) {
+        Ok(s) => s,
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+        }
+    };
 
     for source in &sources {
         if source == &add_source {
             let line = format!("source {target} already exists");
             logger.log(&line, LogLevel::UNUSUAL).await?;
-            return Err(anyhow!(line));
+            return Err(rpc_error(RecklessErrorCode::SourceError, line, logger));
         }
     }
 
     if let PluginOrigin::Url(url_str) = &add_source {
-        let url = Url::from_str(url_str)?;
-        init_plugin_repo(&plugin, url, &mut logger).await?;
+        let url = match Url::from_str(url_str) {
+            Ok(u) => u,
+            Err(e) => {
+                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                return Err(to_rpc_error(
+                    anyhow!(e),
+                    RecklessErrorCode::SourceError,
+                    logger,
+                ));
+            }
+        };
+        if let Err(e) = init_plugin_repo(&plugin, url, &mut logger).await {
+            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+        }
     }
 
     if let Err(e) = file_handle
@@ -77,7 +101,11 @@ pub async fn handle_source_add(
         .await
     {
         logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-        return Err(anyhow!(e));
+        return Err(to_rpc_error(
+            anyhow!(e),
+            RecklessErrorCode::SourceError,
+            logger,
+        ));
     }
 
     sources.push(add_source);
@@ -98,21 +126,33 @@ pub async fn handle_source_remove(
         Ok(res) => res,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     };
 
-    let del_source = PluginOrigin::new(&target)?;
+    let del_source = match PluginOrigin::new(&target) {
+        Ok(s) => s,
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+        }
+    };
 
     let Some(i) = sources.iter().position(|s| s == &del_source) else {
-        return Err(anyhow!("source {target} not found"));
+        let line = format!("source {target} not found");
+        logger.log(&line, LogLevel::UNUSUAL).await?;
+        return Err(rpc_error(RecklessErrorCode::SourceError, line, logger));
     };
 
     let contents = match fs::read_to_string(&source_file).await {
         Ok(c) => c,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(anyhow!(e));
+            return Err(to_rpc_error(
+                anyhow!(e),
+                RecklessErrorCode::SourceError,
+                logger,
+            ));
         }
     };
 
@@ -133,7 +173,11 @@ pub async fn handle_source_remove(
 
     if let Err(e) = fs::write(&source_file, format!("{}\n", kept.join("\n"))).await {
         logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-        return Err(anyhow!(e));
+        return Err(to_rpc_error(
+            anyhow!(e),
+            RecklessErrorCode::SourceError,
+            logger,
+        ));
     }
 
     sources.remove(i);
@@ -141,7 +185,7 @@ pub async fn handle_source_remove(
         Ok(res) => res,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     }
 

@@ -1,11 +1,11 @@
 use std::{collections::HashSet, path::Path};
 
-use anyhow::anyhow;
 use cln_plugin::Plugin;
 use cln_rpc::notifications::LogLevel;
 use serde_json::json;
 
 use crate::{
+    error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     structs::{
         CommonResult, DisableResponse, EnableArgs, EnableResponse, PluginState, RecklessLogger,
         RecklessPlugin, RecklessTopic,
@@ -28,13 +28,13 @@ pub async fn handle_enable(
         Ok((n, g)) => (n, g),
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
     }
 
     let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
@@ -43,7 +43,7 @@ pub async fn handle_enable(
         Ok(p) => p,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::NotInstalled, logger));
         }
     };
 
@@ -58,7 +58,7 @@ pub async fn handle_enable(
         Ok(()) => CommonResult { plugin_name },
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
         }
     };
 
@@ -96,7 +96,12 @@ pub async fn enable_plugin(
     if let Some(req_opts) = rl_plugin.manifest().required_options.as_ref() {
         for option in req_opts {
             if !parsed_options.iter().any(|(o, _)| o == option) {
-                return Err(anyhow!("option `{option}` is required"));
+                return Err(RecklessError::new(
+                    RecklessErrorCode::MissingOption,
+                    format!("option `{option}` is required"),
+                )
+                .with_detail("option", option.clone())
+                .into());
             }
         }
     }
@@ -105,7 +110,7 @@ pub async fn enable_plugin(
     if running_plugins.contains(&entry_file) {
         let line = format!("Plugin {} is already running", rl_plugin.name());
         logger.log(&line, LogLevel::INFO).await?;
-        return Err(anyhow!(line));
+        return Err(RecklessError::new(RecklessErrorCode::AlreadyRunning, line).into());
     }
 
     if plugin_manifest.is_dynamic() {
@@ -131,7 +136,11 @@ pub async fn enable_plugin(
             logger.log(&line, LogLevel::INFO).await?;
         }
         Err(e) => {
-            return Err(anyhow!("{} failed to enable: {e}", rl_plugin.name()));
+            return Err(RecklessError::new(
+                RecklessErrorCode::StartFailed,
+                format!("{} failed to enable: {e}", rl_plugin.name()),
+            )
+            .into());
         }
     }
 
@@ -149,13 +158,13 @@ pub async fn handle_disable(
         Ok((pn, g)) => (pn, g),
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
-        return Err(anyhow!(line));
+        return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
     }
 
     let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
@@ -164,7 +173,7 @@ pub async fn handle_disable(
         Ok(p) => p,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::NotInstalled, logger));
         }
     };
 
@@ -172,7 +181,7 @@ pub async fn handle_disable(
         Ok(_) => CommonResult { plugin_name },
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(e);
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
         }
     };
 

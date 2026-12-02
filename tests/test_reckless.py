@@ -1086,3 +1086,98 @@ def test_notification(node_factory):
     datetime.fromisoformat(
         re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2}|Z)$", r".\1\2", ts).replace("Z", "+00:00")
     )
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_structured_error_codes(node_factory, tmp_path):
+    """Distinct failure modes return distinct JSON-RPC codes, stable data.error
+    identifiers, and the command log in data.log."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "errrepo"
+    # Plugin declaring a required option in manifest.json
+    req_plug = repo / "testplugmanireq"
+    req_plug.mkdir(parents=True)
+    (req_plug / "testplugmanireq.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "plugin.add_option('my-req-opt', None, 'required option')\n"
+        "plugin.run()\n"
+    )
+    (req_plug / "requirements.txt").write_text(req_ok)
+    (req_plug / "manifest.json").write_text(
+        json.dumps({"required_options": ["my-req-opt"]})
+    )
+
+    # Plugin marked installable: false
+    noinst_plug = repo / "testplugnoinst"
+    noinst_plug.mkdir(parents=True)
+    (noinst_plug / "testplugnoinst.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "plugin.run()\n"
+    )
+    (noinst_plug / "requirements.txt").write_text(req_ok)
+    (noinst_plug / "manifest.json").write_text(json.dumps({"installable": False}))
+
+    node = node_factory.get_node(
+        options={},
+        broken_log=".*sofijowesifjwoiefjow.*|.*unsatisfiable.*|.*NOT uninstalled.*",
+    )
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+
+    def assert_err(args, expected_code, expected_id, expect_log=True):
+        with pytest.raises(RpcError) as exc_info:
+            node.rpc.call("reckless", args)
+        err = exc_info.value.error
+        assert err["code"] == expected_code, err
+        assert isinstance(err["data"], dict), err
+        assert err["data"]["error"] == expected_id, err
+        assert isinstance(err["data"]["log"], list), err
+        if expect_log:
+            assert len(err["data"]["log"]) > 0, err
+        return err
+
+    # -32602 invalid_params
+    assert_err(["bogus"], -32602, "invalid_params", expect_log=False)
+
+    # 2100 plugin_not_found
+    assert_err(["install", "-v", "doesnotexist"], 2100, "plugin_not_found")
+
+    # 2101 not_installed
+    assert_err(["enable", "-v", "neverinstalled"], 2101, "not_installed")
+    assert_err(["uninstall", "-v", "neverinstalled"], 2101, "not_installed")
+
+    # 2102 already_installed & 2103 already_running
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"]
+    assert_err(["install", "-v", "testplugpass"], 2102, "already_installed")
+    assert_err(["enable", "-v", "testplugpass"], 2103, "already_running")
+
+    # 2104 missing_option (with data.option)
+    r = node.rpc.call("reckless", ["install", "-v", "testplugmanireq"])
+    assert not r["install"]["enabled"]
+    err = assert_err(["enable", "-v", "testplugmanireq"], 2104, "missing_option")
+    assert err["data"]["option"] == "my-req-opt"
+
+    # 2106 build_failed
+    assert_err(["install", "-v", "testpluginvaliddeps"], 2106, "build_failed")
+
+    # 2107 start_failed
+    r = node.rpc.call("reckless", ["install", "-v", "testplugreqopts"])
+    assert not r["install"]["enabled"]
+    assert_err(["enable", "-v", "testplugreqopts"], 2107, "start_failed")
+
+    # 2108 source_error
+    assert_err(["source", "-v", "add", "ftp://example.com/repo"], 2108, "source_error")
+    assert_err(
+        ["source", "-v", "remove", "https://example.com/missing"], 2108, "source_error"
+    )
+
+    # 2112 not_installable
+    assert_err(["install", "-v", "testplugnoinst"], 2112, "not_installable")
