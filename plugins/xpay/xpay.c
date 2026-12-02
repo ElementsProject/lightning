@@ -1208,6 +1208,20 @@ static void update_knowledge_from_error(struct command *aux_cmd,
 		goto disable_channel;
 	}
 
+	/* BOLT #4:
+	 * Error handling for HTLCs with `path_key` is particularly fraught,
+	 * since differences in implementations (or versions) may be leveraged
+	 * to de-anonymize elements of the blinded path. Thus the decision turn
+	 * every error into `invalid_onion_blinding` which will be converted to
+	 * a normal onion error by the introduction point.
+	 */
+	/* A well-behaved blinded path returns errors at the introduction node's
+	 * layer, but our hops stop at the fake hop into it.  A larger index can
+	 * only come from a node which didn't do that: treat it as coming from the
+	 * destination, and never index hops[] with it. */
+	if (index > tal_count(attempt->hops))
+		index = tal_count(attempt->hops);
+
 	/* We learned something about prior nodes */
 	for (size_t i = 0; i < index; i++) {
 		req = payment_ignored_req(aux_cmd, attempt, "askrene-channel-observation");
