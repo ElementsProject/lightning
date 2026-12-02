@@ -1987,6 +1987,13 @@
                 "description": [
                   "Source of configuration setting."
                 ]
+              },
+              "plugin": {
+                "added": "v27.03",
+                "type": "string",
+                "description": [
+                  "Plugin which registered this configuration setting."
+                ]
               }
             }
           }

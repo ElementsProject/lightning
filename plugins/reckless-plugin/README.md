@@ -28,7 +28,7 @@ lightning-cli reckless source add <source>
 
 ## List plugins
 
-There are two commands to list plugins. `listinstalled` to list all plugins that are installed by `reckless` and `listavailable` to list all plugins ready to be installed from your current sources.
+There are two commands to list plugins. `listinstalled` lists plugins installed through `reckless` (built-in plugins and plugins loaded outside of `reckless` are not included) together with their `enabled`/`running` state and active options, and `listavailable` lists plugins ready to be installed from your current sources.
 
 ## Installing a plugin
 

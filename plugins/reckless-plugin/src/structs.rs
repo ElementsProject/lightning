@@ -755,6 +755,13 @@ impl ListinstalledResponse {
         }
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstalledOption {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ListinstalledResult {
     plugin_name: String,
@@ -765,9 +772,24 @@ pub struct ListinstalledResult {
     requested_commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     installed_commit: Option<String>,
+    enabled: bool,
+    running: bool,
+    options: Vec<InstalledOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    short_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    long_description: Option<String>,
 }
 impl ListinstalledResult {
-    pub fn new(metadata: Metadata, plugin_name: String) -> ListinstalledResult {
+    pub fn new(
+        rl_plugin: RecklessPlugin,
+        plugin_name: String,
+        enabled: bool,
+        running: bool,
+        options: Vec<InstalledOption>,
+    ) -> ListinstalledResult {
+        let metadata = rl_plugin.metadata;
+        let manifest = rl_plugin.manifest;
         ListinstalledResult {
             plugin_name,
             installation_date: metadata.installation_date,
@@ -775,6 +797,11 @@ impl ListinstalledResult {
             original_source: metadata.original_source,
             requested_commit: metadata.requested_commit,
             installed_commit: metadata.installed_commit,
+            enabled,
+            running,
+            options,
+            short_description: manifest.short_description,
+            long_description: manifest.long_description,
         }
     }
 }

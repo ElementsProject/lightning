@@ -2662,6 +2662,7 @@ def listconfigs_configs_proxy2py(m):
 
 def listconfigs_configs_reckless_dir2py(m):
     return remove_default({
+        "plugin": m.plugin,  # PrimitiveField in generate_composite
         "source": m.source,  # PrimitiveField in generate_composite
         "value_str": m.value_str,  # PrimitiveField in generate_composite
     })
@@ -3639,14 +3640,26 @@ def reckless_listavailable2py(m):
     })
 
 
+def reckless_listinstalled_options2py(m):
+    return remove_default({
+        "name": m.name,  # PrimitiveField in generate_composite
+        "value": m.value,  # PrimitiveField in generate_composite
+    })
+
+
 def reckless_listinstalled2py(m):
     return remove_default({
+        "options": [reckless_listinstalled_options2py(i) for i in m.options],  # ArrayField[composite] in generate_composite
+        "enabled": m.enabled,  # PrimitiveField in generate_composite
         "installation_date": m.installation_date,  # PrimitiveField in generate_composite
         "installation_time": m.installation_time,  # PrimitiveField in generate_composite
         "installed_commit": m.installed_commit,  # PrimitiveField in generate_composite
+        "long_description": m.long_description,  # PrimitiveField in generate_composite
         "original_source": m.original_source,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
         "requested_commit": m.requested_commit,  # PrimitiveField in generate_composite
+        "running": m.running,  # PrimitiveField in generate_composite
+        "short_description": m.short_description,  # PrimitiveField in generate_composite
     })
 
 

@@ -11537,6 +11537,8 @@ pub mod responses {
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct ListconfigsConfigsRecklessdir {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub plugin: Option<String>,
 	    pub source: String,
 	    pub value_str: String,
 	}
@@ -13935,15 +13937,29 @@ pub mod responses {
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListinstalledOptions {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub value: Option<String>,
+	    pub name: String,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessListinstalled {
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub installed_commit: Option<String>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub long_description: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub requested_commit: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub short_description: Option<String>,
+	    pub enabled: bool,
 	    pub installation_date: String,
 	    pub installation_time: f64,
+	    pub options: Vec<RecklessListinstalledOptions>,
 	    pub original_source: String,
 	    pub plugin_name: String,
+	    pub running: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
