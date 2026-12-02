@@ -2,7 +2,10 @@ use std::{
     collections::HashSet,
     fmt::Display,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -42,25 +45,67 @@ impl PluginState {
     }
 }
 
+static NEXT_COMMAND_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_command_id() -> String {
+    let seq = NEXT_COMMAND_ID.fetch_add(1, Ordering::Relaxed);
+    let ts_ms = Utc::now().timestamp_millis();
+    format!("{ts_ms}-{seq}")
+}
+
+#[allow(clippy::cast_precision_loss)]
+pub fn build_reckless_log_notification(
+    id: &str,
+    command: RecklessLogCommand,
+    plugin_name: Option<&str>,
+    line: &str,
+    log_level: LogLevel,
+    now: chrono::DateTime<Utc>,
+) -> serde_json::Value {
+    let unix_timestamp = now.timestamp_millis() as f64 / 1_000.0;
+    let iso8601 = now.to_rfc3339();
+    let mut payload = serde_json::Map::new();
+    payload.insert("id".to_owned(), json!(id));
+    payload.insert("command".to_owned(), json!(command));
+    if let Some(plugin_name) = plugin_name {
+        payload.insert("plugin_name".to_owned(), json!(plugin_name));
+    }
+    payload.insert("level".to_owned(), json!(log_level));
+    payload.insert("log".to_owned(), json!(line));
+    payload.insert("time".to_owned(), json!(unix_timestamp.to_string()));
+    payload.insert("timestamp".to_owned(), json!(iso8601));
+    serde_json::Value::Object(payload)
+}
+
 pub struct RecklessLogger<'a> {
     plugin: &'a Plugin<PluginState>,
+    id: String,
+    command: RecklessLogCommand,
+    plugin_name: Option<String>,
     log: Vec<String>,
-    topic: RecklessTopic,
     verbose: bool,
 }
 impl<'a> RecklessLogger<'a> {
-    pub fn new(plugin: &'a Plugin<PluginState>, topic: RecklessTopic, verbose: bool) -> Self {
+    pub fn new(
+        plugin: &'a Plugin<PluginState>,
+        command: RecklessLogCommand,
+        verbose: bool,
+    ) -> Self {
         Self {
             plugin,
+            id: next_command_id(),
+            command,
+            plugin_name: None,
             log: Vec::new(),
-            topic,
             verbose,
         }
     }
-    pub fn into_log(self) -> Vec<String> {
-        self.log
+    pub fn set_plugin_name(&mut self, plugin_name: Option<String>) {
+        self.plugin_name = plugin_name;
     }
-    #[allow(clippy::cast_precision_loss)]
+    pub fn into_parts(self) -> (String, Vec<String>) {
+        (self.id, self.log)
+    }
     pub async fn log(&mut self, line: &str, log_level: LogLevel) -> Result<(), anyhow::Error> {
         if !self.verbose
             && (log_level == LogLevel::IO
@@ -97,22 +142,17 @@ impl<'a> RecklessLogger<'a> {
                 }
             }
 
-            if let RecklessTopic::Install = self.topic {
-                let now = Utc::now();
-
-                let unix_timestamp = now.timestamp_millis() as f64 / 1_000.0;
-                let iso8601 = now.to_rfc3339();
-                self.plugin
-                    .send_custom_notification(
-                        RECKLESS_NOTIFICATION.to_owned(),
-                        json!({
-                            "level": log_level,
-                            "log": line, 
-                            "time": &unix_timestamp.to_string(),
-                            "timestamp": iso8601}),
-                    )
-                    .await?;
-            }
+            let payload = build_reckless_log_notification(
+                &self.id,
+                self.command,
+                self.plugin_name.as_deref(),
+                line,
+                log_level,
+                Utc::now(),
+            );
+            self.plugin
+                .send_custom_notification(RECKLESS_NOTIFICATION.to_owned(), payload)
+                .await?;
         }
 
         Ok(())
@@ -351,13 +391,17 @@ pub enum Installer {
     Custom,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum RecklessTopic {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecklessLogCommand {
     Install,
+    Update,
     Uninstall,
-    Search,
     Enable,
+    Disable,
     Source,
+    Listavailable,
+    Listinstalled,
     Tip,
 }
 
@@ -634,12 +678,14 @@ impl Metadata {
 
 #[derive(Debug, Serialize)]
 pub struct InstallResponse {
+    id: String,
     install: InstallResult,
     log: Vec<String>,
 }
 impl InstallResponse {
     pub fn new(result: InstallResult, logger: RecklessLogger) -> InstallResponse {
         InstallResponse {
+            id: logger.id,
             install: result,
             log: logger.log,
         }
@@ -655,12 +701,14 @@ pub struct InstallResult {
 
 #[derive(Debug, Serialize)]
 pub struct UpdateResponse {
+    id: String,
     update: Vec<InstallResult>,
     log: Vec<String>,
 }
 impl UpdateResponse {
     pub fn new(result: Vec<InstallResult>, logger: RecklessLogger) -> UpdateResponse {
         UpdateResponse {
+            id: logger.id,
             update: result,
             log: logger.log,
         }
@@ -669,12 +717,14 @@ impl UpdateResponse {
 
 #[derive(Debug, Serialize)]
 pub struct UninstallResponse {
+    id: String,
     uninstall: CommonResult,
     log: Vec<String>,
 }
 impl UninstallResponse {
     pub fn new(result: CommonResult, logger: RecklessLogger) -> UninstallResponse {
         UninstallResponse {
+            id: logger.id,
             uninstall: result,
             log: logger.log,
         }
@@ -682,12 +732,14 @@ impl UninstallResponse {
 }
 #[derive(Debug, Serialize)]
 pub struct EnableResponse {
+    id: String,
     enable: CommonResult,
     log: Vec<String>,
 }
 impl EnableResponse {
     pub fn new(result: CommonResult, logger: RecklessLogger) -> EnableResponse {
         EnableResponse {
+            id: logger.id,
             enable: result,
             log: logger.log,
         }
@@ -695,12 +747,14 @@ impl EnableResponse {
 }
 #[derive(Debug, Serialize)]
 pub struct DisableResponse {
+    id: String,
     disable: CommonResult,
     log: Vec<String>,
 }
 impl DisableResponse {
     pub fn new(result: CommonResult, logger: RecklessLogger) -> DisableResponse {
         DisableResponse {
+            id: logger.id,
             disable: result,
             log: logger.log,
         }
@@ -713,12 +767,14 @@ pub struct CommonResult {
 
 #[derive(Debug, Serialize)]
 pub struct ListavailableResponse {
+    id: String,
     listavailable: Vec<ListavailableResult>,
     log: Vec<String>,
 }
 impl ListavailableResponse {
     pub fn new(result: Vec<ListavailableResult>, logger: RecklessLogger) -> ListavailableResponse {
         ListavailableResponse {
+            id: logger.id,
             listavailable: result,
             log: logger.log,
         }
@@ -744,12 +800,14 @@ impl From<RecklessPlugin> for ListavailableResult {
 
 #[derive(Debug, Serialize)]
 pub struct ListinstalledResponse {
+    id: String,
     listinstalled: Vec<ListinstalledResult>,
     log: Vec<String>,
 }
 impl ListinstalledResponse {
     pub fn new(result: Vec<ListinstalledResult>, logger: RecklessLogger) -> ListinstalledResponse {
         ListinstalledResponse {
+            id: logger.id,
             listinstalled: result,
             log: logger.log,
         }
@@ -808,12 +866,14 @@ impl ListinstalledResult {
 
 #[derive(Debug, Serialize)]
 pub struct SourcesResponse {
+    id: String,
     sources: Vec<PluginOrigin>,
     log: Vec<String>,
 }
 impl SourcesResponse {
     pub fn new(result: Vec<PluginOrigin>, logger: RecklessLogger) -> SourcesResponse {
         SourcesResponse {
+            id: logger.id,
             sources: result,
             log: logger.log,
         }
@@ -822,12 +882,14 @@ impl SourcesResponse {
 
 #[derive(Debug, Serialize)]
 pub struct TipResponse {
+    id: String,
     tip: XpayResponse,
     log: Vec<String>,
 }
 impl TipResponse {
     pub fn new(result: XpayResponse, logger: RecklessLogger) -> TipResponse {
         TipResponse {
+            id: logger.id,
             tip: result,
             log: logger.log,
         }
@@ -961,5 +1023,59 @@ mod tests {
             "invalid": "none",
         });
         assert!(json_to_argv(&extra).is_err());
+    }
+
+    #[test]
+    fn test_reckless_log_notification_matches_cln_rpc_schema() {
+        use chrono::Utc;
+        use cln_rpc::notifications::{
+            LogLevel, Notification, RecklessLogCommand as RpcRecklessLogCommand, RecklessLogLevel,
+        };
+
+        use super::{RecklessLogCommand, build_reckless_log_notification};
+
+        let now = Utc::now();
+        let with_plugin = build_reckless_log_notification(
+            "1735689600000-1",
+            RecklessLogCommand::Install,
+            Some("testplugpass"),
+            "installing plugin",
+            LogLevel::INFO,
+            now,
+        );
+        let notif: Notification =
+            serde_json::from_value(json!({ "reckless_log": with_plugin })).unwrap();
+        match notif {
+            Notification::RecklessLog(n) => {
+                assert_eq!(n.id, "1735689600000-1");
+                assert_eq!(n.command, RpcRecklessLogCommand::INSTALL);
+                assert_eq!(n.plugin_name.as_deref(), Some("testplugpass"));
+                assert_eq!(n.level, RecklessLogLevel::INFO);
+                assert_eq!(n.log, "installing plugin");
+            }
+            other => panic!("expected RecklessLog notification, got {other:?}"),
+        }
+
+        let without_plugin = build_reckless_log_notification(
+            "1735689600000-2",
+            RecklessLogCommand::Source,
+            None,
+            "cloning repo",
+            LogLevel::DEBUG,
+            now,
+        );
+        assert!(without_plugin.get("plugin_name").is_none());
+        let notif: Notification =
+            serde_json::from_value(json!({ "reckless_log": without_plugin })).unwrap();
+        match notif {
+            Notification::RecklessLog(n) => {
+                assert_eq!(n.id, "1735689600000-2");
+                assert_eq!(n.command, RpcRecklessLogCommand::SOURCE);
+                assert_eq!(n.plugin_name, None);
+                assert_eq!(n.level, RecklessLogLevel::DEBUG);
+                assert_eq!(n.log, "cloning repo");
+            }
+            other => panic!("expected RecklessLog notification, got {other:?}"),
+        }
     }
 }

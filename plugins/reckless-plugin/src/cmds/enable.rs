@@ -7,8 +7,8 @@ use serde_json::json;
 use crate::{
     error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     structs::{
-        CommonResult, DisableResponse, EnableArgs, EnableResponse, PluginState, RecklessLogger,
-        RecklessPlugin, RecklessTopic,
+        CommonResult, DisableResponse, EnableArgs, EnableResponse, PluginState, RecklessLogCommand,
+        RecklessLogger, RecklessPlugin,
     },
     util::{
         add_plugin_to_config, cln_list_plugin_entries, cln_list_plugins, cln_start_plugin,
@@ -22,7 +22,7 @@ pub async fn handle_enable(
     enable_args: EnableArgs,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Enable, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Enable, verbose);
 
     let (plugin_name, git_ref) = match parse_target(&enable_args.target) {
         Ok((n, g)) => (n, g),
@@ -31,6 +31,7 @@ pub async fn handle_enable(
             return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
+    logger.set_plugin_name(Some(plugin_name.clone()));
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
@@ -152,7 +153,7 @@ pub async fn handle_disable(
     target: String,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Enable, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Disable, verbose);
 
     let (plugin_name, git_ref) = match parse_target(&target) {
         Ok((pn, g)) => (pn, g),
@@ -161,6 +162,7 @@ pub async fn handle_disable(
             return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
+    logger.set_plugin_name(Some(plugin_name.clone()));
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;

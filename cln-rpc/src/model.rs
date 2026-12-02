@@ -13977,6 +13977,8 @@ pub mod responses {
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub enable: Option<RecklessEnable>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub id: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub install: Option<RecklessInstall>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub tip: Option<RecklessTip>,

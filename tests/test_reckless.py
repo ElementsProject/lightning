@@ -2,15 +2,19 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import grpc
 import pytest
 from fixtures import *  # noqa: F401,F403
+from pyln import grpc as clnpb
 from pyln.client.lightning import RpcError
-from pyln.testing.utils import VALGRIND
+from pyln.testing.utils import RUST, VALGRIND, wait_for
 
 
 @pytest.fixture(autouse=True)
@@ -1146,33 +1150,172 @@ def test_listinstalled_legacy_warning(node_factory):
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
-def test_notification(node_factory):
-    "install a plugin and list installed plugins"
+def test_notification(node_factory, tmp_path):
+    """reckless_log notifications carry id, command, and plugin_name across
+    commands, matching the RPC response id, and disambiguate concurrent runs."""
 
     notifs = []
+    notifs_lock = threading.Lock()
 
     def notif(plugin):
         @plugin.subscribe("reckless_log")
         def emit_notif(plugin, reckless_log, **kwargs):
-            notifs.append(reckless_log)
+            with notifs_lock:
+                notifs.append(reckless_log)
 
     node = node_factory.get_node(inline_plugin=notif, options={})
+
+    # Concurrent installs from local plugin dirs must get distinct ids and
+    # plugin_names matching their respective RPC responses.
+    repo_root = Path(os.environ["REDIR_GITHUB"])
+
+    def install_call(args):
+        return node.rpc.call("reckless", args)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(
+            install_call, ["install", "-v", str(repo_root / "testplugpass")]
+        )
+        f2 = pool.submit(
+            install_call,
+            ["install", "-v", str(repo_root / "testplugreqopts"), "required-opt=x"],
+        )
+        r1 = f1.result()
+        r2 = f2.result()
+
+    assert r1["install"]["enabled"]
+    assert r1["install"]["plugin_name"] == "testplugpass"
+    assert r2["install"]["enabled"]
+    assert r2["install"]["plugin_name"] == "testplugreqopts"
+    assert r1["id"] != r2["id"]
+
+    wait_for(
+        lambda: any(n.get("id") == r1["id"] for n in list(notifs))
+        and any(n.get("id") == r2["id"] for n in list(notifs))
+    )
+
+    with notifs_lock:
+        snapshot = list(notifs)
+
+    r1_notifs = [n for n in snapshot if n["id"] == r1["id"]]
+    r2_notifs = [n for n in snapshot if n["id"] == r2["id"]]
+    assert len(r1_notifs) >= 1
+    assert len(r2_notifs) >= 1
+
+    for n in r1_notifs:
+        assert n["command"] == "install"
+        assert n["plugin_name"] == "testplugpass"
+        assert n["level"] in LOG_LEVELS
+        assert len(n["log"]) >= 1
+        assert float(n["time"]) > 1785849336.0
+        assert float(n["time"]) < 17858493360.0
+        ts = n["timestamp"]
+        # python 3.10 iso parser doesn't support nanosecond precision
+        datetime.fromisoformat(
+            re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2}|Z)$", r".\1\2", ts).replace(
+                "Z", "+00:00"
+            )
+        )
+    for n in r2_notifs:
+        assert n["command"] == "install"
+        assert n["plugin_name"] == "testplugreqopts"
+
+    # disable, enable, uninstall, and source add also emit reckless_log notifications.
+    r_dis = node.rpc.call("reckless", ["disable", "testplugpass"])
+    wait_for(lambda: any(n.get("id") == r_dis["id"] for n in list(notifs)))
+    dis_notifs = [n for n in list(notifs) if n["id"] == r_dis["id"]]
+    assert len(dis_notifs) >= 1
+    assert all(
+        n["command"] == "disable" and n["plugin_name"] == "testplugpass"
+        for n in dis_notifs
+    )
+
+    r_en = node.rpc.call("reckless", ["enable", "testplugpass"])
+    wait_for(lambda: any(n.get("id") == r_en["id"] for n in list(notifs)))
+    en_notifs = [n for n in list(notifs) if n["id"] == r_en["id"]]
+    assert len(en_notifs) >= 1
+    assert all(
+        n["command"] == "enable" and n["plugin_name"] == "testplugpass"
+        for n in en_notifs
+    )
+
+    r_un = node.rpc.call("reckless", ["uninstall", "testplugpass"])
+    wait_for(lambda: any(n.get("id") == r_un["id"] for n in list(notifs)))
+    un_notifs = [n for n in list(notifs) if n["id"] == r_un["id"]]
+    assert len(un_notifs) >= 1
+    assert all(
+        n["command"] == "uninstall" and n["plugin_name"] == "testplugpass"
+        for n in un_notifs
+    )
+
+    # source add emits notifications with command="source" and no plugin_name.
+    src_dir = tmp_path / "notifsrc"
+    src_dir.mkdir()
+
+    r_src = node.rpc.call("reckless", ["source", "add", str(src_dir)])
+    wait_for(lambda: any(n.get("id") == r_src["id"] for n in list(notifs)))
+    src_notifs = [n for n in list(notifs) if n["id"] == r_src["id"]]
+    assert len(src_notifs) >= 1
+    assert all(
+        n["command"] == "source" and "plugin_name" not in n for n in src_notifs
+    )
+
+    # Failed commands also attach the matching invocation id in error data.
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call("reckless", ["source", "add", str(src_dir)])
+    err_data = exc_info.value.error["data"]
+    assert err_data["id"]
+    wait_for(lambda: any(n.get("id") == err_data["id"] for n in list(notifs)))
+    err_notifs = [n for n in list(notifs) if n["id"] == err_data["id"]]
+    assert len(err_notifs) >= 1
+    assert all(
+        n["command"] == "source" and "plugin_name" not in n for n in err_notifs
+    )
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+@pytest.mark.skipif(not RUST, reason="gRPC plugin requires Rust")
+def test_grpc_reckless_log_notifications(node_factory):
+    """SubscribeRecklessLog over gRPC streams reckless_log notifications during install."""
+    node = node_factory.get_node()
+    wait_for(lambda: node.daemon.is_in_log(r"serving grpc"))
+
+    stream = node.grpc.SubscribeRecklessLog(clnpb.StreamRecklessLogRequest())
+    received = []
+
+    def reader():
+        try:
+            for event in stream:
+                received.append(event)
+        except grpc.RpcError:
+            pass
+
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+
+    # Wait until the gRPC subscription stream is established on the server.
+    node.daemon.wait_for_log("plugin-cln-grpc: received settings ACK")
 
     r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
     assert r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugpass"
 
-    assert len(notifs) >= 1
-    assert notifs[0]["level"] in LOG_LEVELS
-    assert len(notifs[0]["log"]) >= 1
-    assert float(notifs[0]["time"]) > 1785849336.0
-    assert float(notifs[0]["time"]) < 17858493360.0
+    wait_for(lambda: any(e.id == r["id"] for e in list(received)))
+    stream.cancel()
+    t.join(timeout=5)
 
-    ts = notifs[0]["timestamp"]
-    # python 3.10 iso parser doesn't support nanosecond precision
-    datetime.fromisoformat(
-        re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2}|Z)$", r".\1\2", ts).replace("Z", "+00:00")
-    )
+    matching = [e for e in received if e.id == r["id"]]
+    assert len(matching) >= 1
+    for event in matching:
+        assert event.id == r["id"]
+        assert (
+            event.command
+            == clnpb.RecklessLogNotification.RecklessLogCommand.INSTALL
+        )
+        assert event.plugin_name == "testplugpass"
+        assert len(event.log) >= 1
+        assert len(event.time) >= 1
+        assert len(event.timestamp) >= 1
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")

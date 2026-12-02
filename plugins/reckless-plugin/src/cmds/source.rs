@@ -12,7 +12,7 @@ use url::Url;
 
 use crate::{
     error::{RecklessErrorCode, rpc_error, to_rpc_error},
-    structs::{PluginOrigin, PluginState, RecklessLogger, RecklessTopic, SourcesResponse},
+    structs::{PluginOrigin, PluginState, RecklessLogCommand, RecklessLogger, SourcesResponse},
     util::{init_plugin_repo, read_sources_file, repo_path_from_url},
 };
 
@@ -20,7 +20,7 @@ pub async fn handle_source_list(
     plugin: Plugin<PluginState>,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Search, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Source, verbose);
 
     let (sources, _source_file) = match read_sources_file(&plugin).await {
         Ok(res) => res,
@@ -40,7 +40,7 @@ pub async fn handle_source_add(
     target: String,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Source, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Source, verbose);
 
     let (mut sources, source_file) = match read_sources_file(&plugin).await {
         Ok(res) => res,
@@ -108,6 +108,9 @@ pub async fn handle_source_add(
         ));
     }
 
+    logger
+        .log(&format!("added source {add_source}"), LogLevel::INFO)
+        .await?;
     sources.push(add_source);
 
     let response = SourcesResponse::new(sources, logger);
@@ -120,7 +123,7 @@ pub async fn handle_source_remove(
     target: String,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Source, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Source, verbose);
 
     let (mut sources, source_file) = match read_sources_file(&plugin).await {
         Ok(res) => res,
@@ -188,6 +191,9 @@ pub async fn handle_source_remove(
             return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
     }
+    logger
+        .log(&format!("removed source {del_source}"), LogLevel::INFO)
+        .await?;
 
     let response = SourcesResponse::new(sources, logger);
 

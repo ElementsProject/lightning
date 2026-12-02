@@ -22,7 +22,7 @@ use crate::{
         install_uv_shebang_plugin,
     },
     structs::{
-        InstallResult, Installer, PluginState, RecklessLogger, RecklessPlugin, RecklessTopic,
+        InstallResult, Installer, PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin,
         UpdateArgs, UpdateResponse,
     },
     util::{
@@ -61,7 +61,12 @@ pub async fn handle_update(
     install_args: UpdateArgs,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Install, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Update, verbose);
+    if let Some(ref raw_target) = install_args.target {
+        if let Ok((plugin_name, _)) = parse_target(raw_target) {
+            logger.set_plugin_name(Some(plugin_name));
+        }
+    }
     let mut update_results = Vec::new();
 
     let mut ignore_pinned = false;
@@ -89,6 +94,7 @@ pub async fn handle_update(
                 return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
             }
         };
+        logger.set_plugin_name(Some(plugin_name.clone()));
         let mut detailed =
             match search_sources_detailed(&plugin, Some(plugin_name.clone()), &mut logger).await {
                 Ok(o) => o,
@@ -211,6 +217,10 @@ pub async fn handle_update(
                 }));
             }
         }
+    }
+
+    if !single_target {
+        logger.set_plugin_name(None);
     }
 
     if update_results.is_empty() {

@@ -5276,6 +5276,7 @@ impl From<responses::RecklessResponse> for pb::RecklessResponse {
         Self {
             disable: c.disable.map(|v| v.into()),
             enable: c.enable.map(|v| v.into()),
+            id: c.id, // Rule #2 for type string?
             install: c.install.map(|v| v.into()),
             // Field: Reckless.listavailable[]
             listavailable: c.listavailable.map(|arr| arr.into_iter().map(|i| i.into()).collect()).unwrap_or(vec![]), // Rule #3
@@ -5700,8 +5701,11 @@ impl From<notifications::PayPartStartNotification> for pb::PayPartStartNotificat
 impl From<notifications::RecklessLogNotification> for pb::RecklessLogNotification {
     fn from(c: notifications::RecklessLogNotification) -> Self {
         Self {
+            command: c.command as i32,
+            id: c.id, // Rule #2 for type string
             level: c.level as i32,
             log: c.log, // Rule #2 for type string
+            plugin_name: c.plugin_name, // Rule #2 for type string?
             time: c.time, // Rule #2 for type string
             timestamp: c.timestamp, // Rule #2 for type string
         }

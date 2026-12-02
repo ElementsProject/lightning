@@ -640,6 +640,17 @@
             "PythonUvShebang": 1,
             "Rust": 7
         },
+        "RecklessLogCommand": {
+            "disable": 4,
+            "enable": 3,
+            "install": 0,
+            "listavailable": 6,
+            "listinstalled": 7,
+            "source": 5,
+            "tip": 8,
+            "uninstall": 2,
+            "update": 1
+        },
         "RecklessLogLevel": {
             "broken": 5,
             "debug": 2,
@@ -4156,8 +4167,11 @@
             "Reckless.listinstalled[].options[].value": 2
         },
         "RecklessLogNotification": {
+            "reckless_log.command": 5,
+            "reckless_log.id": 6,
             "reckless_log.level": 1,
             "reckless_log.log": 2,
+            "reckless_log.plugin_name": 7,
             "reckless_log.time": 3,
             "reckless_log.timestamp": 4
         },
@@ -4174,6 +4188,7 @@
         "RecklessResponse": {
             "Reckless.disable": 1,
             "Reckless.enable": 2,
+            "Reckless.id": 11,
             "Reckless.install": 3,
             "Reckless.listavailable[]": 4,
             "Reckless.listinstalled[]": 5,
@@ -8100,7 +8115,10 @@
             "1": "plain enum",
             "2": "plain string",
             "3": "plain string",
-            "4": "plain string"
+            "4": "plain string",
+            "5": "plain enum",
+            "6": "plain string",
+            "7": "optional string"
         },
         "RecklessRequest": {
             "1": "optional Amount",
@@ -8115,6 +8133,7 @@
         "RecklessResponse": {
             "1": "optional message",
             "10": "repeated message",
+            "11": "optional string",
             "2": "optional message",
             "3": "optional message",
             "4": "repeated message",
@@ -17959,6 +17978,10 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.id": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.install": {
             "added": "v27.03",
             "deprecated": null
@@ -21503,11 +21526,23 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "reckless_log.command": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "reckless_log.id": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "reckless_log.level": {
             "added": "v27.03",
             "deprecated": null
         },
         "reckless_log.log": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "reckless_log.plugin_name": {
             "added": "v27.03",
             "deprecated": null
         },
