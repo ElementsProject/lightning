@@ -163,15 +163,15 @@ async fn install(
             .args(["checkout", git_ref.as_deref().unwrap_or("HEAD")])
             .current_dir(rl_plugin.origin_plugin_path());
         run_logged_command(command, logger).await?;
-
-        fs::create_dir_all(rl_plugin.source_path()).await?;
-        copy_dir_all(
-            rl_plugin.origin_plugin_path(),
-            rl_plugin.source_path(),
-            logger,
-        )
-        .await?;
     }
+
+    fs::create_dir_all(rl_plugin.source_path()).await?;
+    copy_dir_all(
+        rl_plugin.origin_plugin_path(),
+        rl_plugin.source_path(),
+        logger,
+    )
+    .await?;
 
     let entrypoint = match rl_plugin.installer() {
         Installer::PythonUv => install_uv_plugin(rl_plugin, logger).await?,

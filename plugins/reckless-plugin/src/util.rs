@@ -1407,6 +1407,33 @@ pub async fn remove_plugin_from_config(
     Ok(old_options)
 }
 
+async fn config_file_enables_plugin(path: &Path, plugin_line: &str) -> Result<bool, anyhow::Error> {
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    let contents = fs::read_to_string(path).await?;
+    Ok(contents.lines().any(|line| line.trim() == plugin_line))
+}
+
+pub async fn is_plugin_enabled_in_config(
+    plugin: &Plugin<PluginState>,
+    entry_path: &Path,
+) -> Result<bool, anyhow::Error> {
+    let plugin_line = format!("plugin={}", entry_path.display());
+
+    let mut configs = plugin.state().get_cln_configs();
+    configs.push(&plugin.state().reckless_conf);
+
+    for config in configs {
+        if config_file_enables_plugin(config, &plugin_line).await? {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
 async fn include_reckless_config(plugin: Plugin<PluginState>) -> Result<(), anyhow::Error> {
     let rl_conf_path_str = plugin
         .state()
@@ -1450,7 +1477,7 @@ async fn include_reckless_config(plugin: Plugin<PluginState>) -> Result<(), anyh
 mod tests {
     use std::collections::HashSet;
 
-    use super::update_config_file;
+    use super::{config_file_enables_plugin, update_config_file};
 
     // when disabling a plugin (e.g. during `reckless update`),
     // the option lines that were found in the config file must be reported back
@@ -1573,6 +1600,37 @@ mod tests {
         assert!(
             lines.contains(&"fee-per-satoshi=1000"),
             "unrelated config line must not be commented out:\n{contents}"
+        );
+    }
+
+    #[tokio::test]
+    async fn config_file_enables_plugin_ignores_commented_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conf = tmp.path().join("config");
+        let plugin_line = "plugin=/data/foo/foo.py";
+
+        assert!(
+            !config_file_enables_plugin(&conf, plugin_line)
+                .await
+                .unwrap()
+        );
+
+        tokio::fs::write(&conf, format!("#{plugin_line}\n"))
+            .await
+            .unwrap();
+        assert!(
+            !config_file_enables_plugin(&conf, plugin_line)
+                .await
+                .unwrap()
+        );
+
+        tokio::fs::write(&conf, format!("{plugin_line}\n"))
+            .await
+            .unwrap();
+        assert!(
+            config_file_enables_plugin(&conf, plugin_line)
+                .await
+                .unwrap()
         );
     }
 }

@@ -744,6 +744,176 @@ def test_update_with_options_is_noop(node_factory):
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_update_failed_build_preserves_running_plugin(node_factory, tmp_path):
+    """A failed update build must leave the previously working plugin running,
+    enabled in config, and intact for subsequent disable/enable calls."""
+    pyln_client_path = Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "localrepo"
+    plug = repo / "testpluglocal"
+    plug.mkdir(parents=True)
+    (plug / "testpluglocal.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "@plugin.method('local_version')\n"
+        "def local_version(plugin):\n"
+        "    return 'v1'\n"
+        "plugin.run()\n"
+    )
+    (plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node(
+        options={},
+        broken_log=".*no-such-package-xyz.*|.*command .* failed.*",
+    )
+    conf = Path(node.lightning_dir) / "reckless" / f"{NETWORK}-reckless.conf"
+
+    # Local source: install working plugin, break requirements.txt, attempt update.
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+    r = node.rpc.call("reckless", ["install", "-v", "testpluglocal"])
+    assert r["install"]["enabled"]
+    assert node.rpc.call("local_version") == "v1"
+
+    (plug / "requirements.txt").write_text("no-such-package-xyz==9.9.9\n")
+    with pytest.raises(RpcError, match="No updates succeeded"):
+        node.rpc.call("reckless", ["update", "-v", "testpluglocal"])
+
+    assert node.rpc.call("local_version") == "v1"
+    conf_lines = conf.read_text().splitlines()
+    assert any(
+        line.startswith("plugin=") and "testpluglocal" in line for line in conf_lines
+    )
+
+    # Disable and re-enable must still work because the old venv was not wiped.
+    node.rpc.call("reckless", ["disable", "-v", "testpluglocal"])
+    node.rpc.call("reckless", ["enable", "-v", "testpluglocal"])
+    assert node.rpc.call("local_version") == "v1"
+
+    # Remote git source: install v1, commit a broken requirements.txt, attempt update.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass@v1"])
+    assert r["install"]["enabled"]
+    assert node.rpc.gettestplugversion() == "v1"
+
+    git_repo = Path(os.environ["REDIR_GITHUB"])
+    (git_repo / "testplugpass" / "requirements.txt").write_text(
+        "no-such-package-xyz==9.9.9\n"
+    )
+    git_env = os.environ.copy()
+    git_env["HOME"] = str(git_repo.parent)
+    subprocess.check_call(
+        ["git", "add", "testplugpass/requirements.txt"], cwd=git_repo, env=git_env
+    )
+    subprocess.check_call(
+        ["git", "commit", "-m", "break requirements"], cwd=git_repo, env=git_env
+    )
+
+    with pytest.raises(RpcError, match="No updates succeeded"):
+        node.rpc.call("reckless", ["update", "-v", "testplugpass"])
+
+    assert node.rpc.gettestplugversion() == "v1"
+    conf_lines = conf.read_text().splitlines()
+    assert any(
+        line.startswith("plugin=") and "testplugpass" in line for line in conf_lines
+    )
+    node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    node.rpc.call("reckless", ["enable", "-v", "testplugpass"])
+    assert node.rpc.gettestplugversion() == "v1"
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_update_failed_start_rolls_back(node_factory, tmp_path):
+    """If an updated version fails getmanifest or fails to start, reckless must
+    keep or restore the previous working version and its options."""
+    pyln_client_path = Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "rollbackrepo"
+    plug = repo / "testplugrollback"
+    plug.mkdir(parents=True)
+
+    def plugin_code(version: str, fail_init: bool = False) -> str:
+        init_body = (
+            "    sys.exit(1)\n"
+            if fail_init
+            else (
+                "    if 'required-opt' not in options:\n"
+                "        sys.exit(1)\n"
+                "    plugin.req_opt = options['required-opt']\n"
+            )
+        )
+        return (
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "from pyln.client import Plugin\n"
+            "plugin = Plugin()\n"
+            "@plugin.init()\n"
+            "def init(options, configuration, plugin, **kwargs):\n"
+            f"{init_body}"
+            "@plugin.method('rollback_status')\n"
+            "def rollback_status(plugin):\n"
+            f"    return {{'version': '{version}', 'opt': plugin.req_opt}}\n"
+            "plugin.add_option('required-opt', None, 'required option')\n"
+            "plugin.run()\n"
+        )
+
+    (plug / "testplugrollback.py").write_text(plugin_code("v1"))
+    (plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node(
+        options={},
+        broken_log=".*plugin exited before sending getmanifest response.*|.*failed to start.*",
+    )
+    conf = Path(node.lightning_dir) / "reckless" / f"{NETWORK}-reckless.conf"
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+    r = node.rpc.call(
+        "reckless", ["install", "-v", "testplugrollback", "required-opt=hello"]
+    )
+    assert r["install"]["enabled"]
+    assert node.rpc.call("rollback_status") == {"version": "v1", "opt": "hello"}
+
+    # 1. New version has a syntax error (fails getmanifest before swap).
+    (plug / "testplugrollback.py").write_text("def broken(:\n")
+    with pytest.raises(RpcError, match="No updates succeeded"):
+        node.rpc.call("reckless", ["update", "-v", "testplugrollback"])
+    assert node.rpc.call("rollback_status") == {"version": "v1", "opt": "hello"}
+    conf_lines = conf.read_text().splitlines()
+    assert any(
+        line.startswith("plugin=") and "testplugrollback" in line for line in conf_lines
+    )
+    assert "required-opt=hello" in conf_lines
+
+    # 2. New version passes getmanifest but crashes during init (rolls back after swap).
+    (plug / "testplugrollback.py").write_text(plugin_code("v2", fail_init=True))
+    with pytest.raises(RpcError, match="No updates succeeded"):
+        node.rpc.call("reckless", ["update", "-v", "testplugrollback"])
+    assert node.rpc.call("rollback_status") == {"version": "v1", "opt": "hello"}
+    conf_lines = conf.read_text().splitlines()
+    assert any(
+        line.startswith("plugin=") and "testplugrollback" in line for line in conf_lines
+    )
+    assert "required-opt=hello" in conf_lines
+
+    # 3. Once fixed, update succeeds, preserves options, and cleans up temp dirs.
+    (plug / "testplugrollback.py").write_text(plugin_code("v2", fail_init=False))
+    r = node.rpc.call("reckless", ["update", "-v", "testplugrollback"])
+    assert r["update"][0]["plugin_name"] == "testplugrollback"
+    assert r["update"][0]["enabled"]
+    assert node.rpc.call("rollback_status") == {"version": "v2", "opt": "hello"}
+
+    install_dir = Path(node.lightning_dir) / "reckless" / "testplugrollback"
+    entries = {p.name for p in install_dir.iterdir()}
+    assert not any(
+        name.startswith(".staging-") or name.startswith(".backup-") for name in entries
+    )
+    source_dirs = [
+        name for name in entries if name == "source" or name.startswith("source-")
+    ]
+    assert len(source_dirs) == 1
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
 def test_listinstalled(node_factory):
     "install a plugin and list installed plugins"
     node = node_factory.get_node(options={})

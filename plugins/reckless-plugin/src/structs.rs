@@ -477,12 +477,14 @@ pub struct RecklessPlugin {
     origin_plugin_path: PathBuf,
     /// always ``reckless_dir/<plugin_name>``
     path: PathBuf,
-    /// if origin is a remote git repo it is ``reckless_dir/<plugin_name>/source/<plugin_name>``
-    /// if it's from a local path it is just that
+    /// always ``reckless_dir/<plugin_name>/source/<plugin_name>`` (or a versioned
+    /// ``source-<id>/<plugin_name>`` directory after an update)
     source_path: PathBuf,
     metadata: Metadata,
     installer: Installer,
     manifest: RecklessManifest,
+    #[serde(skip)]
+    staged_entry_dir: Option<PathBuf>,
 }
 impl PartialEq for RecklessPlugin {
     fn eq(&self, other: &Self) -> bool {
@@ -503,10 +505,7 @@ impl RecklessPlugin {
         installer: Installer,
         manifest: RecklessManifest,
     ) -> Self {
-        let source_path = match origin {
-            PluginOrigin::LocalPath(_) => origin_plugin_path.clone(),
-            PluginOrigin::Url(_) => reckless_dir.join(&name).join("source").join(&name),
-        };
+        let source_path = reckless_dir.join(&name).join("source").join(&name);
         RecklessPlugin {
             path: reckless_dir.join(&name),
             plugin_name: name,
@@ -517,6 +516,7 @@ impl RecklessPlugin {
             source_path,
             installer,
             manifest,
+            staged_entry_dir: None,
         }
     }
     pub fn name(&self) -> &str {
@@ -537,6 +537,12 @@ impl RecklessPlugin {
     pub fn source_path(&self) -> &PathBuf {
         &self.source_path
     }
+    pub fn set_source_path(&mut self, path: PathBuf) {
+        self.source_path = path;
+    }
+    pub fn set_staged_entry_dir(&mut self, dir: Option<PathBuf>) {
+        self.staged_entry_dir = dir;
+    }
     pub fn metadata(&self) -> &Metadata {
         &self.metadata
     }
@@ -553,7 +559,8 @@ impl RecklessPlugin {
         &self.manifest
     }
     pub fn get_entrypath(&self) -> Result<PathBuf, anyhow::Error> {
-        Ok(self.path().join(self.manifest().entry_filename()?))
+        let dir = self.staged_entry_dir.as_deref().unwrap_or(&self.path);
+        Ok(dir.join(self.manifest().entry_filename()?))
     }
 }
 
