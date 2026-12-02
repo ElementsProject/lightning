@@ -97,7 +97,7 @@ pub async fn handle_update(
 
         let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
 
-        let old_rl_plugin = match read_metadata(&plugin_name, &plugin_dir).await {
+        let mut old_rl_plugin = match read_metadata(&plugin_name, &plugin_dir).await {
             Ok(o) => o,
             Err(e) => {
                 logger.log(&e.to_string(), LogLevel::BROKEN).await?;
@@ -142,7 +142,7 @@ pub async fn handle_update(
             Ok(StageOutcome::Staged(staged)) => {
                 match activate_staged_update(
                     plugin.clone(),
-                    &old_rl_plugin,
+                    &mut old_rl_plugin,
                     new_rl_plugin,
                     staged,
                     was_enabled,
@@ -410,7 +410,7 @@ async fn build_staged_update(
 #[allow(clippy::too_many_lines)]
 async fn activate_staged_update(
     plugin: Plugin<PluginState>,
-    old_rl_plugin: &RecklessPlugin,
+    old_rl_plugin: &mut RecklessPlugin,
     new_rl_plugin: &mut RecklessPlugin,
     staged: StagedUpdate,
     was_enabled: bool,

@@ -914,6 +914,106 @@ def test_update_failed_start_rolls_back(node_factory, tmp_path):
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_disable_and_uninstall_broken_plugin(node_factory):
+    """A plugin whose executable can no longer start must still be cleanly
+    disableable and uninstallable with no leftover process, files, or config."""
+    node = node_factory.get_node(options={})
+    reckless_dir = Path(node.lightning_dir) / "reckless"
+    conf = reckless_dir / f"{NETWORK}-reckless.conf"
+
+    def running_paths():
+        return [p["name"] for p in node.rpc.plugin_list()["plugins"]]
+
+    # 1. Broken executable: disable then uninstall.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"]
+    entry = reckless_dir / "testplugpass" / "testplugpass.py"
+    entry.write_text("#!/bin/sh\nexit 1\n")
+
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    assert r["disable"]["plugin_name"] == "testplugpass"
+    assert not any("/reckless/testplugpass/" in p for p in running_paths())
+    assert f"#plugin={entry}" in conf.read_text().splitlines()
+
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+    assert r["uninstall"]["plugin_name"] == "testplugpass"
+    assert not (reckless_dir / "testplugpass").exists()
+    assert "testplugpass" not in conf.read_text()
+
+    # 2. Broken executable with configured options: direct uninstall while running.
+    r = node.rpc.call(
+        "reckless",
+        [
+            "install",
+            "-v",
+            "testplugreqopts",
+            "required-opt=foo",
+            "int-opt=7",
+            "flag-opt",
+        ],
+    )
+    assert r["install"]["enabled"]
+    req_entry = reckless_dir / "testplugreqopts" / "testplugreqopts.py"
+    req_entry.write_text("#!/bin/sh\nexit 1\n")
+
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugreqopts"])
+    assert r["uninstall"]["plugin_name"] == "testplugreqopts"
+    assert not any("/reckless/testplugreqopts/" in p for p in running_paths())
+    assert not (reckless_dir / "testplugreqopts").exists()
+    conf_text = conf.read_text()
+    for token in ("testplugreqopts", "required-opt", "int-opt", "flag-opt"):
+        assert token not in conf_text
+
+    # Node must still restart cleanly with no stale plugin or option lines.
+    node.restart()
+
+    # 3. Broken executable AND missing metadata: direct uninstall still cleans up.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"]
+    entry.write_text("#!/bin/sh\nexit 1\n")
+    (reckless_dir / "testplugpass" / ".metadata.json").unlink()
+
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+    assert r["uninstall"]["plugin_name"] == "testplugpass"
+    assert not any("/reckless/testplugpass/" in p for p in running_paths())
+    assert not (reckless_dir / "testplugpass").exists()
+    assert "testplugpass" not in conf.read_text()
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_uninstall_fails_when_cleanup_fails(node_factory):
+    """Uninstall must fail rather than report success if config cleanup fails,
+    and must fail when the plugin is not installed."""
+    node = node_factory.get_node(
+        options={},
+        broken_log=".*failed to remove testplugpass from config.*|.*NOT uninstalled.*",
+    )
+    reckless_dir = Path(node.lightning_dir) / "reckless"
+    conf = reckless_dir / f"{NETWORK}-reckless.conf"
+
+    with pytest.raises(RpcError, match="not installed"):
+        node.rpc.call("reckless", ["uninstall", "-v", "neverinstalled"])
+
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"]
+
+    # Make reckless.conf read-only so config purge fails (skip check if running as root).
+    if os.geteuid() != 0:
+        conf.chmod(0o444)
+        try:
+            with pytest.raises(RpcError, match="failed to cleanly uninstall"):
+                node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+            assert (reckless_dir / "testplugpass").exists()
+        finally:
+            conf.chmod(0o644)
+
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+    assert r["uninstall"]["plugin_name"] == "testplugpass"
+    assert not (reckless_dir / "testplugpass").exists()
+    assert "testplugpass" not in conf.read_text()
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
 def test_listinstalled(node_factory):
     "install a plugin and list installed plugins"
     node = node_factory.get_node(options={})

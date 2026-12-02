@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use anyhow::anyhow;
 use cln_plugin::Plugin;
@@ -7,7 +10,7 @@ use serde_json::json;
 use tokio::{fs, process::Command};
 
 use crate::{
-    cmds::enable::{disable_plugin, enable_plugin},
+    cmds::enable::enable_plugin,
     installers::{
         install_custom_plugin, install_go_plugin, install_nodejs_plugin, install_poetry_plugin,
         install_python_plugin, install_rust_plugin, install_uv_legacy_plugin, install_uv_plugin,
@@ -18,8 +21,9 @@ use crate::{
         RecklessLogger, RecklessPlugin, RecklessTopic, UninstallResponse,
     },
     util::{
-        copy_dir_all, parse_install_target, parse_target, read_metadata, run_logged_command,
-        search_sources, write_metadata,
+        cln_list_plugin_entries, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
+        matching_running_plugins, parse_install_target, parse_target, purge_plugin_from_config,
+        read_metadata, run_logged_command, search_sources, write_metadata,
     },
 };
 
@@ -285,33 +289,106 @@ async fn uninstall(
     logger: &mut RecklessLogger<'_>,
 ) -> Result<(), anyhow::Error> {
     let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
+    let dir_exists = fs::symlink_metadata(&plugin_dir).await.is_ok();
 
-    match read_metadata(&plugin_name, &plugin_dir).await {
-        Ok(rl_plugin) => {
-            if let Err(e) = disable_plugin(plugin.clone(), &rl_plugin, logger).await {
-                let line =
-                    format!("{plugin_name} NOT disabled: {e}, remove plugin from config manually!");
-                logger.log(&line, LogLevel::BROKEN).await?;
+    let mut entry_path: Option<PathBuf> = None;
+    let mut option_names: HashSet<String> = HashSet::new();
+
+    if dir_exists {
+        match read_metadata(&plugin_name, &plugin_dir).await {
+            Ok(rl_plugin) => {
+                option_names.extend(rl_plugin.known_options().iter().cloned());
+                match rl_plugin.get_entrypath() {
+                    Ok(ep) => entry_path = Some(ep),
+                    Err(e) => {
+                        let line = format!("could not determine entrypoint for {plugin_name}: {e}");
+                        logger.log(&line, LogLevel::UNUSUAL).await?;
+                    }
+                }
+            }
+            Err(e) => {
+                let line = format!("could not read metadata for {plugin_name}: {e}");
+                logger.log(&line, LogLevel::UNUSUAL).await?;
             }
         }
-        Err(e) => {
-            let line = format!(
-                "could not read metadata for {plugin_name}: {e}, you must stop and remove it \
-                from the configs yourself"
-            );
-            logger.log(&line, LogLevel::BROKEN).await?;
+    }
+
+    let running_plugins = cln_list_plugin_entries(plugin.clone()).await?;
+    let running_matches =
+        matching_running_plugins(&running_plugins, &plugin_dir, entry_path.as_deref());
+
+    let manifest_probe_path = entry_path
+        .clone()
+        .or_else(|| running_matches.first().map(|p| PathBuf::from(&p.name)));
+
+    if let Some(probe_path) = manifest_probe_path {
+        if fs::symlink_metadata(&probe_path).await.is_ok() {
+            match get_plugin_manifest(&probe_path, logger).await {
+                Ok(manifest) => {
+                    option_names.extend(manifest.options.into_iter().map(|o| o.name));
+                }
+                Err(e) => {
+                    let line = format!(
+                        "could not read manifest for {plugin_name}: {e}, using saved options"
+                    );
+                    logger.log(&line, LogLevel::UNUSUAL).await?;
+                }
+            }
         }
     }
 
-    match fs::remove_dir_all(&plugin_dir).await {
-        Ok(()) => {
-            let line = format!("{plugin_name} uninstalled");
+    let mut errors: Vec<String> = Vec::new();
+
+    for running in &running_matches {
+        if running.dynamic {
+            if let Err(e) = cln_stop_plugin(
+                plugin.clone(),
+                &plugin_name,
+                Path::new(&running.name),
+                logger,
+            )
+            .await
+            {
+                errors.push(e.to_string());
+            }
+        } else {
+            let line = format!(
+                "{plugin_name} is not dynamic and will be stopped the next time the node restarts"
+            );
             logger.log(&line, LogLevel::INFO).await?;
         }
-        Err(e) => {
-            return Err(e.into());
-        }
     }
+
+    let config_cleaned =
+        match purge_plugin_from_config(&plugin, &plugin_dir, entry_path.as_deref(), &option_names)
+            .await
+        {
+            Ok(found) => found,
+            Err(e) => {
+                let line = format!("failed to remove {plugin_name} from config: {e}");
+                logger.log(&line, LogLevel::BROKEN).await?;
+                errors.push(line);
+                false
+            }
+        };
+
+    if !errors.is_empty() {
+        return Err(anyhow!(
+            "failed to cleanly uninstall {plugin_name}: {}",
+            errors.join("; ")
+        ));
+    }
+
+    if !dir_exists && running_matches.is_empty() && !config_cleaned {
+        return Err(anyhow!("{plugin_name} is not installed"));
+    }
+
+    if dir_exists {
+        fs::remove_dir_all(&plugin_dir).await?;
+    }
+
+    let line = format!("{plugin_name} uninstalled");
+    logger.log(&line, LogLevel::INFO).await?;
 
     Ok(())
 }

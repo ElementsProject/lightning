@@ -9,7 +9,9 @@ use std::{
 use anyhow::anyhow;
 use cln_plugin::{Plugin, options};
 use cln_rpc::{
-    codec::MultiLineCodec, model::requests::PluginRequest, notifications::LogLevel,
+    codec::MultiLineCodec,
+    model::{requests::PluginRequest, responses::PluginPlugins},
+    notifications::LogLevel,
     primitives::PluginSubcommand,
 };
 use futures::StreamExt;
@@ -1074,10 +1076,9 @@ async fn read_reckless_manifest(source: &Path) -> Result<Option<RecklessManifest
     }
 }
 
-pub async fn cln_list_plugins(
+pub async fn cln_list_plugin_entries(
     plugin: Plugin<PluginState>,
-    logger: &mut RecklessLogger<'_>,
-) -> Result<Vec<String>, anyhow::Error> {
+) -> Result<Vec<PluginPlugins>, anyhow::Error> {
     let mut rpc = plugin.state().rpc.lock().await;
     let plugins = rpc
         .call_typed(&PluginRequest {
@@ -1088,12 +1089,19 @@ pub async fn cln_list_plugins(
         })
         .await?;
 
+    plugins
+        .plugins
+        .ok_or_else(|| anyhow!("empty plugin list response"))
+}
+
+pub async fn cln_list_plugins(
+    plugin: Plugin<PluginState>,
+    logger: &mut RecklessLogger<'_>,
+) -> Result<Vec<String>, anyhow::Error> {
+    let plugins = cln_list_plugin_entries(plugin).await?;
     let mut plugin_names = Vec::new();
 
-    for plugin in plugins
-        .plugins
-        .ok_or_else(|| anyhow!("empty plugin list response"))?
-    {
+    for plugin in plugins {
         let Some(name) = Path::new(&plugin.name).file_name() else {
             let line = format!("plugin entry path has no filename: {}", plugin.name);
             logger.log(&line, LogLevel::UNUSUAL).await?;
@@ -1103,6 +1111,29 @@ pub async fn cln_list_plugins(
     }
 
     Ok(plugin_names)
+}
+
+pub fn matching_running_plugins(
+    running_plugins: &[PluginPlugins],
+    plugin_dir: &Path,
+    entry_path: Option<&Path>,
+) -> Vec<PluginPlugins> {
+    let canon_dir = std::fs::canonicalize(plugin_dir).ok();
+    let canon_entry = entry_path.and_then(|p| std::fs::canonicalize(p).ok());
+
+    running_plugins
+        .iter()
+        .filter(|p| {
+            let path = Path::new(&p.name);
+            entry_path.is_some_and(|ep| path == ep)
+                || canon_entry.as_deref().is_some_and(|ep| path == ep)
+                || path.starts_with(plugin_dir)
+                || canon_dir
+                    .as_deref()
+                    .is_some_and(|dir| path.starts_with(dir))
+        })
+        .cloned()
+        .collect()
 }
 
 pub async fn cln_start_plugin(
@@ -1181,14 +1212,14 @@ pub async fn cln_stop_plugin(
         Ok(_) => {
             let line = format!("{plugin_name} stopped");
             logger.log(&line, LogLevel::INFO).await?;
+            Ok(())
         }
         Err(e) => {
             let line = format!("{plugin_name} NOT stopped: {e}");
             logger.log(&line, LogLevel::UNUSUAL).await?;
+            Err(anyhow!(line))
         }
     }
-
-    Ok(())
 }
 
 pub async fn search_sources(
@@ -1366,15 +1397,13 @@ pub async fn add_plugin_to_config(
 pub async fn remove_plugin_from_config(
     plugin: Plugin<PluginState>,
     plugin_entry: PathBuf,
-    manifest: GetManifestResponse,
+    mut remove_options: HashSet<String>,
 ) -> Result<Vec<(String, Option<String>)>, anyhow::Error> {
     include_reckless_config(plugin.clone()).await?;
 
     let plugin_line = format!("plugin={}", plugin_entry.display());
 
     let mut option_lines: Vec<(String, String)> = Vec::new();
-
-    let mut remove_options: HashSet<_> = manifest.options.into_iter().map(|o| o.name).collect();
 
     let mut old_options: Vec<(String, Option<String>)> = Vec::new();
 
@@ -1405,6 +1434,152 @@ pub async fn remove_plugin_from_config(
     .await?;
 
     Ok(old_options)
+}
+
+fn line_matches_plugin(
+    uncommented_line: &str,
+    plugin_dir: &Path,
+    canonical_plugin_dir: Option<&Path>,
+    entry_path: Option<&Path>,
+    canonical_entry_path: Option<&Path>,
+) -> bool {
+    let Some(val) = uncommented_line.strip_prefix("plugin=") else {
+        return false;
+    };
+    let val_path = Path::new(val.trim());
+    entry_path.is_some_and(|ep| val_path == ep)
+        || canonical_entry_path.is_some_and(|ep| val_path == ep)
+        || val_path.starts_with(plugin_dir)
+        || canonical_plugin_dir.is_some_and(|dir| val_path.starts_with(dir))
+}
+
+async fn purge_config_file(
+    path: &Path,
+    plugin_dir: &Path,
+    canonical_plugin_dir: Option<&Path>,
+    entry_path: Option<&Path>,
+    canonical_entry_path: Option<&Path>,
+    option_names: &HashSet<String>,
+) -> Result<bool, anyhow::Error> {
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    let contents = fs::read_to_string(path).await?;
+    let mut kept = Vec::new();
+    let mut changed = false;
+
+    for line in contents.lines() {
+        let uncommented = uncomment_config_line(line).trim_end();
+        if line_matches_plugin(
+            uncommented,
+            plugin_dir,
+            canonical_plugin_dir,
+            entry_path,
+            canonical_entry_path,
+        ) {
+            changed = true;
+            continue;
+        }
+        if !option_names.is_empty() {
+            let (line_name, _) = parse_key_val(uncommented).unwrap();
+            if option_names.contains(&line_name) {
+                changed = true;
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+
+    if changed {
+        let out = if kept.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", kept.join("\n"))
+        };
+        fs::write(path, out).await?;
+    }
+
+    Ok(changed)
+}
+
+async fn comment_out_plugin_in_config_file(
+    path: &Path,
+    plugin_dir: &Path,
+    canonical_plugin_dir: Option<&Path>,
+    entry_path: Option<&Path>,
+    canonical_entry_path: Option<&Path>,
+    option_names: &HashSet<String>,
+) -> Result<bool, anyhow::Error> {
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    let contents = fs::read_to_string(path).await?;
+    let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();
+    let mut changed = false;
+
+    for line in &mut lines {
+        if line.starts_with('#') {
+            continue;
+        }
+        let uncommented = uncomment_config_line(line).trim_end();
+        let is_plugin = line_matches_plugin(
+            uncommented,
+            plugin_dir,
+            canonical_plugin_dir,
+            entry_path,
+            canonical_entry_path,
+        );
+        let is_option = !option_names.is_empty()
+            && option_names.contains(&parse_key_val(uncommented).unwrap().0);
+        if is_plugin || is_option {
+            *line = format!("#{uncommented}");
+            changed = true;
+        }
+    }
+
+    if changed {
+        fs::write(path, format!("{}\n", lines.join("\n"))).await?;
+    }
+
+    Ok(changed)
+}
+
+pub async fn purge_plugin_from_config(
+    plugin: &Plugin<PluginState>,
+    plugin_dir: &Path,
+    entry_path: Option<&Path>,
+    option_names: &HashSet<String>,
+) -> Result<bool, anyhow::Error> {
+    let canonical_plugin_dir = std::fs::canonicalize(plugin_dir).ok();
+    let canonical_entry_path = entry_path.and_then(|p| std::fs::canonicalize(p).ok());
+
+    let mut found = false;
+
+    for config in plugin.state().get_cln_configs() {
+        found |= comment_out_plugin_in_config_file(
+            config,
+            plugin_dir,
+            canonical_plugin_dir.as_deref(),
+            entry_path,
+            canonical_entry_path.as_deref(),
+            option_names,
+        )
+        .await?;
+    }
+
+    found |= purge_config_file(
+        &plugin.state().reckless_conf,
+        plugin_dir,
+        canonical_plugin_dir.as_deref(),
+        entry_path,
+        canonical_entry_path.as_deref(),
+        option_names,
+    )
+    .await?;
+
+    Ok(found)
 }
 
 async fn config_file_enables_plugin(path: &Path, plugin_line: &str) -> Result<bool, anyhow::Error> {
@@ -1475,9 +1650,12 @@ async fn include_reckless_config(plugin: Plugin<PluginState>) -> Result<(), anyh
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::{collections::HashSet, path::Path};
 
-    use super::{config_file_enables_plugin, update_config_file};
+    use super::{
+        comment_out_plugin_in_config_file, config_file_enables_plugin, purge_config_file,
+        update_config_file,
+    };
 
     // when disabling a plugin (e.g. during `reckless update`),
     // the option lines that were found in the config file must be reported back
@@ -1631,6 +1809,84 @@ mod tests {
             config_file_enables_plugin(&conf, plugin_line)
                 .await
                 .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn purge_config_file_removes_active_and_commented_plugin_and_options() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conf = tmp.path().join("regtest-reckless.conf");
+        tokio::fs::write(
+            &conf,
+            "# header\n\
+             #plugin=/data/reckless/foo/foo.py\n\
+             #required-opt=bar\n\
+             plugin=/data/reckless/foo2/foo2.py\n\
+             required-opt-other=keep\n",
+        )
+        .await
+        .unwrap();
+
+        let opts = HashSet::from(["required-opt".to_string()]);
+        let removed = purge_config_file(
+            &conf,
+            Path::new("/data/reckless/foo"),
+            None,
+            None,
+            None,
+            &opts,
+        )
+        .await
+        .unwrap();
+
+        assert!(removed);
+        let contents = tokio::fs::read_to_string(&conf).await.unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "# header",
+                "plugin=/data/reckless/foo2/foo2.py",
+                "required-opt-other=keep",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn comment_out_plugin_in_config_file_preserves_unrelated_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conf = tmp.path().join("config");
+        tokio::fs::write(
+            &conf,
+            "plugin=/data/reckless/foo/foo.py\n\
+             required-opt=bar\n\
+             plugin=/data/reckless/foo2/foo2.py\n",
+        )
+        .await
+        .unwrap();
+
+        let opts = HashSet::from(["required-opt".to_string()]);
+        let changed = comment_out_plugin_in_config_file(
+            &conf,
+            Path::new("/data/reckless/foo"),
+            None,
+            None,
+            None,
+            &opts,
+        )
+        .await
+        .unwrap();
+
+        assert!(changed);
+        let contents = tokio::fs::read_to_string(&conf).await.unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "#plugin=/data/reckless/foo/foo.py",
+                "#required-opt=bar",
+                "plugin=/data/reckless/foo2/foo2.py",
+            ]
         );
     }
 }

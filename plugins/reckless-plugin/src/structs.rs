@@ -483,6 +483,7 @@ pub struct RecklessPlugin {
     metadata: Metadata,
     installer: Installer,
     manifest: RecklessManifest,
+    known_options: Vec<String>,
     #[serde(skip)]
     staged_entry_dir: Option<PathBuf>,
 }
@@ -516,6 +517,7 @@ impl RecklessPlugin {
             source_path,
             installer,
             manifest,
+            known_options: Vec::new(),
             staged_entry_dir: None,
         }
     }
@@ -557,6 +559,12 @@ impl RecklessPlugin {
     }
     pub fn manifest(&self) -> &RecklessManifest {
         &self.manifest
+    }
+    pub fn known_options(&self) -> &[String] {
+        &self.known_options
+    }
+    pub fn set_known_options(&mut self, options: Vec<String>) {
+        self.known_options = options;
     }
     pub fn get_entrypath(&self) -> Result<PathBuf, anyhow::Error> {
         let dir = self.staged_entry_dir.as_deref().unwrap_or(&self.path);
