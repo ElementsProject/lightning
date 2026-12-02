@@ -23017,6 +23017,13 @@
                     "description": [
                       "Source of configuration setting."
                     ]
+                  },
+                  "plugin": {
+                    "added": "v27.03",
+                    "type": "string",
+                    "description": [
+                      "Plugin which registered this configuration setting."
+                    ]
                   }
                 }
               }
@@ -23505,6 +23512,11 @@
                 "value_int": 30004,
                 "source": "cmdline",
                 "plugin": "/usr/local/libexec/plugins/cln-grpc"
+              },
+              "reckless-dir": {
+                "value_str": "/home/rusty/.lightning/reckless",
+                "source": "default",
+                "plugin": "/usr/local/libexec/plugins/cln-reckless"
               },
               "renepay-debug-mcf": {
                 "set": false,
@@ -34449,6 +34461,9 @@
           "listinstalled": {
             "type": "array",
             "added": "v27.03",
+            "description": [
+              "Plugins installed through reckless (built-in plugins and plugins loaded outside of reckless are not included)."
+            ],
             "items": {
               "type": "object",
               "properties": {
@@ -34487,13 +34502,67 @@
                   "description": [
                     "The git ref that was installed."
                   ]
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": [
+                    "Whether the plugin is currently enabled in configuration."
+                  ]
+                },
+                "running": {
+                  "type": "boolean",
+                  "description": [
+                    "Whether the plugin is currently running in lightningd."
+                  ]
+                },
+                "options": {
+                  "type": "array",
+                  "description": [
+                    "Currently active configuration options for this plugin."
+                  ],
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": [
+                          "The option name."
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "description": [
+                          "The configured option value (omitted for flag options)."
+                        ]
+                      }
+                    }
+                  }
+                },
+                "short_description": {
+                  "type": "string",
+                  "description": [
+                    "Short description from the plugin's reckless manifest, if present."
+                  ]
+                },
+                "long_description": {
+                  "type": "string",
+                  "description": [
+                    "Long description from the plugin's reckless manifest, if present."
+                  ]
                 }
               },
               "required": [
                 "plugin_name",
                 "installation_date",
                 "installation_time",
-                "original_source"
+                "original_source",
+                "enabled",
+                "running",
+                "options"
               ],
               "additionalProperties": false
             }

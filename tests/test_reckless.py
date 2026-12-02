@@ -1032,7 +1032,94 @@ def test_listinstalled(node_factory):
         r["listinstalled"][0]["original_source"]
         == "https://github.com/lightningd/plugins"
     )
+    assert r["listinstalled"][0]["enabled"] is True
+    assert r["listinstalled"][0]["running"] is True
+    assert r["listinstalled"][0]["options"] == []
     assert not any("old python reckless" in line for line in r["log"])
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_listinstalled_state_and_reckless_dir(node_factory, tmp_path):
+    """listinstalled reports enabled, running, options, and descriptions;
+    listconfigs reports reckless-dir even at its default."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "staterepo"
+    static_plug = repo / "testplugstatic"
+    static_plug.mkdir(parents=True)
+    (static_plug / "testplugstatic.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin(dynamic=False)\n"
+        "plugin.run()\n"
+    )
+    (static_plug / "requirements.txt").write_text(req_ok)
+    (static_plug / "manifest.json").write_text(
+        json.dumps(
+            {
+                "short_description": "Static test plugin",
+                "long_description": "Longer description of static test plugin",
+            }
+        )
+    )
+
+    node = node_factory.get_node(options={})
+
+    # listconfigs reports reckless-dir with its default value.
+    cfgs = node.rpc.listconfigs("reckless-dir")["configs"]
+    assert "reckless-dir" in cfgs
+    assert Path(cfgs["reckless-dir"]["value_str"]).resolve() == (
+        Path(node.lightning_dir) / "reckless"
+    ).resolve()
+    assert cfgs["reckless-dir"]["source"] == "default"
+
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+    node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    node.rpc.call(
+        "reckless",
+        [
+            "install",
+            "-v",
+            "testplugreqopts",
+            "required-opt=foo",
+            "int-opt=7",
+            "flag-opt",
+        ],
+    )
+    node.rpc.call("reckless", ["install", "-v", "testplugstatic"])
+
+    r = node.rpc.call("reckless", ["listinstalled", "-v"])
+    by_name = {entry["plugin_name"]: entry for entry in r["listinstalled"]}
+    assert list(by_name.keys()) == [
+        "testplugpass",
+        "testplugreqopts",
+        "testplugstatic",
+    ]
+
+    assert by_name["testplugpass"]["enabled"] is False
+    assert by_name["testplugpass"]["running"] is False
+    assert by_name["testplugpass"]["options"] == []
+
+    assert by_name["testplugreqopts"]["enabled"] is True
+    assert by_name["testplugreqopts"]["running"] is True
+    assert by_name["testplugreqopts"]["options"] == [
+        {"name": "required-opt", "value": "foo"},
+        {"name": "int-opt", "value": "7"},
+        {"name": "flag-opt"},
+    ]
+
+    assert by_name["testplugstatic"]["enabled"] is True
+    assert by_name["testplugstatic"]["running"] is False
+    assert by_name["testplugstatic"]["options"] == []
+    assert by_name["testplugstatic"]["short_description"] == "Static test plugin"
+    assert (
+        by_name["testplugstatic"]["long_description"]
+        == "Longer description of static test plugin"
+    )
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")

@@ -9,9 +9,12 @@ use crate::{
     error::{RecklessErrorCode, to_rpc_error},
     structs::{
         ListavailableResponse, ListavailableResult, ListinstalledResponse, ListinstalledResult,
-        Metadata, PluginState, RecklessLogger, RecklessTopic,
+        PluginState, RecklessLogger, RecklessPlugin, RecklessTopic,
     },
-    util::{read_metadata, search_sources},
+    util::{
+        active_lines_enable_plugin, active_lines_plugin_options, cln_list_plugin_entries,
+        matching_running_plugins, read_active_config_lines, read_metadata, search_sources,
+    },
 };
 
 pub async fn handle_list_available(
@@ -54,8 +57,39 @@ pub async fn handle_list_installed(
         }
     };
 
-    for (plugin_name, metadata) in installed {
-        let li_res = ListinstalledResult::new(metadata, plugin_name);
+    let running_plugins = match cln_list_plugin_entries(plugin.clone()).await {
+        Ok(p) => p,
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
+        }
+    };
+
+    let active_config_lines = match read_active_config_lines(&plugin).await {
+        Ok(lines) => lines,
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
+        }
+    };
+
+    let mut installed_entries: Vec<(String, RecklessPlugin)> = installed.into_iter().collect();
+    installed_entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+
+    for (plugin_name, rl_plugin) in installed_entries {
+        let entry_path = rl_plugin.get_entrypath().ok();
+        let enabled = active_lines_enable_plugin(
+            &active_config_lines,
+            rl_plugin.path(),
+            entry_path.as_deref(),
+        );
+        let running =
+            matching_running_plugins(&running_plugins, rl_plugin.path(), entry_path.as_deref())
+                .iter()
+                .any(|p| p.active);
+        let options = active_lines_plugin_options(&active_config_lines, rl_plugin.known_options());
+
+        let li_res = ListinstalledResult::new(rl_plugin, plugin_name, enabled, running, options);
         listinstalled_results.push(li_res);
     }
 
@@ -87,8 +121,8 @@ pub async fn handle_list_installed(
 
 pub async fn list_installed(
     plugin: Plugin<PluginState>,
-) -> Result<HashMap<String, Metadata>, anyhow::Error> {
-    let mut result: HashMap<String, Metadata> = HashMap::new();
+) -> Result<HashMap<String, RecklessPlugin>, anyhow::Error> {
+    let mut result: HashMap<String, RecklessPlugin> = HashMap::new();
     if !plugin.state().reckless_dir.exists() {
         return Ok(result);
     }
@@ -102,7 +136,7 @@ pub async fn list_installed(
         }
         let plugin_name = entry.file_name().to_string_lossy().to_string();
         if let Ok(rl_plugin) = read_metadata(&plugin_name, &entry.path()).await {
-            result.insert(plugin_name, rl_plugin.metadata().clone());
+            result.insert(plugin_name, rl_plugin);
         }
     }
 

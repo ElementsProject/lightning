@@ -1,10 +1,10 @@
-use std::{path::PathBuf, str::FromStr, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use clap::{CommandFactory, Parser};
 use cln_plugin::{
     Builder, Plugin, RpcMethodBuilder,
     messages::NotificationTopic,
-    options::{ConfigOption, StringConfigOption},
+    options::{ConfigOption, Value as OptValue},
 };
 use cln_rpc::{ClnRpc, model::requests::ListconfigsRequest};
 use serde_json::json;
@@ -30,12 +30,9 @@ mod installers;
 mod structs;
 mod util;
 
-const RECKLESS_DIR: StringConfigOption = ConfigOption::new_str_no_default(
-    "reckless-dir",
-    "directory where reckless config, git repos and metadata are stored, \
-    defaults to <lightning-dir>/reckless",
-);
 const RECKLESS_NOTIFICATION: &str = "reckless_log";
+const RECKLESS_DIR_DESC: &str = "directory where reckless config, git repos and metadata are stored, \
+    defaults to <lightning-dir>/reckless";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), anyhow::Error> {
@@ -54,21 +51,36 @@ async fn main() -> Result<(), anyhow::Error> {
         None
     };
 
-    let Some(conf_plugin) = Builder::new(tokio::io::stdin(), tokio::io::stdout())
+    let default_reckless_dir = std::env::current_dir()
+        .ok()
+        .and_then(|d| d.parent().map(|p| p.join("reckless")))
+        .and_then(|p| p.to_str().map(str::to_owned));
+
+    let builder = Builder::new(tokio::io::stdin(), tokio::io::stdout())
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("reckless", reckless)
                 .description("manage CLN plugins: install, uninstall, and configuration"),
         )
         .notification(NotificationTopic::new(RECKLESS_NOTIFICATION))
-        .option(RECKLESS_DIR)
-        .dynamic()
-        .configure()
-        .await?
-    else {
+        .dynamic();
+    let builder = if let Some(ref default_dir) = default_reckless_dir {
+        builder.option(ConfigOption::new_str_with_default(
+            "reckless-dir",
+            default_dir,
+            RECKLESS_DIR_DESC,
+        ))
+    } else {
+        builder.option(ConfigOption::new_str_no_default(
+            "reckless-dir",
+            RECKLESS_DIR_DESC,
+        ))
+    };
+
+    let Some(conf_plugin) = builder.configure().await? else {
         return Ok(());
     };
 
-    let mut lightning_dir = PathBuf::from_str(&conf_plugin.configuration().lightning_dir)?;
+    let lightning_dir = PathBuf::from(&conf_plugin.configuration().lightning_dir);
     let mut rpc = match ClnRpc::new(lightning_dir.join(conf_plugin.configuration().rpc_file)).await
     {
         Ok(o) => o,
@@ -122,11 +134,29 @@ async fn main() -> Result<(), anyhow::Error> {
         (global_config, network_config, setconfig_config)
     };
 
-    lightning_dir.pop();
-
-    let reckless_dir = conf_plugin
-        .option(&RECKLESS_DIR)?
-        .map_or_else(|| lightning_dir.join("reckless"), PathBuf::from);
+    let reckless_dir = match conf_plugin.option_str("reckless-dir") {
+        Ok(Some(OptValue::String(dir))) => PathBuf::from(dir),
+        Ok(None) => match lightning_dir.parent() {
+            Some(parent) => parent.join("reckless"),
+            None => {
+                return conf_plugin
+                    .disable("`lightning-dir` has no parent directory for default `reckless-dir`")
+                    .await;
+            }
+        },
+        Ok(Some(other)) => {
+            return conf_plugin
+                .disable(&format!(
+                    "unexpected type for `reckless-dir` option: {other:?}"
+                ))
+                .await;
+        }
+        Err(e) => {
+            return conf_plugin
+                .disable(&format!("could not read `reckless-dir` option: {e}"))
+                .await;
+        }
+    };
 
     let reckless_conf = reckless_dir.join(format!(
         "{}-reckless.conf",

@@ -3728,6 +3728,7 @@ impl From<responses::ListconfigsConfigsProxy> for pb::ListconfigsConfigsProxy {
 impl From<responses::ListconfigsConfigsRecklessdir> for pb::ListconfigsConfigsRecklessdir {
     fn from(c: responses::ListconfigsConfigsRecklessdir) -> Self {
         Self {
+            plugin: c.plugin, // Rule #2 for type string?
             source: c.source, // Rule #2 for type string
             value_str: c.value_str, // Rule #2 for type string
         }
@@ -5207,15 +5208,31 @@ impl From<responses::RecklessListavailable> for pb::RecklessListavailable {
 }
 
 #[allow(unused_variables)]
+impl From<responses::RecklessListinstalledOptions> for pb::RecklessListinstalledOptions {
+    fn from(c: responses::RecklessListinstalledOptions) -> Self {
+        Self {
+            name: c.name, // Rule #2 for type string
+            value: c.value, // Rule #2 for type string?
+        }
+    }
+}
+
+#[allow(unused_variables)]
 impl From<responses::RecklessListinstalled> for pb::RecklessListinstalled {
     fn from(c: responses::RecklessListinstalled) -> Self {
         Self {
+            enabled: c.enabled, // Rule #2 for type boolean
             installation_date: c.installation_date, // Rule #2 for type string
             installation_time: c.installation_time, // Rule #2 for type number
             installed_commit: c.installed_commit, // Rule #2 for type string?
+            long_description: c.long_description, // Rule #2 for type string?
+            // Field: Reckless.listinstalled[].options[]
+            options: c.options.into_iter().map(|i| i.into()).collect(), // Rule #3 for type RecklessListinstalledOptions
             original_source: c.original_source, // Rule #2 for type string
             plugin_name: c.plugin_name, // Rule #2 for type string
             requested_commit: c.requested_commit, // Rule #2 for type string?
+            running: c.running, // Rule #2 for type boolean
+            short_description: c.short_description, // Rule #2 for type string?
         }
     }
 }

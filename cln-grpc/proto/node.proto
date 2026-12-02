@@ -3688,6 +3688,7 @@ message ListconfigsConfigsProxy {
 message ListconfigsConfigsRecklessdir {
 	string source = 1;
 	string value_str = 2;
+	optional string plugin = 3;
 }
 
 message ListconfigsConfigsRecover {
@@ -4947,6 +4948,16 @@ message RecklessListinstalled {
 	string original_source = 4;
 	string plugin_name = 5;
 	optional string requested_commit = 6;
+	bool enabled = 7;
+	optional string long_description = 8;
+	repeated RecklessListinstalledOptions options = 9;
+	bool running = 10;
+	optional string short_description = 11;
+}
+
+message RecklessListinstalledOptions {
+	string name = 1;
+	optional string value = 2;
 }
 
 message RecklessTip {

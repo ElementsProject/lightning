@@ -3050,6 +3050,7 @@
             "ListConfigs.configs.proxy.value_str": 1
         },
         "ListconfigsConfigsReckless-dir": {
+            "ListConfigs.configs.reckless-dir.plugin": 3,
             "ListConfigs.configs.reckless-dir.source": 1,
             "ListConfigs.configs.reckless-dir.value_str": 2
         },
@@ -4138,12 +4139,21 @@
             "Reckless.listavailable[].manifest.short_description": 8
         },
         "RecklessListinstalled": {
+            "Reckless.listinstalled[].enabled": 7,
             "Reckless.listinstalled[].installation_date": 1,
             "Reckless.listinstalled[].installation_time": 2,
             "Reckless.listinstalled[].installed_commit": 3,
+            "Reckless.listinstalled[].long_description": 8,
+            "Reckless.listinstalled[].options[]": 9,
             "Reckless.listinstalled[].original_source": 4,
             "Reckless.listinstalled[].plugin_name": 5,
-            "Reckless.listinstalled[].requested_commit": 6
+            "Reckless.listinstalled[].requested_commit": 6,
+            "Reckless.listinstalled[].running": 10,
+            "Reckless.listinstalled[].short_description": 11
+        },
+        "RecklessListinstalledOptions": {
+            "Reckless.listinstalled[].options[].name": 1,
+            "Reckless.listinstalled[].options[].value": 2
         },
         "RecklessLogNotification": {
             "reckless_log.level": 1,
@@ -7203,7 +7213,8 @@
         },
         "ListconfigsConfigsRecklessdir": {
             "1": "plain string",
-            "2": "plain string"
+            "2": "plain string",
+            "3": "optional string"
         },
         "ListconfigsConfigsRecover": {
             "1": "plain string",
@@ -8070,11 +8081,20 @@
         },
         "RecklessListinstalled": {
             "1": "plain string",
+            "10": "plain bool",
+            "11": "optional string",
             "2": "plain double",
             "3": "optional string",
             "4": "plain string",
             "5": "plain string",
-            "6": "optional string"
+            "6": "optional string",
+            "7": "plain bool",
+            "8": "optional string",
+            "9": "repeated message"
+        },
+        "RecklessListinstalledOptions": {
+            "1": "plain string",
+            "2": "optional string"
         },
         "RecklessLogNotification": {
             "1": "plain enum",
@@ -15067,6 +15087,10 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "ListConfigs.configs.reckless-dir.plugin": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "ListConfigs.configs.reckless-dir.source": {
             "added": "v27.03",
             "deprecated": null
@@ -18007,6 +18031,10 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.listinstalled[].enabled": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.listinstalled[].installation_date": {
             "added": "v27.03",
             "deprecated": null
@@ -18019,6 +18047,22 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.listinstalled[].long_description": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].options[]": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].options[].name": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].options[].value": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.listinstalled[].original_source": {
             "added": "v27.03",
             "deprecated": null
@@ -18028,6 +18072,14 @@
             "deprecated": null
         },
         "Reckless.listinstalled[].requested_commit": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].running": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].short_description": {
             "added": "v27.03",
             "deprecated": null
         },

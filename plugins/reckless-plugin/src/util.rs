@@ -29,7 +29,7 @@ use which::which;
 use crate::{
     error::{RecklessError, RecklessErrorCode, extract_reckless_error},
     structs::{
-        GetManifestResponse, Installer, PluginOrigin, PluginState, RecklessLogger,
+        GetManifestResponse, InstalledOption, Installer, PluginOrigin, PluginState, RecklessLogger,
         RecklessManifest, RecklessPlugin, parse_key_val,
     },
 };
@@ -1771,6 +1771,66 @@ pub async fn is_plugin_enabled_in_config(
     Ok(false)
 }
 
+pub async fn read_active_config_lines(
+    plugin: &Plugin<PluginState>,
+) -> Result<Vec<String>, anyhow::Error> {
+    let mut configs = plugin.state().get_cln_configs();
+    configs.push(&plugin.state().reckless_conf);
+
+    let mut active_lines = Vec::new();
+    for config in configs {
+        if !config.exists() {
+            continue;
+        }
+        let contents = fs::read_to_string(config).await?;
+        for line in contents.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            active_lines.push(trimmed.to_owned());
+        }
+    }
+
+    Ok(active_lines)
+}
+
+pub fn active_lines_enable_plugin(
+    active_lines: &[String],
+    plugin_dir: &Path,
+    entry_path: Option<&Path>,
+) -> bool {
+    let canonical_plugin_dir = std::fs::canonicalize(plugin_dir).ok();
+    let canonical_entry_path = entry_path.and_then(|p| std::fs::canonicalize(p).ok());
+    active_lines.iter().any(|line| {
+        line_matches_plugin(
+            line,
+            plugin_dir,
+            canonical_plugin_dir.as_deref(),
+            entry_path,
+            canonical_entry_path.as_deref(),
+        )
+    })
+}
+
+pub fn active_lines_plugin_options(
+    active_lines: &[String],
+    known_options: &[String],
+) -> Vec<InstalledOption> {
+    if known_options.is_empty() {
+        return Vec::new();
+    }
+    let known: HashSet<&str> = known_options.iter().map(String::as_str).collect();
+    let mut options = Vec::new();
+    for line in active_lines {
+        let (name, value) = parse_key_val(line).unwrap();
+        if known.contains(name.as_str()) {
+            options.push(InstalledOption { name, value });
+        }
+    }
+    options
+}
+
 async fn include_reckless_config(plugin: Plugin<PluginState>) -> Result<(), anyhow::Error> {
     let rl_conf_path_str = plugin
         .state()
@@ -1815,6 +1875,7 @@ mod tests {
     use std::{collections::HashSet, path::Path};
 
     use super::{
+        InstalledOption, active_lines_enable_plugin, active_lines_plugin_options,
         comment_out_plugin_in_config_file, config_file_enables_plugin, purge_config_file,
         update_config_file,
     };
@@ -2048,6 +2109,49 @@ mod tests {
                 "#plugin=/data/reckless/foo/foo.py",
                 "#required-opt=bar",
                 "plugin=/data/reckless/foo2/foo2.py",
+            ]
+        );
+    }
+
+    #[test]
+    fn active_lines_detect_enabled_and_options() {
+        let active_lines = vec![
+            "plugin=/data/reckless/foo/foo.py".to_owned(),
+            "required-opt=bar".to_owned(),
+            "flag-opt".to_owned(),
+            "unrelated=1".to_owned(),
+        ];
+
+        assert!(active_lines_enable_plugin(
+            &active_lines,
+            Path::new("/data/reckless/foo"),
+            Some(Path::new("/data/reckless/foo/foo.py")),
+        ));
+        assert!(!active_lines_enable_plugin(
+            &active_lines,
+            Path::new("/data/reckless/foo2"),
+            Some(Path::new("/data/reckless/foo2/foo2.py")),
+        ));
+
+        let opts = active_lines_plugin_options(
+            &active_lines,
+            &[
+                "required-opt".to_owned(),
+                "flag-opt".to_owned(),
+                "unset-opt".to_owned(),
+            ],
+        );
+        assert_eq!(
+            opts,
+            vec![
+                InstalledOption {
+                    name: "required-opt".to_owned(),
+                    value: Some("bar".to_owned()),
+                },
+                InstalledOption {
+                    name: "flag-opt".to_owned(),
+                    value: None,
+                },
             ]
         );
     }
