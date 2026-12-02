@@ -5,18 +5,49 @@
   "notification": "reckless_log",
   "title": "Notification for reckless log events",
   "description": [
-    "The **reckless_log** notification informs whenever the reckless plugin emits a log message during **install** or **update**"
+    "The **reckless_log** notification informs whenever the reckless plugin emits a log message."
   ],
   "added": "v27.03",
   "request": {},
   "response": {
     "required": [
+      "id",
+      "command",
       "level",
       "time",
       "timestamp",
       "log"
     ],
     "properties": {
+      "id": {
+        "type": "string",
+        "description": [
+          "Unique identifier for the reckless command invocation, matching the `id` in the RPC response."
+        ]
+      },
+      "command": {
+        "type": "string",
+        "enum": [
+          "install",
+          "update",
+          "uninstall",
+          "enable",
+          "disable",
+          "source",
+          "listavailable",
+          "listinstalled",
+          "tip"
+        ],
+        "description": [
+          "The reckless command that emitted this log message."
+        ]
+      },
+      "plugin_name": {
+        "type": "string",
+        "description": [
+          "The name of the plugin this log message relates to, if applicable."
+        ]
+      },
       "level": {
         "type": "string",
         "enum": [

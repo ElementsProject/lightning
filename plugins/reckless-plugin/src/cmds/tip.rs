@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
-    structs::{PluginState, RecklessLogger, RecklessTopic, TipArgs, TipResponse},
+    structs::{PluginState, RecklessLogCommand, RecklessLogger, TipArgs, TipResponse},
     util::{parse_target, read_metadata, search_sources},
 };
 
@@ -13,7 +13,7 @@ pub async fn handle_tip(
     args: TipArgs,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Tip, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Tip, verbose);
 
     let (plugin_name, git_ref) = match parse_target(&args.target) {
         Ok(res) => res,
@@ -22,6 +22,7 @@ pub async fn handle_tip(
             return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
+    logger.set_plugin_name(Some(plugin_name.clone()));
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;

@@ -3694,6 +3694,7 @@ def reckless2py(m):
         "log": [m.log for i in m.log],  # ArrayField[primitive] in generate_composite
         "sources": [m.sources for i in m.sources],  # ArrayField[primitive] in generate_composite
         "update": [reckless_update2py(i) for i in m.update],  # ArrayField[composite] in generate_composite
+        "id": m.id,  # PrimitiveField in generate_composite
     })
 
 

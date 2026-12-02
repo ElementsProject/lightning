@@ -124,10 +124,14 @@ pub fn to_rpc_error_with_log(
     err: anyhow::Error,
     fallback_kind: RecklessErrorCode,
     log: Vec<String>,
+    id: Option<String>,
 ) -> anyhow::Error {
     if let Some(re) = extract_reckless_error(&err) {
         let mut data = re.details.clone();
         data.insert("error".to_owned(), Value::String(re.kind.id().to_owned()));
+        if let Some(id) = id {
+            data.insert("id".to_owned(), Value::String(id));
+        }
         data.insert("log".to_owned(), json!(log));
         let payload = json!({
             "code": re.kind.code(),
@@ -141,6 +145,9 @@ pub fn to_rpc_error_with_log(
             "error".to_owned(),
             Value::String(fallback_kind.id().to_owned()),
         );
+        if let Some(id) = id {
+            data.insert("id".to_owned(), Value::String(id));
+        }
         data.insert("log".to_owned(), json!(log));
         let payload = json!({
             "code": fallback_kind.code(),
@@ -156,7 +163,8 @@ pub fn to_rpc_error(
     fallback_kind: RecklessErrorCode,
     logger: RecklessLogger<'_>,
 ) -> anyhow::Error {
-    to_rpc_error_with_log(err, fallback_kind, logger.into_log())
+    let (id, log) = logger.into_parts();
+    to_rpc_error_with_log(err, fallback_kind, log, Some(id))
 }
 
 pub fn rpc_error(
@@ -168,7 +176,12 @@ pub fn rpc_error(
 }
 
 pub fn rpc_error_no_log(kind: RecklessErrorCode, message: impl Into<String>) -> anyhow::Error {
-    to_rpc_error_with_log(RecklessError::new(kind, message).into(), kind, Vec::new())
+    to_rpc_error_with_log(
+        RecklessError::new(kind, message).into(),
+        kind,
+        Vec::new(),
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -192,12 +205,14 @@ mod tests {
             err,
             RecklessErrorCode::Internal,
             vec!["INFO: checking sources".to_owned()],
+            Some("12345-1".to_owned()),
         );
         let parsed: Value = serde_json::from_str(&rpc_err.to_string()).unwrap();
 
         assert_eq!(parsed["code"], ERR_MISSING_BUILD_TOOL);
         assert_eq!(parsed["message"], "rust plugin requires cargo");
         assert_eq!(parsed["data"]["error"], "missing_build_tool");
+        assert_eq!(parsed["data"]["id"], "12345-1");
         assert_eq!(parsed["data"]["tool"], "cargo");
         assert_eq!(
             parsed["data"]["log"],
@@ -212,12 +227,14 @@ mod tests {
             err,
             RecklessErrorCode::BuildFailed,
             vec!["ERROR: pip failed".to_owned()],
+            None,
         );
         let parsed: Value = serde_json::from_str(&rpc_err.to_string()).unwrap();
 
         assert_eq!(parsed["code"], ERR_BUILD_FAILED);
         assert_eq!(parsed["message"], "pip failed");
         assert_eq!(parsed["data"]["error"], "build_failed");
+        assert!(parsed["data"].get("id").is_none());
         assert_eq!(
             parsed["data"]["log"],
             serde_json::json!(["ERROR: pip failed"])

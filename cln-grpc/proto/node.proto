@@ -4894,6 +4894,7 @@ message RecklessResponse {
 	optional RecklessTip tip = 8;
 	optional RecklessUninstall uninstall = 9;
 	repeated RecklessUpdate update = 10;
+	optional string id = 11;
 }
 
 message RecklessDisable {
@@ -5429,6 +5430,18 @@ message StreamRecklessLogRequest {
 }
 
 message RecklessLogNotification {
+	// reckless_log.command
+	enum RecklessLogCommand {
+		INSTALL = 0;
+		UPDATE = 1;
+		UNINSTALL = 2;
+		ENABLE = 3;
+		DISABLE = 4;
+		SOURCE = 5;
+		LISTAVAILABLE = 6;
+		LISTINSTALLED = 7;
+		TIP = 8;
+	}
 	// reckless_log.level
 	enum RecklessLogLevel {
 		IO = 0;
@@ -5442,4 +5455,7 @@ message RecklessLogNotification {
 	string log = 2;
 	string time = 3;
 	string timestamp = 4;
+	RecklessLogCommand command = 5;
+	string id = 6;
+	optional string plugin_name = 7;
 }

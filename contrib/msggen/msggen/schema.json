@@ -34233,10 +34233,18 @@
       },
       "response": {
         "required": [
+          "id",
           "log"
         ],
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "type": "string",
+            "added": "v27.03",
+            "description": [
+              "Unique identifier for this reckless command invocation, matching the `id` in `reckless_log` notifications."
+            ]
+          },
           "install": {
             "type": "object",
             "added": "v27.03",
@@ -34632,7 +34640,7 @@
         }
       },
       "errors": [
-        "All errors include a structured *data* object containing an *error* identifier string and the command *log* array (plus optional fields such as *option* or *tool*):",
+        "All errors include a structured *data* object containing an *error* identifier string, the command invocation *id* (when a command ran), and the command *log* array (plus optional fields such as *option* or *tool*):",
         "",
         "- -32602 (`invalid_params`): Invalid command, arguments, target, or plugin options.",
         "- -3 (`internal_error`): Unexpected internal error.",
@@ -34671,6 +34679,7 @@
             }
           },
           "response": {
+            "id": "1735689600000-1",
             "install": {
               "enabled": false,
               "installed_commit": "002761088174c151237e8a847c50603db20d5abf",
@@ -34714,6 +34723,7 @@
             }
           },
           "response": {
+            "id": "1735689600000-2",
             "tip": {
               "amount_msat": 1000,
               "amount_sent_msat": 1000,
@@ -43537,18 +43547,49 @@
       "notification": "reckless_log",
       "title": "Notification for reckless log events",
       "description": [
-        "The **reckless_log** notification informs whenever the reckless plugin emits a log message during **install** or **update**"
+        "The **reckless_log** notification informs whenever the reckless plugin emits a log message."
       ],
       "added": "v27.03",
       "request": {},
       "response": {
         "required": [
+          "id",
+          "command",
           "level",
           "time",
           "timestamp",
           "log"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": [
+              "Unique identifier for the reckless command invocation, matching the `id` in the RPC response."
+            ]
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "install",
+              "update",
+              "uninstall",
+              "enable",
+              "disable",
+              "source",
+              "listavailable",
+              "listinstalled",
+              "tip"
+            ],
+            "description": [
+              "The reckless command that emitted this log message."
+            ]
+          },
+          "plugin_name": {
+            "type": "string",
+            "description": [
+              "The name of the plugin this log message relates to, if applicable."
+            ]
+          },
           "level": {
             "type": "string",
             "enum": [

@@ -9,7 +9,7 @@ use crate::{
     error::{RecklessErrorCode, to_rpc_error},
     structs::{
         ListavailableResponse, ListavailableResult, ListinstalledResponse, ListinstalledResult,
-        PluginState, RecklessLogger, RecklessPlugin, RecklessTopic,
+        PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin,
     },
     util::{
         active_lines_enable_plugin, active_lines_plugin_options, cln_list_plugin_entries,
@@ -22,7 +22,10 @@ pub async fn handle_list_available(
     target: Option<String>,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Search, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Listavailable, verbose);
+    if let Some(ref target_name) = target {
+        logger.set_plugin_name(Some(target_name.clone()));
+    }
     let mut listavailable_results = Vec::new();
 
     let reckless_plugins = match search_sources(&plugin, target, &mut logger).await {
@@ -46,7 +49,7 @@ pub async fn handle_list_installed(
     plugin: Plugin<PluginState>,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Search, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Listinstalled, verbose);
     let mut listinstalled_results = Vec::new();
 
     let installed = match list_installed(plugin.clone()).await {

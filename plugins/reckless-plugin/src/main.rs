@@ -181,8 +181,9 @@ async fn reckless(
     plugin: Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let gather_args = structs::json_to_argv(&args)
-        .map_err(|e| to_rpc_error_with_log(e, RecklessErrorCode::InvalidParams, Vec::new()))?;
+    let gather_args = structs::json_to_argv(&args).map_err(|e| {
+        to_rpc_error_with_log(e, RecklessErrorCode::InvalidParams, Vec::new(), None)
+    })?;
 
     let parsed = match RecklessArgs::try_parse_from(gather_args) {
         Ok(p) => p,

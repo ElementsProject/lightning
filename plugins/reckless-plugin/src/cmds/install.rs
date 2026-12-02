@@ -18,7 +18,7 @@ use crate::{
     },
     structs::{
         CommonResult, InstallArgs, InstallResponse, InstallResult, Installer, PluginState,
-        RecklessLogger, RecklessPlugin, RecklessTopic, UninstallResponse,
+        RecklessLogCommand, RecklessLogger, RecklessPlugin, UninstallResponse,
     },
     util::{
         cln_list_plugin_entries, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
@@ -32,7 +32,7 @@ pub async fn handle_install(
     install_args: InstallArgs,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Install, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Install, verbose);
 
     let mut search_results: HashMap<String, RecklessPlugin> = HashMap::new();
     let mut missing_tools: HashMap<String, RecklessError> = HashMap::new();
@@ -51,6 +51,7 @@ pub async fn handle_install(
             return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
+    logger.set_plugin_name(Some(plugin_name.clone()));
 
     if search_results.is_empty() {
         let detailed =
@@ -289,7 +290,7 @@ pub async fn handle_uninstall(
     target: String,
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut logger = RecklessLogger::new(&plugin, RecklessTopic::Uninstall, verbose);
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Uninstall, verbose);
 
     let (plugin_name, git_ref) = match parse_target(&target) {
         Ok((pn, g)) => (pn, g),
@@ -298,6 +299,7 @@ pub async fn handle_uninstall(
             return Err(to_rpc_error(e, RecklessErrorCode::InvalidParams, logger));
         }
     };
+    logger.set_plugin_name(Some(plugin_name.clone()));
     if git_ref.is_some() {
         let line = "git refs are not supported here";
         logger.log(line, LogLevel::UNUSUAL).await?;
