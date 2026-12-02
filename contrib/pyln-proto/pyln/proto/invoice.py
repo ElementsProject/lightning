@@ -227,9 +227,15 @@ class Invoice(object):
         data += tagged_bytes('p', self.paymenthash)
         tags_set = set()
 
-        if self.route_hints is not None:
+        # `route_hints` is a list with one `RouteHintSet` per `r` field,
+        # the hops of that route in order. A bare `RouteHintSet` is still
+        # accepted and written like before, one `r` field per hint.
+        if isinstance(self.route_hints, RouteHintSet):
             for rh in self.route_hints.route_hints:
                 data += tagged_bytes('r', rh.to_bytes())
+        elif self.route_hints is not None:
+            for route in self.route_hints:
+                data += tagged_bytes('r', route.to_bytes())
 
         for k, v in self.tags:
 
@@ -334,7 +340,11 @@ class Invoice(object):
             data_length = len(tagdata) / 5
 
             if tag == 'r':
-                inv.route_hints = RouteHintSet.from_bytes(trim_to_bytes(tagdata))
+                # Each `r` field is one route and its entries are the hops
+                # along it, so keep them apart: one RouteHintSet per field.
+                if inv.route_hints is None:
+                    inv.route_hints = []
+                inv.route_hints.append(RouteHintSet.from_bytes(trim_to_bytes(tagdata)))
                 continue
                 if data_length != 82:
                     inv.unknown_tags.append((tag, tagdata))
