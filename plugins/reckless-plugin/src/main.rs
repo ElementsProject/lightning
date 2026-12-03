@@ -1,13 +1,12 @@
 use std::{path::PathBuf, sync::Arc};
 
-use clap::{CommandFactory, Parser};
+use clap::Parser;
 use cln_plugin::{
     Builder, Plugin, RpcMethodBuilder,
     messages::NotificationTopic,
     options::{ConfigOption, Value as OptValue},
 };
 use cln_rpc::{ClnRpc, model::requests::ListconfigsRequest};
-use serde_json::json;
 use tokio::sync::Mutex;
 
 use crate::structs::{RecklessArgs, RecklessCmd, SourceCmd};
@@ -187,11 +186,6 @@ async fn reckless(
 
     let parsed = match RecklessArgs::try_parse_from(gather_args) {
         Ok(p) => p,
-        Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
-            return Ok(
-                serde_json::json!({ "format-hint": "simple","result": e.render().to_string() }),
-            );
-        }
         Err(e) => {
             return Err(rpc_error_no_log(
                 RecklessErrorCode::InvalidParams,
@@ -201,38 +195,26 @@ async fn reckless(
     };
 
     match parsed.command {
-        Some(RecklessCmd::Install(args)) => {
-            handle_install(plugin.clone(), args, parsed.verbose).await
-        }
-        Some(RecklessCmd::Uninstall(args)) => {
+        RecklessCmd::Install(args) => handle_install(plugin.clone(), args, parsed.verbose).await,
+        RecklessCmd::Uninstall(args) => {
             handle_uninstall(plugin.clone(), args.target, parsed.verbose).await
         }
-        Some(RecklessCmd::Listavailable(args)) => {
+        RecklessCmd::Listavailable(args) => {
             handle_list_available(plugin.clone(), args.target, parsed.verbose).await
         }
-        Some(RecklessCmd::Enable(args)) => {
-            handle_enable(plugin.clone(), args, parsed.verbose).await
-        }
-        Some(RecklessCmd::Disable(args)) => {
+        RecklessCmd::Enable(args) => handle_enable(plugin.clone(), args, parsed.verbose).await,
+        RecklessCmd::Disable(args) => {
             handle_disable(plugin.clone(), args.target, parsed.verbose).await
         }
-        Some(RecklessCmd::Source(args)) => match args.subcommand {
+        RecklessCmd::Source(args) => match args.subcommand {
             SourceCmd::List => handle_source_list(plugin.clone(), parsed.verbose).await,
             SourceCmd::Add(t) => handle_source_add(plugin.clone(), t.target, parsed.verbose).await,
             SourceCmd::Remove(t) => {
                 handle_source_remove(plugin.clone(), t.target, parsed.verbose).await
             }
         },
-        Some(RecklessCmd::Update(args)) => {
-            handle_update(plugin.clone(), args, parsed.verbose).await
-        }
-        Some(RecklessCmd::Listinstalled) => {
-            handle_list_installed(plugin.clone(), parsed.verbose).await
-        }
-        Some(RecklessCmd::Tip(args)) => handle_tip(plugin.clone(), args, parsed.verbose).await,
-        None => Ok(json!({
-            "format-hint": "simple",
-            "result": RecklessArgs::command().render_help().to_string()
-        })),
+        RecklessCmd::Update(args) => handle_update(plugin.clone(), args, parsed.verbose).await,
+        RecklessCmd::Listinstalled => handle_list_installed(plugin.clone(), parsed.verbose).await,
+        RecklessCmd::Tip(args) => handle_tip(plugin.clone(), args, parsed.verbose).await,
     }
 }

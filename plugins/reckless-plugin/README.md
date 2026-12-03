@@ -12,10 +12,10 @@ Set the directory where `reckless` saves remote git repositories, the plugin ins
 
 ## CLI help
 
-The `reckless` plugin comes with a help command for every sub-command it offers:
+Use Core Lightning's standard `help` command to view the `reckless` manual page:
 
 ```bash
-lightning-cli reckless help [command]
+lightning-cli help reckless
 ```
 
 ## Sources

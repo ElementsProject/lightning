@@ -5580,7 +5580,7 @@ pub mod requests {
 	        "graceful"
 	    }
 	}
-	/// ['A subcommand. Only in combination with *command* **source**.']
+	/// ['Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, and **remove** removes *target* and its cached clone.']
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum RecklessSubcommand {
@@ -5614,7 +5614,7 @@ pub mod requests {
 	    }
 	}
 
-	/// ['Determines which command to pass to reckless', '  - *command* **install** takes a *plugin_name* to search for and install a named plugin.', '  - *command* **uninstall** takes a *plugin_name* and attempts to uninstall a plugin of the same name.', '  - *command* **help** takes a *command* to display help for (plain text).', '...']
+	/// ['Determines which reckless command to run:', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.', '- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum RecklessCommand {
@@ -5636,8 +5636,6 @@ pub mod requests {
 	    SOURCE = 7,
 	    #[serde(rename = "tip")]
 	    TIP = 8,
-	    #[serde(rename = "help")]
-	    HELP = 9,
 	}
 
 	impl TryFrom<i32> for RecklessCommand {
@@ -5653,7 +5651,6 @@ pub mod requests {
 	    6 => Ok(RecklessCommand::DISABLE),
 	    7 => Ok(RecklessCommand::SOURCE),
 	    8 => Ok(RecklessCommand::TIP),
-	    9 => Ok(RecklessCommand::HELP),
 	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessCommand", o)),
 	        }
 	    }
@@ -5671,7 +5668,6 @@ pub mod requests {
 	            RecklessCommand::DISABLE => "DISABLE",
 	            RecklessCommand::SOURCE => "SOURCE",
 	            RecklessCommand::TIP => "TIP",
-	            RecklessCommand::HELP => "HELP",
 	        }.to_string()
 	    }
 	}

@@ -34137,7 +34137,11 @@
       "rpc": "reckless",
       "title": "Reckless, a plugin manager",
       "description": [
-        "The **reckless** RPC lets you manage plugins. It has multiple commands available, best described in the **help** command."
+        "The **reckless** RPC manages third-party Core Lightning plugins: searching plugin sources, installing, updating, enabling, disabling, uninstalling, and tipping plugin authors.",
+        "",
+        "Plugin repositories, installed plugin directories, metadata, and the reckless config file (`<network>-reckless.conf`) are stored under the directory configured via `--reckless-dir` (default: `<lightning-dir>/reckless`).",
+        "",
+        "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`, with `-v`/`--verbose` and `--developer` flags)."
       ],
       "request": {
         "required": [
@@ -34157,15 +34161,20 @@
               "enable",
               "disable",
               "source",
-              "tip",
-              "help"
+              "tip"
             ],
             "description": [
-              "Determines which command to pass to reckless",
-              "  - *command* **install** takes a *plugin_name* to search for and install a named plugin.",
-              "  - *command* **uninstall** takes a *plugin_name* and attempts to uninstall a plugin of the same name.",
-              "  - *command* **help** takes a *command* to display help for (plain text).",
-              "..."
+              "Determines which reckless command to run:",
+              "",
+              "- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.",
+              "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.",
+              "- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.",
+              "- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.",
+              "- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.",
+              "- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.",
+              "- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.",
+              "- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).",
+              "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."
             ]
           },
           "subcommand": {
@@ -34177,13 +34186,19 @@
               "remove"
             ],
             "description": [
-              "A subcommand. Only in combination with *command* **source**."
+              "Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, and **remove** removes *target* and its cached clone."
             ]
           },
           "target": {
             "type": "string",
             "description": [
-              "*name* of a plugin to install/update/uninstall/listavailable/enable/disable or source to add/remove. Can also have a git ref added with `<name>@<ref>` to install a specific version."
+              "Target plugin or source, depending on *command*:",
+              "",
+              "- For **install**: plugin name (with optional `@<ref>` git tag, branch, or commit hash, e.g. `summary@v1.0.0` or `summary@<commit>`) or a local directory path containing a plugin.",
+              "- For **update**: optional plugin name (with optional `@<ref>` git tag, branch, or commit hash); omit to update all unpinned installed plugins.",
+              "- For **uninstall**, **enable**, **disable**, **tip**: name of the plugin.",
+              "- For **listavailable**: optional plugin name filter.",
+              "- For **source** **add** / **remove**: remote git repository URL or local directory path."
             ]
           },
           "options": {
@@ -34193,35 +34208,35 @@
               "type": "string"
             },
             "description": [
-              "Plugin options to be used with the commands **install**/**update**/**enable** in the form of `key=value`."
+              "Plugin configuration options for **install**, **update**, or **enable**, each formatted as `key=value` (or bare `key` for flag options)."
             ]
           },
           "amount_msat": {
             "type": "msat",
             "added": "v27.03",
             "description": [
-              "The amount of msat to send when using the *command* **tip**."
+              "Amount in millisatoshis to send to the plugin author when using *command* **tip**."
             ]
           },
           "payer_note": {
             "type": "string",
             "added": "v27.03",
             "description": [
-              "A message that a payer is willing to send to a payee when using the *command* **tip**."
+              "Optional payer note included with the BOLT12 payment when using *command* **tip**."
             ]
           },
           "verbose": {
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Verbose output for all logging outputs for this command."
+              "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (positional flag: `-v` / `--verbose`)."
             ]
           },
           "developer": {
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Build plugins in debug mode and do not clean up build files where applicable."
+              "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (positional flag: `--developer`)."
             ]
           }
         }
@@ -34658,7 +34673,9 @@
         "daywalker90 [daywalker990@gmx.de](mailto:daywalker990@gmx.de) is mainly responsible for the current rust reckless."
       ],
       "see_also": [
-        "reckless(1)"
+        "lightning-plugin(7)",
+        "lightning-notification-reckless_log(7)",
+        "lightningd-config(5)"
       ],
       "resources": [
         "Main web site: [https://github.com/ElementsProject/lightning](https://github.com/ElementsProject/lightning)"
