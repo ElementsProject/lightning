@@ -678,10 +678,15 @@ static void handle_splice_confirmed_signed(struct lightningd *ld,
 	inflight->remote_tx_sigs = true;
 	wallet_inflight_save(ld->wallet, inflight);
 
-	if (channel->state != CHANNELD_AWAITING_SPLICE) {
+	/* channeld holds back shutdown until the splice is locked, so a
+	 * close can land between the two tx_signatures: we still need to
+	 * broadcast the splice for it to ever lock. */
+	if (channel->state != CHANNELD_AWAITING_SPLICE
+	    && channel->state != CHANNELD_SHUTTING_DOWN) {
 		log_debug(channel->log,
 			  "Would broadcast splice, but state %s"
-			  " isn't CHANNELD_AWAITING_SPLICE",
+			  " isn't CHANNELD_AWAITING_SPLICE or"
+			  " CHANNELD_SHUTTING_DOWN",
 			  channel_state_name(channel));
 		return;
 	}
@@ -697,8 +702,10 @@ static enum watch_result splice_depth_cb(struct lightningd *ld,
 {
 	/* Usually, we're here because we're awaiting a splice, but
 	 * we could also mutual shutdown, or that weird splice_locked_memonly
-	 * hack... */
-	if (inflight->channel->state != CHANNELD_AWAITING_SPLICE) {
+	 * hack...  channeld holds back shutdown until the splice is locked,
+	 * so it still needs the depth while shutting down */
+	if (inflight->channel->state != CHANNELD_AWAITING_SPLICE
+	    && inflight->channel->state != CHANNELD_SHUTTING_DOWN) {
 		log_debug(inflight->channel->log, "Splice inflight event but not"
 			  " in AWAITING_SPLICE, ending watch of txid %s",
 			 fmt_bitcoin_txid(tmpctx, &inflight->funding->outpoint.txid));
@@ -1283,7 +1290,13 @@ static void handle_peer_splice_locked(struct channel *channel, const u8 *msg)
 	 * funding_spend_watch. */
 	channel_watch_inflight_outs(channel->peer->ld, channel);
 
-	lockin_complete(channel, CHANNELD_AWAITING_SPLICE);
+	/* channeld holds back shutdown until the splice is locked, so it can
+	 * lock while we're already shutting down: lockin_complete() leaves the
+	 * state alone then, but the new funding output still needs recording. */
+	if (channel->state == CHANNELD_SHUTTING_DOWN)
+		lockin_has_completed(channel, true);
+	else
+		lockin_complete(channel, CHANNELD_AWAITING_SPLICE);
 }
 
 /* We were informed by channeld that channel is ready (reached mindepth) */
