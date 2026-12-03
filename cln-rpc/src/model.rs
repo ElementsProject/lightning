@@ -5614,43 +5614,46 @@ pub mod requests {
 	    }
 	}
 
-	/// ['Determines which reckless command to run:', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.', '- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
+	/// ['Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.', '- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum RecklessCommand {
+	    #[serde(rename = "unspecified")]
+	    UNSPECIFIED = 0,
 	    #[serde(rename = "install")]
-	    INSTALL = 0,
+	    INSTALL = 1,
 	    #[serde(rename = "update")]
-	    UPDATE = 1,
+	    UPDATE = 2,
 	    #[serde(rename = "uninstall")]
-	    UNINSTALL = 2,
+	    UNINSTALL = 3,
 	    #[serde(rename = "listavailable")]
-	    LISTAVAILABLE = 3,
+	    LISTAVAILABLE = 4,
 	    #[serde(rename = "listinstalled")]
-	    LISTINSTALLED = 4,
+	    LISTINSTALLED = 5,
 	    #[serde(rename = "enable")]
-	    ENABLE = 5,
+	    ENABLE = 6,
 	    #[serde(rename = "disable")]
-	    DISABLE = 6,
+	    DISABLE = 7,
 	    #[serde(rename = "source")]
-	    SOURCE = 7,
+	    SOURCE = 8,
 	    #[serde(rename = "tip")]
-	    TIP = 8,
+	    TIP = 9,
 	}
 
 	impl TryFrom<i32> for RecklessCommand {
 	    type Error = anyhow::Error;
 	    fn try_from(c: i32) -> Result<RecklessCommand, anyhow::Error> {
 	        match c {
-	    0 => Ok(RecklessCommand::INSTALL),
-	    1 => Ok(RecklessCommand::UPDATE),
-	    2 => Ok(RecklessCommand::UNINSTALL),
-	    3 => Ok(RecklessCommand::LISTAVAILABLE),
-	    4 => Ok(RecklessCommand::LISTINSTALLED),
-	    5 => Ok(RecklessCommand::ENABLE),
-	    6 => Ok(RecklessCommand::DISABLE),
-	    7 => Ok(RecklessCommand::SOURCE),
-	    8 => Ok(RecklessCommand::TIP),
+	    0 => Ok(RecklessCommand::UNSPECIFIED),
+	    1 => Ok(RecklessCommand::INSTALL),
+	    2 => Ok(RecklessCommand::UPDATE),
+	    3 => Ok(RecklessCommand::UNINSTALL),
+	    4 => Ok(RecklessCommand::LISTAVAILABLE),
+	    5 => Ok(RecklessCommand::LISTINSTALLED),
+	    6 => Ok(RecklessCommand::ENABLE),
+	    7 => Ok(RecklessCommand::DISABLE),
+	    8 => Ok(RecklessCommand::SOURCE),
+	    9 => Ok(RecklessCommand::TIP),
 	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessCommand", o)),
 	        }
 	    }
@@ -5659,6 +5662,7 @@ pub mod requests {
 	impl ToString for RecklessCommand {
 	    fn to_string(&self) -> String {
 	        match self {
+	            RecklessCommand::UNSPECIFIED => "UNSPECIFIED",
 	            RecklessCommand::INSTALL => "INSTALL",
 	            RecklessCommand::UPDATE => "UPDATE",
 	            RecklessCommand::UNINSTALL => "UNINSTALL",
@@ -5679,6 +5683,8 @@ pub mod requests {
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub developer: Option<bool>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub options: Option<HashMap<String, String>>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub payer_note: Option<String>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub subcommand: Option<RecklessSubcommand>,
@@ -5686,8 +5692,6 @@ pub mod requests {
 	    pub target: Option<String>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub verbose: Option<bool>,
-	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
-	    pub options: Option<Vec<String>>,
 	    // Path `Reckless.command`
 	    pub command: RecklessCommand,
 	}
@@ -13842,68 +13846,6 @@ pub mod responses {
 	    pub plugin_name: String,
 	}
 
-	/// ['The name of the plugin installer that will be used.']
-	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-	#[allow(non_camel_case_types)]
-	pub enum RecklessListavailableInstaller {
-	    #[serde(rename = "PythonUv")]
-	    PYTHONUV = 0,
-	    #[serde(rename = "PythonUvShebang")]
-	    PYTHONUVSHEBANG = 1,
-	    #[serde(rename = "PythonUvLegacy")]
-	    PYTHONUVLEGACY = 2,
-	    #[serde(rename = "PoetryVenv")]
-	    POETRYVENV = 3,
-	    #[serde(rename = "PyprojectViaPip")]
-	    PYPROJECTVIAPIP = 4,
-	    #[serde(rename = "Python")]
-	    PYTHON = 5,
-	    #[serde(rename = "Nodejs")]
-	    NODEJS = 6,
-	    #[serde(rename = "Rust")]
-	    RUST = 7,
-	    #[serde(rename = "Go")]
-	    GO = 8,
-	    #[serde(rename = "Custom")]
-	    CUSTOM = 9,
-	}
-
-	impl TryFrom<i32> for RecklessListavailableInstaller {
-	    type Error = anyhow::Error;
-	    fn try_from(c: i32) -> Result<RecklessListavailableInstaller, anyhow::Error> {
-	        match c {
-	    0 => Ok(RecklessListavailableInstaller::PYTHONUV),
-	    1 => Ok(RecklessListavailableInstaller::PYTHONUVSHEBANG),
-	    2 => Ok(RecklessListavailableInstaller::PYTHONUVLEGACY),
-	    3 => Ok(RecklessListavailableInstaller::POETRYVENV),
-	    4 => Ok(RecklessListavailableInstaller::PYPROJECTVIAPIP),
-	    5 => Ok(RecklessListavailableInstaller::PYTHON),
-	    6 => Ok(RecklessListavailableInstaller::NODEJS),
-	    7 => Ok(RecklessListavailableInstaller::RUST),
-	    8 => Ok(RecklessListavailableInstaller::GO),
-	    9 => Ok(RecklessListavailableInstaller::CUSTOM),
-	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessListavailableInstaller", o)),
-	        }
-	    }
-	}
-
-	impl ToString for RecklessListavailableInstaller {
-	    fn to_string(&self) -> String {
-	        match self {
-	            RecklessListavailableInstaller::PYTHONUV => "PYTHONUV",
-	            RecklessListavailableInstaller::PYTHONUVSHEBANG => "PYTHONUVSHEBANG",
-	            RecklessListavailableInstaller::PYTHONUVLEGACY => "PYTHONUVLEGACY",
-	            RecklessListavailableInstaller::POETRYVENV => "POETRYVENV",
-	            RecklessListavailableInstaller::PYPROJECTVIAPIP => "PYPROJECTVIAPIP",
-	            RecklessListavailableInstaller::PYTHON => "PYTHON",
-	            RecklessListavailableInstaller::NODEJS => "NODEJS",
-	            RecklessListavailableInstaller::RUST => "RUST",
-	            RecklessListavailableInstaller::GO => "GO",
-	            RecklessListavailableInstaller::CUSTOM => "CUSTOM",
-	        }.to_string()
-	    }
-	}
-
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessListavailableManifest {
 	    #[serde(skip_serializing_if = "Option::is_none")]
@@ -13925,8 +13867,7 @@ pub mod responses {
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessListavailable {
-	    // Path `Reckless.listavailable[].installer`
-	    pub installer: RecklessListavailableInstaller,
+	    pub installer: String,
 	    pub manifest: RecklessListavailableManifest,
 	    pub origin: String,
 	    pub plugin_name: String,
@@ -13951,7 +13892,7 @@ pub mod responses {
 	    pub short_description: Option<String>,
 	    pub enabled: bool,
 	    pub installation_date: String,
-	    pub installation_time: f64,
+	    pub installation_time: u64,
 	    pub options: Vec<RecklessListinstalledOptions>,
 	    pub original_source: String,
 	    pub plugin_name: String,

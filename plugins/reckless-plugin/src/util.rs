@@ -299,6 +299,7 @@ pub fn parse_options(
                 Some(options::Value::Boolean(parsed))
             }
             (cln_plugin::options::ValueType::Flag, None) => None,
+            (cln_plugin::options::ValueType::Flag, Some(v)) if v.is_empty() || v == "true" => None,
             _ => {
                 return Err(RecklessError::new(
                     RecklessErrorCode::InvalidParams,

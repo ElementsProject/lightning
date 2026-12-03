@@ -3634,7 +3634,7 @@ def reckless_listavailable_manifest2py(m):
 
 def reckless_listavailable2py(m):
     return remove_default({
-        "installer": str(m.installer),  # EnumField in generate_composite
+        "installer": m.installer,  # PrimitiveField in generate_composite
         "origin": m.origin,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
     })

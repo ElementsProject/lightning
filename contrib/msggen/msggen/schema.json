@@ -34150,14 +34150,14 @@
       ],
       "request": {
         "required": [
-          "command",
-          "target/subcommand"
+          "command"
         ],
         "additionalProperties": false,
         "properties": {
           "command": {
             "type": "string",
             "enum": [
+              "unspecified",
               "install",
               "update",
               "uninstall",
@@ -34169,7 +34169,7 @@
               "tip"
             ],
             "description": [
-              "Determines which reckless command to run:",
+              "Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):",
               "",
               "- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.",
               "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.",
@@ -34207,13 +34207,27 @@
             ]
           },
           "options": {
-            "type": "array",
             "added": "v27.03",
-            "items": {
-              "type": "string"
-            },
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": true,
+                "description": [
+                  "Object mapping plugin option names to values (use `null` or `true` for flag options)."
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": [
+                  "Array of plugin options formatted as `key=value` (or bare `key` for flag options)."
+                ]
+              }
+            ],
             "description": [
-              "Plugin configuration options for **install**, **update**, or **enable**, each formatted as `key=value` (or bare `key` for flag options)."
+              "Plugin configuration options for **install**, **update**, or **enable**, as an object mapping option names to values (or an array of `key=value` strings for CLI compatibility)."
             ]
           },
           "amount_msat": {
@@ -34383,20 +34397,8 @@
                 },
                 "installer": {
                   "type": "string",
-                  "enum": [
-                    "PythonUv",
-                    "PythonUvShebang",
-                    "PythonUvLegacy",
-                    "PoetryVenv",
-                    "PyprojectViaPip",
-                    "Python",
-                    "Nodejs",
-                    "Rust",
-                    "Go",
-                    "Custom"
-                  ],
                   "description": [
-                    "The name of the plugin installer that will be used."
+                    "Lower-case identifier of the installer that will be used (e.g. `python_uv`, `python`, `nodejs`, `rust`, `go`, `custom`)."
                   ]
                 },
                 "manifest": {
@@ -34503,9 +34505,9 @@
                   ]
                 },
                 "installation_time": {
-                  "type": "number",
+                  "type": "u64",
                   "description": [
-                    "The timestamp the plugin was installed."
+                    "The UNIX timestamp (seconds since epoch) when the plugin was installed."
                   ]
                 },
                 "original_source": {
@@ -43571,9 +43573,9 @@
       "response": {
         "required": [
           "id",
+          "seq",
           "command",
           "level",
-          "time",
           "timestamp",
           "log"
         ],
@@ -43582,6 +43584,12 @@
             "type": "string",
             "description": [
               "Unique identifier for the reckless command invocation, matching the `id` in the RPC response."
+            ]
+          },
+          "seq": {
+            "type": "u64",
+            "description": [
+              "Zero-based sequence number of this log entry within the command invocation, matching its index in the RPC response's `log` array."
             ]
           },
           "command": {
@@ -43621,16 +43629,10 @@
               "The log level of the emitted message."
             ]
           },
-          "time": {
-            "type": "string",
-            "description": [
-              "The event time as seconds since epoch with subsecond precision."
-            ]
-          },
           "timestamp": {
-            "type": "string",
+            "type": "u64",
             "description": [
-              "The event time in ISO 8601 format."
+              "The event time as seconds since epoch (UNIX timestamp)."
             ]
           },
           "log": {

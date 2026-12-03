@@ -3686,9 +3686,9 @@ message ListconfigsConfigsProxy {
 }
 
 message ListconfigsConfigsRecklessdir {
-	string source = 1;
-	string value_str = 2;
-	optional string plugin = 3;
+	optional string plugin = 1;
+	string source = 2;
+	string value_str = 3;
 }
 
 message ListconfigsConfigsRecover {
@@ -4856,15 +4856,16 @@ message GracefulResponse {
 message RecklessRequest {
 	// Reckless.command
 	enum RecklessCommand {
-		INSTALL = 0;
-		UPDATE = 1;
-		UNINSTALL = 2;
-		LISTAVAILABLE = 3;
-		LISTINSTALLED = 4;
-		ENABLE = 5;
-		DISABLE = 6;
-		SOURCE = 7;
-		TIP = 8;
+		UNSPECIFIED = 0;
+		INSTALL = 1;
+		UPDATE = 2;
+		UNINSTALL = 3;
+		LISTAVAILABLE = 4;
+		LISTINSTALLED = 5;
+		ENABLE = 6;
+		DISABLE = 7;
+		SOURCE = 8;
+		TIP = 9;
 	}
 	// Reckless.subcommand
 	enum RecklessSubcommand {
@@ -4875,7 +4876,7 @@ message RecklessRequest {
 	optional Amount amount_msat = 1;
 	RecklessCommand command = 2;
 	optional bool developer = 3;
-	repeated string options = 4;
+	map<string, string> options = 4;
 	optional string payer_note = 5;
 	optional RecklessSubcommand subcommand = 6;
 	optional string target = 7;
@@ -4885,15 +4886,15 @@ message RecklessRequest {
 message RecklessResponse {
 	optional RecklessDisable disable = 1;
 	optional RecklessEnable enable = 2;
-	optional RecklessInstall install = 3;
-	repeated RecklessListavailable listavailable = 4;
-	repeated RecklessListinstalled listinstalled = 5;
-	repeated string log = 6;
-	repeated string sources = 7;
-	optional RecklessTip tip = 8;
-	optional RecklessUninstall uninstall = 9;
-	repeated RecklessUpdate update = 10;
-	optional string id = 11;
+	optional string id = 3;
+	optional RecklessInstall install = 4;
+	repeated RecklessListavailable listavailable = 5;
+	repeated RecklessListinstalled listinstalled = 6;
+	repeated string log = 7;
+	repeated string sources = 8;
+	optional RecklessTip tip = 9;
+	optional RecklessUninstall uninstall = 10;
+	repeated RecklessUpdate update = 11;
 }
 
 message RecklessDisable {
@@ -4911,20 +4912,7 @@ message RecklessInstall {
 }
 
 message RecklessListavailable {
-	// Reckless.listavailable[].installer
-	enum RecklessListavailableInstaller {
-		PYTHONUV = 0;
-		PYTHONUVSHEBANG = 1;
-		PYTHONUVLEGACY = 2;
-		POETRYVENV = 3;
-		PYPROJECTVIAPIP = 4;
-		PYTHON = 5;
-		NODEJS = 6;
-		RUST = 7;
-		GO = 8;
-		CUSTOM = 9;
-	}
-	RecklessListavailableInstaller installer = 1;
+	string installer = 1;
 	RecklessListavailableManifest manifest = 2;
 	string origin = 3;
 	string plugin_name = 4;
@@ -4942,15 +4930,15 @@ message RecklessListavailableManifest {
 }
 
 message RecklessListinstalled {
-	string installation_date = 1;
-	double installation_time = 2;
-	optional string installed_commit = 3;
-	string original_source = 4;
-	string plugin_name = 5;
-	optional string requested_commit = 6;
-	bool enabled = 7;
-	optional string long_description = 8;
-	repeated RecklessListinstalledOptions options = 9;
+	bool enabled = 1;
+	string installation_date = 2;
+	uint64 installation_time = 3;
+	optional string installed_commit = 4;
+	optional string long_description = 5;
+	repeated RecklessListinstalledOptions options = 6;
+	string original_source = 7;
+	string plugin_name = 8;
+	optional string requested_commit = 9;
 	bool running = 10;
 	optional string short_description = 11;
 }
@@ -5450,11 +5438,11 @@ message RecklessLogNotification {
 		UNUSUAL = 4;
 		BROKEN = 5;
 	}
-	RecklessLogLevel level = 1;
-	string log = 2;
-	string time = 3;
-	string timestamp = 4;
-	RecklessLogCommand command = 5;
-	string id = 6;
-	optional string plugin_name = 7;
+	RecklessLogCommand command = 1;
+	string id = 2;
+	RecklessLogLevel level = 3;
+	string log = 4;
+	optional string plugin_name = 5;
+	uint64 seq = 6;
+	uint64 timestamp = 7;
 }
