@@ -266,11 +266,12 @@ pub async fn call_rpc_method(
         request_bytes,
     )?;
 
-    fill_rune_restrictions(&mut rest_map, &rpc_params);
-
     let mut rpc_params_value = json!(rpc_params);
 
+    /* Drop nulls first, so the rune checks exactly the params we send */
     filter_json(&mut rpc_params_value);
+
+    fill_rune_restrictions(&mut rest_map, rpc_params_value.as_object().unwrap());
 
     if rest_map.rune_required || http_method != http::Method::GET {
         verify_rune(&plugin, rune, &rest_map.rune_restrictions.unwrap()).await?;
