@@ -10,10 +10,10 @@ use std::{
 };
 
 use anyhow::{Error, anyhow};
-use chrono::Utc;
 use clap::{Args, Parser, Subcommand};
 use cln_plugin::{Plugin, options};
 use cln_rpc::{ClnRpc, model::responses::XpayResponse, notifications::LogLevel};
+use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
@@ -49,7 +49,7 @@ static NEXT_COMMAND_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_command_id() -> String {
     let seq = NEXT_COMMAND_ID.fetch_add(1, Ordering::Relaxed);
-    let ts_ms = Utc::now().timestamp_millis();
+    let ts_ms = Timestamp::now().as_millisecond();
     format!("{ts_ms}-{seq}")
 }
 
@@ -60,10 +60,10 @@ pub fn build_reckless_log_notification(
     plugin_name: Option<&str>,
     line: &str,
     log_level: LogLevel,
-    now: chrono::DateTime<Utc>,
+    now: Timestamp,
 ) -> serde_json::Value {
-    let unix_timestamp = now.timestamp_millis() as f64 / 1_000.0;
-    let iso8601 = now.to_rfc3339();
+    let unix_timestamp = now.as_millisecond() as f64 / 1_000.0;
+    let iso8601 = now.to_string();
     let mut payload = serde_json::Map::new();
     payload.insert("id".to_owned(), json!(id));
     payload.insert("command".to_owned(), json!(command));
@@ -148,7 +148,7 @@ impl<'a> RecklessLogger<'a> {
                 self.plugin_name.as_deref(),
                 line,
                 log_level,
-                Utc::now(),
+                Timestamp::now(),
             );
             self.plugin
                 .send_custom_notification(RECKLESS_NOTIFICATION.to_owned(), payload)
@@ -644,7 +644,10 @@ pub struct Metadata {
 impl Metadata {
     pub fn new(original_source: PluginOrigin) -> Metadata {
         Metadata {
-            installation_date: Utc::now().date_naive().to_string(),
+            installation_date: TimeZone::UTC
+                .to_datetime(Timestamp::now())
+                .date()
+                .to_string(),
             installation_time: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -659,7 +662,10 @@ impl Metadata {
         installed_commit: Option<String>,
         requested_commit: Option<String>,
     ) {
-        self.installation_date = Utc::now().date_naive().to_string();
+        self.installation_date = TimeZone::UTC
+            .to_datetime(Timestamp::now())
+            .date()
+            .to_string();
         self.installation_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1027,14 +1033,14 @@ mod tests {
 
     #[test]
     fn test_reckless_log_notification_matches_cln_rpc_schema() {
-        use chrono::Utc;
         use cln_rpc::notifications::{
             LogLevel, Notification, RecklessLogCommand as RpcRecklessLogCommand, RecklessLogLevel,
         };
+        use jiff::Timestamp;
 
         use super::{RecklessLogCommand, build_reckless_log_notification};
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let with_plugin = build_reckless_log_notification(
             "1735689600000-1",
             RecklessLogCommand::Install,
