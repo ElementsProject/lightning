@@ -53,27 +53,26 @@ fn next_command_id() -> String {
     format!("{ts_ms}-{seq}")
 }
 
-#[allow(clippy::cast_precision_loss)]
 pub fn build_reckless_log_notification(
     id: &str,
+    seq: u64,
     command: RecklessLogCommand,
     plugin_name: Option<&str>,
     line: &str,
     log_level: LogLevel,
     now: Timestamp,
 ) -> serde_json::Value {
-    let unix_timestamp = now.as_millisecond() as f64 / 1_000.0;
-    let iso8601 = now.to_string();
+    let timestamp = u64::try_from(now.as_second()).unwrap_or(0);
     let mut payload = serde_json::Map::new();
     payload.insert("id".to_owned(), json!(id));
+    payload.insert("seq".to_owned(), json!(seq));
     payload.insert("command".to_owned(), json!(command));
     if let Some(plugin_name) = plugin_name {
         payload.insert("plugin_name".to_owned(), json!(plugin_name));
     }
     payload.insert("level".to_owned(), json!(log_level));
     payload.insert("log".to_owned(), json!(line));
-    payload.insert("time".to_owned(), json!(unix_timestamp.to_string()));
-    payload.insert("timestamp".to_owned(), json!(iso8601));
+    payload.insert("timestamp".to_owned(), json!(timestamp));
     serde_json::Value::Object(payload)
 }
 
@@ -115,6 +114,7 @@ impl<'a> RecklessLogger<'a> {
             return Ok(());
         }
         for line in line.split('\n') {
+            let seq = self.log.len() as u64;
             match log_level {
                 LogLevel::IO => {
                     self.log.push(format!("IO: {line}"));
@@ -144,6 +144,7 @@ impl<'a> RecklessLogger<'a> {
 
             let payload = build_reckless_log_notification(
                 &self.id,
+                seq,
                 self.command,
                 self.plugin_name.as_deref(),
                 line,
@@ -334,6 +335,9 @@ pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
                 .get("command")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("object form requires a `command` field"))?;
+            if command.eq_ignore_ascii_case("unspecified") {
+                return Err(anyhow!("`command` must be specified"));
+            }
             argv.push(command.to_owned());
 
             if let Some(sc) = obj.get("subcommand") {
@@ -361,13 +365,55 @@ pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
                 }
             }
 
-            if let Some(serde_json::Value::Array(opts)) = obj.get("options") {
+            if let Some(options_val) = obj.get("options") {
                 remaining.remove("options");
-                for opt in opts {
-                    match opt {
-                        serde_json::Value::String(s) => argv.push(s.clone()),
-                        _ => return Err(anyhow!("{opt} must be a string")),
+                match options_val {
+                    serde_json::Value::Array(opts) => {
+                        for opt in opts {
+                            match opt {
+                                serde_json::Value::String(s) => argv.push(s.clone()),
+                                _ => return Err(anyhow!("{opt} must be a string")),
+                            }
+                        }
                     }
+                    serde_json::Value::Object(opts_map) => {
+                        let mut keys: Vec<&String> = opts_map.keys().collect();
+                        keys.sort_unstable();
+                        for key in keys {
+                            match &opts_map[key] {
+                                serde_json::Value::Null => argv.push(key.clone()),
+                                serde_json::Value::String(s) => argv.push(format!("{key}={s}")),
+                                serde_json::Value::Number(n) => argv.push(format!("{key}={n}")),
+                                serde_json::Value::Bool(b) => argv.push(format!("{key}={b}")),
+                                serde_json::Value::Array(items) => {
+                                    for item in items {
+                                        match item {
+                                            serde_json::Value::String(s) => {
+                                                argv.push(format!("{key}={s}"));
+                                            }
+                                            serde_json::Value::Number(n) => {
+                                                argv.push(format!("{key}={n}"));
+                                            }
+                                            serde_json::Value::Bool(b) => {
+                                                argv.push(format!("{key}={b}"));
+                                            }
+                                            _ => {
+                                                return Err(anyhow!(
+                                                    "option `{key}` array entries must be scalar values"
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                                serde_json::Value::Object(_) => {
+                                    return Err(anyhow!(
+                                        "option `{key}` value cannot be an object"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    _ => return Err(anyhow!("`options` must be an object or array of strings")),
                 }
             }
 
@@ -384,6 +430,7 @@ pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Installer {
     PythonUv,
     PythonUvShebang,
@@ -1035,6 +1082,65 @@ mod tests {
             "invalid": "none",
         });
         assert!(json_to_argv(&extra).is_err());
+
+        let unspecified = json!({
+            "command": "unspecified",
+            "target": "plugin_name",
+        });
+        assert!(json_to_argv(&unspecified).is_err());
+
+        let bad_options = json!({
+            "command": "install",
+            "target": "plugin_name",
+            "options": 42,
+        });
+        assert!(json_to_argv(&bad_options).is_err());
+    }
+
+    #[test]
+    fn test_object_options_and_installer_casing() {
+        use super::Installer;
+
+        let install = json!({
+            "command": "install",
+            "target": "plugin_name",
+            "options": {
+                "required-opt": "foo",
+                "int-opt": 7,
+                "bool-opt": true,
+                "flag-opt": null,
+                "multi-opt": ["a", "b"]
+            }
+        });
+        let argv = json_to_argv(&install).unwrap();
+        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        assert_eq!(
+            rl_args,
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Install(InstallArgs {
+                    target: "plugin_name".to_owned(),
+                    developer: false,
+                    options: vec![
+                        ("bool-opt".to_owned(), Some("true".to_owned())),
+                        ("flag-opt".to_owned(), None),
+                        ("int-opt".to_owned(), Some("7".to_owned())),
+                        ("multi-opt".to_owned(), Some("a".to_owned())),
+                        ("multi-opt".to_owned(), Some("b".to_owned())),
+                        ("required-opt".to_owned(), Some("foo".to_owned())),
+                    ],
+                }),
+            }
+        );
+
+        assert_eq!(
+            serde_json::to_value(Installer::PythonUvShebang).unwrap(),
+            json!("python_uv_shebang")
+        );
+        assert_eq!(
+            serde_json::to_value(Installer::PoetryVenv).unwrap(),
+            json!("poetry_venv")
+        );
     }
 
     #[test]
@@ -1047,29 +1153,35 @@ mod tests {
         use super::{RecklessLogCommand, build_reckless_log_notification};
 
         let now = Timestamp::now();
+        let expected_ts = u64::try_from(now.as_second()).unwrap();
         let with_plugin = build_reckless_log_notification(
             "1735689600000-1",
+            0,
             RecklessLogCommand::Install,
             Some("testplugpass"),
             "installing plugin",
             LogLevel::INFO,
             now,
         );
+        assert!(with_plugin.get("time").is_none());
         let notif: Notification =
             serde_json::from_value(json!({ "reckless_log": with_plugin })).unwrap();
         match notif {
             Notification::RecklessLog(n) => {
                 assert_eq!(n.id, "1735689600000-1");
+                assert_eq!(n.seq, 0);
                 assert_eq!(n.command, RpcRecklessLogCommand::INSTALL);
                 assert_eq!(n.plugin_name.as_deref(), Some("testplugpass"));
                 assert_eq!(n.level, RecklessLogLevel::INFO);
                 assert_eq!(n.log, "installing plugin");
+                assert_eq!(n.timestamp, expected_ts);
             }
             other => panic!("expected RecklessLog notification, got {other:?}"),
         }
 
         let without_plugin = build_reckless_log_notification(
             "1735689600000-2",
+            1,
             RecklessLogCommand::Source,
             None,
             "cloning repo",
@@ -1077,15 +1189,18 @@ mod tests {
             now,
         );
         assert!(without_plugin.get("plugin_name").is_none());
+        assert!(without_plugin.get("time").is_none());
         let notif: Notification =
             serde_json::from_value(json!({ "reckless_log": without_plugin })).unwrap();
         match notif {
             Notification::RecklessLog(n) => {
                 assert_eq!(n.id, "1735689600000-2");
+                assert_eq!(n.seq, 1);
                 assert_eq!(n.command, RpcRecklessLogCommand::SOURCE);
                 assert_eq!(n.plugin_name, None);
                 assert_eq!(n.level, RecklessLogLevel::DEBUG);
                 assert_eq!(n.log, "cloning repo");
+                assert_eq!(n.timestamp, expected_ts);
             }
             other => panic!("expected RecklessLog notification, got {other:?}"),
         }

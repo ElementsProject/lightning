@@ -617,27 +617,16 @@
             "stop": 1
         },
         "RecklessCommand": {
-            "disable": 6,
-            "enable": 5,
-            "install": 0,
-            "listavailable": 3,
-            "listinstalled": 4,
-            "source": 7,
-            "tip": 8,
-            "uninstall": 2,
-            "update": 1
-        },
-        "RecklessListavailableInstaller": {
-            "Custom": 9,
-            "Go": 8,
-            "Nodejs": 6,
-            "PoetryVenv": 3,
-            "PyprojectViaPip": 4,
-            "Python": 5,
-            "PythonUv": 0,
-            "PythonUvLegacy": 2,
-            "PythonUvShebang": 1,
-            "Rust": 7
+            "disable": 7,
+            "enable": 6,
+            "install": 1,
+            "listavailable": 4,
+            "listinstalled": 5,
+            "source": 8,
+            "tip": 9,
+            "uninstall": 3,
+            "unspecified": 0,
+            "update": 2
         },
         "RecklessLogCommand": {
             "disable": 4,
@@ -3060,9 +3049,9 @@
             "ListConfigs.configs.proxy.value_str": 1
         },
         "ListconfigsConfigsReckless-dir": {
-            "ListConfigs.configs.reckless-dir.plugin": 3,
-            "ListConfigs.configs.reckless-dir.source": 1,
-            "ListConfigs.configs.reckless-dir.value_str": 2
+            "ListConfigs.configs.reckless-dir.plugin": 1,
+            "ListConfigs.configs.reckless-dir.source": 2,
+            "ListConfigs.configs.reckless-dir.value_str": 3
         },
         "ListconfigsConfigsRecover": {
             "ListConfigs.configs.recover.source": 1,
@@ -4149,15 +4138,15 @@
             "Reckless.listavailable[].manifest.short_description": 8
         },
         "RecklessListinstalled": {
-            "Reckless.listinstalled[].enabled": 7,
-            "Reckless.listinstalled[].installation_date": 1,
-            "Reckless.listinstalled[].installation_time": 2,
-            "Reckless.listinstalled[].installed_commit": 3,
-            "Reckless.listinstalled[].long_description": 8,
-            "Reckless.listinstalled[].options[]": 9,
-            "Reckless.listinstalled[].original_source": 4,
-            "Reckless.listinstalled[].plugin_name": 5,
-            "Reckless.listinstalled[].requested_commit": 6,
+            "Reckless.listinstalled[].enabled": 1,
+            "Reckless.listinstalled[].installation_date": 2,
+            "Reckless.listinstalled[].installation_time": 3,
+            "Reckless.listinstalled[].installed_commit": 4,
+            "Reckless.listinstalled[].long_description": 5,
+            "Reckless.listinstalled[].options[]": 6,
+            "Reckless.listinstalled[].original_source": 7,
+            "Reckless.listinstalled[].plugin_name": 8,
+            "Reckless.listinstalled[].requested_commit": 9,
             "Reckless.listinstalled[].running": 10,
             "Reckless.listinstalled[].short_description": 11
         },
@@ -4166,19 +4155,19 @@
             "Reckless.listinstalled[].options[].value": 2
         },
         "RecklessLogNotification": {
-            "reckless_log.command": 5,
-            "reckless_log.id": 6,
-            "reckless_log.level": 1,
-            "reckless_log.log": 2,
-            "reckless_log.plugin_name": 7,
-            "reckless_log.time": 3,
-            "reckless_log.timestamp": 4
+            "reckless_log.command": 1,
+            "reckless_log.id": 2,
+            "reckless_log.level": 3,
+            "reckless_log.log": 4,
+            "reckless_log.plugin_name": 5,
+            "reckless_log.seq": 6,
+            "reckless_log.timestamp": 7
         },
         "RecklessRequest": {
             "Reckless.amount_msat": 1,
             "Reckless.command": 2,
             "Reckless.developer": 3,
-            "Reckless.options[]": 4,
+            "Reckless.options": 4,
             "Reckless.payer_note": 5,
             "Reckless.subcommand": 6,
             "Reckless.target": 7,
@@ -4187,15 +4176,15 @@
         "RecklessResponse": {
             "Reckless.disable": 1,
             "Reckless.enable": 2,
-            "Reckless.id": 11,
-            "Reckless.install": 3,
-            "Reckless.listavailable[]": 4,
-            "Reckless.listinstalled[]": 5,
-            "Reckless.log[]": 6,
-            "Reckless.sources[]": 7,
-            "Reckless.tip": 8,
-            "Reckless.uninstall": 9,
-            "Reckless.update[]": 10
+            "Reckless.id": 3,
+            "Reckless.install": 4,
+            "Reckless.listavailable[]": 5,
+            "Reckless.listinstalled[]": 6,
+            "Reckless.log[]": 7,
+            "Reckless.sources[]": 8,
+            "Reckless.tip": 9,
+            "Reckless.uninstall": 10,
+            "Reckless.update[]": 11
         },
         "RecklessTip": {
             "Reckless.tip.amount_msat": 1,
@@ -7226,9 +7215,9 @@
             "2": "plain string"
         },
         "ListconfigsConfigsRecklessdir": {
-            "1": "plain string",
+            "1": "optional string",
             "2": "plain string",
-            "3": "optional string"
+            "3": "plain string"
         },
         "ListconfigsConfigsRecover": {
             "1": "plain string",
@@ -8078,7 +8067,7 @@
             "3": "plain string"
         },
         "RecklessListavailable": {
-            "1": "plain enum",
+            "1": "plain string",
             "2": "plain message",
             "3": "plain string",
             "4": "plain string"
@@ -8094,17 +8083,17 @@
             "8": "optional string"
         },
         "RecklessListinstalled": {
-            "1": "plain string",
+            "1": "plain bool",
             "10": "plain bool",
             "11": "optional string",
-            "2": "plain double",
-            "3": "optional string",
-            "4": "plain string",
-            "5": "plain string",
-            "6": "optional string",
-            "7": "plain bool",
-            "8": "optional string",
-            "9": "repeated message"
+            "2": "plain string",
+            "3": "plain uint64",
+            "4": "optional string",
+            "5": "optional string",
+            "6": "repeated message",
+            "7": "plain string",
+            "8": "plain string",
+            "9": "optional string"
         },
         "RecklessListinstalledOptions": {
             "1": "plain string",
@@ -8113,17 +8102,17 @@
         "RecklessLogNotification": {
             "1": "plain enum",
             "2": "plain string",
-            "3": "plain string",
+            "3": "plain enum",
             "4": "plain string",
-            "5": "plain enum",
-            "6": "plain string",
-            "7": "optional string"
+            "5": "optional string",
+            "6": "plain uint64",
+            "7": "plain uint64"
         },
         "RecklessRequest": {
             "1": "optional Amount",
             "2": "plain enum",
             "3": "optional bool",
-            "4": "repeated string",
+            "4": "plain map<string, string>",
             "5": "optional string",
             "6": "optional enum",
             "7": "optional string",
@@ -8131,15 +8120,15 @@
         },
         "RecklessResponse": {
             "1": "optional message",
-            "10": "repeated message",
-            "11": "optional string",
+            "10": "optional message",
+            "11": "repeated message",
             "2": "optional message",
-            "3": "optional message",
-            "4": "repeated message",
+            "3": "optional string",
+            "4": "optional message",
             "5": "repeated message",
-            "6": "repeated string",
+            "6": "repeated message",
             "7": "repeated string",
-            "8": "optional message",
+            "8": "repeated string",
             "9": "optional message"
         },
         "RecklessTip": {
@@ -18109,7 +18098,7 @@
             "added": "v22.11",
             "deprecated": null
         },
-        "Reckless.options[]": {
+        "Reckless.options": {
             "added": "v27.03",
             "deprecated": null
         },
@@ -21545,7 +21534,7 @@
             "added": "v27.03",
             "deprecated": null
         },
-        "reckless_log.time": {
+        "reckless_log.seq": {
             "added": "v27.03",
             "deprecated": null
         },

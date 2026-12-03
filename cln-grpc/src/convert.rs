@@ -5199,7 +5199,7 @@ impl From<responses::RecklessListavailableManifest> for pb::RecklessListavailabl
 impl From<responses::RecklessListavailable> for pb::RecklessListavailable {
     fn from(c: responses::RecklessListavailable) -> Self {
         Self {
-            installer: c.installer as i32,
+            installer: c.installer, // Rule #2 for type string
             manifest: Some(c.manifest.into()),
             origin: c.origin, // Rule #2 for type string
             plugin_name: c.plugin_name, // Rule #2 for type string
@@ -5223,7 +5223,7 @@ impl From<responses::RecklessListinstalled> for pb::RecklessListinstalled {
         Self {
             enabled: c.enabled, // Rule #2 for type boolean
             installation_date: c.installation_date, // Rule #2 for type string
-            installation_time: c.installation_time, // Rule #2 for type number
+            installation_time: c.installation_time, // Rule #2 for type u64
             installed_commit: c.installed_commit, // Rule #2 for type string?
             long_description: c.long_description, // Rule #2 for type string?
             // Field: Reckless.listinstalled[].options[]
@@ -5706,8 +5706,8 @@ impl From<notifications::RecklessLogNotification> for pb::RecklessLogNotificatio
             level: c.level as i32,
             log: c.log, // Rule #2 for type string
             plugin_name: c.plugin_name, // Rule #2 for type string?
-            time: c.time, // Rule #2 for type string
-            timestamp: c.timestamp, // Rule #2 for type string
+            seq: c.seq, // Rule #2 for type u64
+            timestamp: c.timestamp, // Rule #2 for type u64
         }
     }
 }
@@ -7703,8 +7703,7 @@ impl From<requests::RecklessRequest> for pb::RecklessRequest {
             amount_msat: c.amount_msat.map(|f| f.into()), // Rule #2 for type msat?
             command: c.command as i32,
             developer: c.developer, // Rule #2 for type boolean?
-            // Field: Reckless.options[]
-            options: c.options.map(|arr| arr.into_iter().map(|i| i.into()).collect()).unwrap_or(vec![]), // Rule #3
+            options: c.options.unwrap_or(HashMap::new()), // Rule #2 for type string_map?
             payer_note: c.payer_note, // Rule #2 for type string?
             subcommand: c.subcommand.map(|v| v as i32),
             target: c.target, // Rule #2 for type string?
@@ -10022,7 +10021,7 @@ impl TryFrom<pb::RecklessRequest> for requests::RecklessRequest {
             amount_msat: c.amount_msat.map(|a| a.into()), // Rule #1 for type msat?
             command: c.command.try_into().map_err(|e| invalid_argument("command", e))?,
             developer: c.developer, // Rule #1 for type boolean?
-            options: Some(c.options.into_iter().map(|s| s.into()).collect()), // Rule #4
+            options: Some(c.options), // Rule #1 for type string_map?
             payer_note: c.payer_note, // Rule #1 for type string?
             subcommand: c.subcommand.map(|v| v.try_into().map_err(|e| invalid_argument("subcommand", e))).transpose()?,
             target: c.target, // Rule #1 for type string?

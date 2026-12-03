@@ -1142,8 +1142,8 @@ pub struct RecklessLogNotification {
     pub level: RecklessLogLevel,
     pub id: String,
     pub log: String,
-    pub time: String,
-    pub timestamp: String,
+    pub seq: u64,
+    pub timestamp: u64,
 }
 
 pub mod requests{

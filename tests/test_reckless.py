@@ -6,7 +6,6 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from pathlib import Path
 
 import grpc
@@ -1160,8 +1159,10 @@ def test_notification(node_factory, tmp_path):
     assert r1["id"] != r2["id"]
 
     wait_for(
-        lambda: any(n.get("id") == r1["id"] for n in list(notifs))
-        and any(n.get("id") == r2["id"] for n in list(notifs))
+        lambda: len([n for n in list(notifs) if n.get("id") == r1["id"]])
+        == len(r1["log"])
+        and len([n for n in list(notifs) if n.get("id") == r2["id"]])
+        == len(r2["log"])
     )
 
     with notifs_lock:
@@ -1169,23 +1170,18 @@ def test_notification(node_factory, tmp_path):
 
     r1_notifs = [n for n in snapshot if n["id"] == r1["id"]]
     r2_notifs = [n for n in snapshot if n["id"] == r2["id"]]
-    assert len(r1_notifs) >= 1
-    assert len(r2_notifs) >= 1
+    assert sorted(n["seq"] for n in r1_notifs) == list(range(len(r1["log"])))
+    assert sorted(n["seq"] for n in r2_notifs) == list(range(len(r2["log"])))
 
     for n in r1_notifs:
         assert n["command"] == "install"
         assert n["plugin_name"] == "testplugpass"
         assert n["level"] in LOG_LEVELS
         assert len(n["log"]) >= 1
-        assert float(n["time"]) > 1785849336.0
-        assert float(n["time"]) < 17858493360.0
-        ts = n["timestamp"]
-        # python 3.10 iso parser doesn't support nanosecond precision
-        datetime.fromisoformat(
-            re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2}|Z)$", r".\1\2", ts).replace(
-                "Z", "+00:00"
-            )
-        )
+        assert "time" not in n
+        assert isinstance(n["timestamp"], int)
+        assert n["timestamp"] > 1700000000
+        assert n["timestamp"] < 17858493360
     for n in r2_notifs:
         assert n["command"] == "install"
         assert n["plugin_name"] == "testplugreqopts"
@@ -1270,12 +1266,14 @@ def test_grpc_reckless_log_notifications(node_factory):
     assert r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugpass"
 
-    wait_for(lambda: any(e.id == r["id"] for e in list(received)))
+    wait_for(
+        lambda: len([e for e in list(received) if e.id == r["id"]]) == len(r["log"])
+    )
     stream.cancel()
     t.join(timeout=5)
 
     matching = [e for e in received if e.id == r["id"]]
-    assert len(matching) >= 1
+    assert sorted(e.seq for e in matching) == list(range(len(r["log"])))
     for event in matching:
         assert event.id == r["id"]
         assert (
@@ -1284,8 +1282,83 @@ def test_grpc_reckless_log_notifications(node_factory):
         )
         assert event.plugin_name == "testplugpass"
         assert len(event.log) >= 1
-        assert len(event.time) >= 1
-        assert len(event.timestamp) >= 1
+        assert isinstance(event.timestamp, int)
+        assert event.timestamp > 1700000000
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+@pytest.mark.skipif(not RUST, reason="gRPC plugin requires Rust")
+def test_typed_client_formats(node_factory):
+    """Verify typed-client formats across JSON-RPC and gRPC:
+    - options accepted as a JSON object / gRPC map
+    - lower-case snake_case installer strings
+    - integer installation_time
+    - gRPC default command (UNSPECIFIED = 0) rejected without installing."""
+    node = node_factory.get_node()
+    wait_for(lambda: node.daemon.is_in_log(r"serving grpc"))
+
+    # listavailable returns lower-case installer identifiers.
+    avail = node.rpc.call("reckless", {"command": "listavailable"})
+    assert len(avail["listavailable"]) >= 1
+    for entry in avail["listavailable"]:
+        assert entry["installer"] == entry["installer"].lower()
+        assert entry["installer"].isidentifier()
+
+    # JSON-RPC keyword form accepts options as an object (including flag options).
+    r = node.rpc.call(
+        "reckless",
+        {
+            "command": "install",
+            "target": "testplugreqopts",
+            "options": {
+                "required-opt": "foo",
+                "int-opt": 7,
+                "flag-opt": True,
+            },
+        },
+    )
+    assert r["install"]["enabled"]
+    assert r["install"]["plugin_name"] == "testplugreqopts"
+
+    installed = node.rpc.call("reckless", {"command": "listinstalled"})
+    entry = next(
+        p for p in installed["listinstalled"] if p["plugin_name"] == "testplugreqopts"
+    )
+    assert isinstance(entry["installation_time"], int)
+    assert entry["installation_time"] > 1700000000
+    assert {"name": "required-opt", "value": "foo"} in entry["options"]
+    assert {"name": "int-opt", "value": "7"} in entry["options"]
+    assert {"name": "flag-opt"} in entry["options"]
+
+    # Over gRPC: omitting command defaults to UNSPECIFIED = 0 and must be rejected.
+    with pytest.raises(grpc.RpcError) as exc_info:
+        node.grpc.Reckless(clnpb.RecklessRequest(target="testplugpass"))
+    assert "command" in (exc_info.value.details() or "").lower()
+
+    # Ensure testplugpass was NOT installed by the unspecified command call.
+    grpc_installed = node.grpc.Reckless(
+        clnpb.RecklessRequest(
+            command=clnpb.RecklessRequest.RecklessCommand.LISTINSTALLED
+        )
+    )
+    names = [p.plugin_name for p in grpc_installed.listinstalled]
+    assert "testplugpass" not in names
+    assert "testplugreqopts" in names
+    for p in grpc_installed.listinstalled:
+        assert isinstance(p.installation_time, int)
+        assert p.installation_time > 1700000000
+
+    # Over gRPC: installing with map<string, string> options works cleanly.
+    node.rpc.call("reckless", {"command": "uninstall", "target": "testplugreqopts"})
+    grpc_res = node.grpc.Reckless(
+        clnpb.RecklessRequest(
+            command=clnpb.RecklessRequest.RecklessCommand.INSTALL,
+            target="testplugreqopts",
+            options={"required-opt": "bar", "flag-opt": "true"},
+        )
+    )
+    assert grpc_res.install.enabled
+    assert grpc_res.install.plugin_name == "testplugreqopts"
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")

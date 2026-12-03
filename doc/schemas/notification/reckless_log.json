@@ -12,9 +12,9 @@
   "response": {
     "required": [
       "id",
+      "seq",
       "command",
       "level",
-      "time",
       "timestamp",
       "log"
     ],
@@ -23,6 +23,12 @@
         "type": "string",
         "description": [
           "Unique identifier for the reckless command invocation, matching the `id` in the RPC response."
+        ]
+      },
+      "seq": {
+        "type": "u64",
+        "description": [
+          "Zero-based sequence number of this log entry within the command invocation, matching its index in the RPC response's `log` array."
         ]
       },
       "command": {
@@ -62,16 +68,10 @@
           "The log level of the emitted message."
         ]
       },
-      "time": {
-        "type": "string",
-        "description": [
-          "The event time as seconds since epoch with subsecond precision."
-        ]
-      },
       "timestamp": {
-        "type": "string",
+        "type": "u64",
         "description": [
-          "The event time in ISO 8601 format."
+          "The event time as seconds since epoch (UNIX timestamp)."
         ]
       },
       "log": {
