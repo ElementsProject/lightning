@@ -17,6 +17,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::{
     PluginState,
+    certs::host_ip,
     structs::{ClnrestOptions, ClnrestProtocol},
 };
 
@@ -67,19 +68,15 @@ pub fn parse_options(
         }
     };
 
-    let address_str = format!("{}:{}", plugin.option(&OPT_CLNREST_HOST)?, port);
-    let address: SocketAddr = match plugin.option(&OPT_CLNREST_HOST)? {
-        i if i.eq("localhost") => address_str
-            .to_socket_addrs()?
-            .next()
-            .ok_or(anyhow!("No address found for localhost"))?,
-        _ => {
-            if let Ok(addr) = address_str.parse() {
-                addr
-            } else {
-                return Err(anyhow!("`clnrest-host` should be a valid IP."));
-            }
-        }
+    let host = plugin.option(&OPT_CLNREST_HOST)?;
+    let address = parse_address(&host, port)?;
+    // Keep `localhost` as given, so the address in the log and the
+    // certificate name still match. IP literals are printed from the parsed
+    // address, which puts brackets around IPv6.
+    let address_str = if host == "localhost" {
+        format!("{}:{}", host, port)
+    } else {
+        address.to_string()
     };
 
     let cors = create_cors_layer(&plugin.option(&OPT_CLNREST_CORS)?)?;
@@ -110,6 +107,20 @@ pub fn parse_options(
     })
 }
 
+/// Turn the `clnrest-host` option and the port into a socket address.
+pub fn parse_address(host: &str, port: u16) -> Result<SocketAddr, anyhow::Error> {
+    if host == "localhost" {
+        return format!("{}:{}", host, port)
+            .to_socket_addrs()?
+            .next()
+            .ok_or(anyhow!("No address found for localhost"));
+    }
+    match host_ip(host) {
+        Some(ip) => Ok(SocketAddr::new(ip, port)),
+        None => Err(anyhow!("`clnrest-host` should be a valid IP.")),
+    }
+}
+
 fn create_cors_layer(allowed_origins: &[String]) -> Result<CorsLayer, anyhow::Error> {
     if allowed_origins.is_empty() {
         return Err(anyhow!("`clnrest-cors-origins` must not be empty!"));
@@ -136,5 +147,34 @@ fn create_cors_layer(allowed_origins: &[String]) -> Result<CorsLayer, anyhow::Er
             .allow_origin(origins)
             .allow_methods(Any)
             .allow_headers(Any))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_address_ipv4() {
+        let addr = parse_address("127.0.0.1", 3010).unwrap();
+        assert_eq!(addr.to_string(), "127.0.0.1:3010");
+    }
+
+    #[test]
+    fn parse_address_ipv6_bare() {
+        let addr = parse_address("::1", 3010).unwrap();
+        assert_eq!(addr.to_string(), "[::1]:3010");
+    }
+
+    #[test]
+    fn parse_address_ipv6_bracketed() {
+        let addr = parse_address("[::1]", 3010).unwrap();
+        assert_eq!(addr.to_string(), "[::1]:3010");
+    }
+
+    #[test]
+    fn parse_address_rejects_garbage() {
+        assert!(parse_address("not-an-ip", 3010).is_err());
+        assert!(parse_address("[::1", 3010).is_err());
     }
 }

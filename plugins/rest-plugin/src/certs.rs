@@ -1,7 +1,7 @@
 use anyhow::Error;
 use rcgen::{CertificateParams, DistinguishedName, Issuer, KeyPair};
 use std::fs;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 fn write_private_key(path: PathBuf, contents: &[u8]) -> Result<(), Error> {
@@ -14,6 +14,20 @@ fn write_private_key(path: PathBuf, contents: &[u8]) -> Result<(), Error> {
     fs::set_permissions(&path, perms)?;
     file.write_all(contents)?;
     Ok(())
+}
+
+/// The IP address in the `clnrest-host` option, if it is one.
+/// An IPv6 address may be given with or without brackets. Brackets are only
+/// valid around IPv6, so `[127.0.0.1]` is not accepted.
+pub fn host_ip(rest_host: &str) -> Option<IpAddr> {
+    if let Some(bare) = rest_host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+    {
+        bare.parse::<Ipv6Addr>().ok().map(IpAddr::V6)
+    } else {
+        rest_host.parse::<IpAddr>().ok()
+    }
 }
 
 pub fn generate_certificates(certs_path: &PathBuf, rest_host: &str) -> Result<(), Error> {
@@ -61,7 +75,7 @@ pub fn generate_certificates(certs_path: &PathBuf, rest_host: &str) -> Result<()
     server_params
         .distinguished_name
         .push(rcgen::DnType::CommonName, "cln rest server");
-    if let Ok(ip) = rest_host.parse::<IpAddr>() {
+    if let Some(ip) = host_ip(rest_host) {
         server_params
             .subject_alt_names
             .push(rcgen::SanType::IpAddress(ip));
@@ -112,4 +126,35 @@ pub fn do_certificates_exist(cert_dir: &Path) -> bool {
         let path = cert_dir.join(file);
         path.exists() && path.metadata().map(|m| m.len() > 0).unwrap_or(false)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_ip_ipv4() {
+        assert_eq!(host_ip("127.0.0.1"), Some("127.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn host_ip_ipv6_bare() {
+        assert_eq!(host_ip("::1"), Some("::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn host_ip_ipv6_bracketed() {
+        assert_eq!(host_ip("[::1]"), Some("::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn host_ip_rejects_bracketed_ipv4() {
+        assert_eq!(host_ip("[127.0.0.1]"), None);
+    }
+
+    #[test]
+    fn host_ip_not_an_ip() {
+        assert_eq!(host_ip("localhost"), None);
+        assert_eq!(host_ip("[::1"), None);
+    }
 }
