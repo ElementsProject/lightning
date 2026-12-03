@@ -26,6 +26,7 @@
 #include <common/billboard.h>
 #include <common/ecdh_hsmd.h>
 #include <common/forward_failure_reason.h>
+#include <common/initial_commit_tx.h>
 #include <common/interactivetx.h>
 #include <common/key_derive.h>
 #include <common/memleak.h>
@@ -3512,7 +3513,13 @@ static struct amount_sat check_balances(struct peer *peer,
 	struct amount_msat funding_amount,
 			   initiator_fee, accepter_fee;
 	struct amount_msat in[NUM_TX_ROLES], out[NUM_TX_ROLES],
-			   pending_htlcs[NUM_TX_ROLES];
+			   pending_htlcs[NUM_TX_ROLES],
+			   new_balance[NUM_TX_ROLES];
+	s64 relative[NUM_TX_ROLES];
+	bool added_output[NUM_TX_ROLES] = { false, false };
+	enum tx_role fee_payer, other;
+	struct amount_sat dust_limit, commit_fee;
+	struct amount_msat opener_after_fee;
 	struct htlc_map_iter it;
 	const struct htlc *htlc;
 	bool opener = our_role == TX_INITIATOR;
@@ -3577,11 +3584,15 @@ static struct amount_sat check_balances(struct peer *peer,
 	out[TX_INITIATOR] = peer->channel->view->owed[opener ? LOCAL : REMOTE];
 	out[TX_ACCEPTER] = peer->channel->view->owed[opener ? REMOTE : LOCAL];
 
-	for (size_t i = 0; i < psbt->num_outputs; i++)
-		if (i != chan_output_index)
-			add_amount_to_side(peer, out,
-					   psbt_output_get_amount(psbt, i),
-					   &psbt->outputs[i].unknowns);
+	for (size_t i = 0; i < psbt->num_outputs; i++) {
+		if (i == chan_output_index)
+			continue;
+		add_amount_to_side(peer, out,
+				   psbt_output_get_amount(psbt, i),
+				   &psbt->outputs[i].unknowns);
+		added_output[is_initiators_serial(&psbt->outputs[i].unknowns)
+			     ? TX_INITIATOR : TX_ACCEPTER] = true;
+	}
 
 	/* Calculate original channel output amount */
 	if (!amount_msat_add(&funding_amount,
@@ -3791,33 +3802,100 @@ static struct amount_sat check_balances(struct peer *peer,
 				 fmt_amount_sat(tmpctx, max_accepter_fee));
 	}
 
-	/* BOLT-??? #2:
-	 * - if either side has added an output other than the new channel
-	 *   funding output:
-  	 *   - MUST fail the negotiation if the balance for that side is less
-  	 *     than 1% of the total channel capacity. */
-	/* DTODO: Spec out reserve requirements for splices!! Lets gooo */
-	/* DTODO: If we were at or over the reserve at start of splice,
-	 * then we must ensure the reserve is preserved through splice.
-	 * It should only to 1% of the old balance
-	 * 1: The channel is growing
-	 *  --- your balnce was underneath reserve req
-	 *  Valid: YES
-	 * 2: The node's balance is shrinking
-	 *  --- and it shrinks below the reserve
-	 *  Valid: NO
-	 *
-	 * The reserve requirement should only matter if someone is withdrawing
-	 * from.
-	 *
-	 * Node A       Node B
-	 * 1000 sat <-> 1000 sat
-	 * reserve: 20sat
-	 *
-	 * Node B desires withdraw 990 sats
-	 * Can I?
-	 * New reserve req = 1010 * 0.01 = 10 (round down from 10.1)
-	 * */
+	/* BOLT #2:
+	 * The receiving node:
+	 *   - MUST compute the channel balance for each side by adding their respective
+	 *     `funding_contribution_satoshis` to their previous channel balance.
+	 *   - MUST fail the negotiation by sending `tx_abort` if:
+	 *...
+	 *     - Either side has added an output other than the channel funding output
+	 *       and the balance for that side is less than the channel reserve that
+	 *       matches the new channel capacity.
+	 */
+	relative[TX_INITIATOR] = peer->splicing->opener_relative;
+	relative[TX_ACCEPTER] = peer->splicing->accepter_relative;
+	new_balance[TX_INITIATOR] = peer->channel->view->owed[opener ? LOCAL : REMOTE];
+	new_balance[TX_ACCEPTER] = peer->channel->view->owed[opener ? REMOTE : LOCAL];
+	for (enum tx_role role = TX_INITIATOR; role < NUM_TX_ROLES; role++) {
+		if (!amount_msat_add_sat_s64(&new_balance[role],
+					     new_balance[role],
+					     relative[role]))
+			status_failed(STATUS_FAIL_INTERNAL_ERROR,
+				      "Splice balance underflow");
+	}
+
+	/* The reserve for the new capacity is 1% of it, and at least the
+	 * dust limit.  But never ask for more than the reserve that was
+	 * negotiated for that side (e.g. a small or zero reserve), as
+	 * get_room_above_reserve() does. */
+	dust_limit = peer->channel->config[LOCAL].dust_limit;
+	if (amount_sat_less(dust_limit, peer->channel->config[REMOTE].dust_limit))
+		dust_limit = peer->channel->config[REMOTE].dust_limit;
+
+	for (enum tx_role role = TX_INITIATOR; role < NUM_TX_ROLES; role++) {
+		/* Reserve is set by the *other* side */
+		enum side side = (role == TX_INITIATOR) == opener ? LOCAL : REMOTE;
+		struct amount_sat reserve;
+
+		reserve = amount_sat_div(amount_msat_to_sat_round_down(funding_amount),
+					 100);
+		if (amount_sat_less(reserve, dust_limit))
+			reserve = dust_limit;
+		if (amount_sat_greater(reserve,
+				       peer->channel->config[!side].channel_reserve))
+			reserve = peer->channel->config[!side].channel_reserve;
+
+		if (added_output[role]
+		    && amount_msat_less_sat(new_balance[role], reserve))
+			splice_abort(peer, NULL,
+				     "%s balance %s would be below the new"
+				     " channel reserve %s",
+				     role == TX_INITIATOR ? "Initiator" : "Accepter",
+				     fmt_amount_msat(tmpctx, new_balance[role]),
+				     fmt_amount_sat(tmpctx, reserve));
+	}
+
+	fee_payer = (peer->channel->opener == LOCAL) == opener
+		? TX_INITIATOR : TX_ACCEPTER;
+	other = fee_payer == TX_INITIATOR ? TX_ACCEPTER : TX_INITIATOR;
+	commit_fee = commit_tx_base_fee(max_unsigned(channel_feerate(peer->channel, LOCAL),
+						     channel_feerate(peer->channel, REMOTE)),
+					htlc_map_count(peer->channel->htlcs),
+					channel_has(peer->channel, OPT_ANCHOR_OUTPUTS_DEPRECATED),
+					channel_has(peer->channel, OPT_ANCHORS_ZERO_FEE_HTLC_TX));
+	/* BOLT #3:
+	 * If `option_anchors` applies to the commitment
+	 * transaction, also subtract two times the fixed anchor size
+	 * of 330 sats from the funder (either `to_local` or `to_remote`)
+	 */
+	if (channel_has_anchors(peer->channel)
+	    && !amount_sat_add(&commit_fee, commit_fee, AMOUNT_SAT(660)))
+		status_failed(STATUS_FAIL_INTERNAL_ERROR,
+			      "Cannot add 660 sats to %s for anchor",
+			      fmt_amount_sat(tmpctx, commit_fee));
+
+	if (relative[fee_payer] < 0
+	    && amount_msat_less_sat(new_balance[fee_payer], commit_fee))
+		splice_abort(peer, NULL,
+			     "Channel opener balance %s would not cover"
+			     " the commitment fee %s",
+			     fmt_amount_msat(tmpctx, new_balance[fee_payer]),
+			     fmt_amount_sat(tmpctx, commit_fee));
+
+	/* If both to_local and to_remote would be trimmed, the commitment
+	 * transaction has no outputs (commit_tx() asserts it has one). */
+	if (!amount_msat_sub_sat(&opener_after_fee, new_balance[fee_payer],
+				 commit_fee))
+		opener_after_fee = AMOUNT_MSAT(0);
+	if (amount_msat_less_sat(opener_after_fee, dust_limit)
+	    && amount_msat_less_sat(new_balance[other], dust_limit))
+		splice_abort(peer, NULL,
+			     "Channel opener balance %s after the commitment"
+			     " fee and the other balance %s would both be"
+			     " below the dust limit %s",
+			     fmt_amount_msat(tmpctx, opener_after_fee),
+			     fmt_amount_msat(tmpctx, new_balance[other]),
+			     fmt_amount_sat(tmpctx, dust_limit));
 
 	if (!amount_msat_to_sat(&funding_amount_res, funding_amount)) {
 		status_failed(STATUS_FAIL_INTERNAL_ERROR,
