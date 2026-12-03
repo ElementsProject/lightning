@@ -542,6 +542,10 @@ static void check_mutual_splice_locked(struct peer *peer)
 	peer->splice_state->inflights = tal_free(peer->splice_state->inflights);
 	peer->splice_state->count = 0;
 	peer->splice_state->remote_locked_txid = tal_free(peer->splice_state->remote_locked_txid);
+
+	/* maybe_send_shutdown() held back our shutdown until now. */
+	if (peer->send_shutdown)
+		start_commit_timer(peer);
 }
 
 static void implied_peer_splice_locked(struct peer *peer,
@@ -968,8 +972,21 @@ static void maybe_send_shutdown(struct peer *peer)
 	if (!peer->send_shutdown)
 		return;
 
-	/* DTODO: Ensure 'shutdown' rules around splice are followed once those
-	 * rules get settled on spec */
+	/* BOLT #2:
+	 *
+	 * A sending node:
+	 *...
+	 *   - MUST NOT send `shutdown` if there is a splice transaction that
+	 *     isn't locked yet.
+	 */
+	/* Closing negotiation (and so closingd) can't start until we have
+	 * sent ours, and once the splice is locked lightningd has switched
+	 * the channel over to the new funding output.
+	 * check_mutual_splice_locked() restarts the commit timer for us. */
+	if (tal_count(peer->splice_state->inflights)) {
+		status_debug("Not sending shutdown: splice not locked yet");
+		return;
+	}
 
 	if (peer->shutdown_wrong_funding) {
 		tlvs = tlv_shutdown_tlvs_new(tmpctx);
@@ -2922,8 +2939,9 @@ static void handle_peer_shutdown(struct peer *peer, const u8 *shutdown)
 	struct tlv_shutdown_tlvs *tlvs;
 	struct bitcoin_outpoint *wrong_funding;
 
-	/* DTODO: Ensure `shutdown` follows new splice related rules once
-	 * completed in the spec */
+	/* If a splice isn't locked yet, the peer shouldn't send this.  But
+	 * we don't reply until it is (see maybe_send_shutdown()), so closing
+	 * negotiation still only starts from the splice funding output */
 
 	if (!fromwire_shutdown(tmpctx, shutdown, &channel_id, &scriptpubkey,
 			       &tlvs))
