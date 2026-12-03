@@ -6020,7 +6020,9 @@
       "description": [
         "The **close** RPC command attempts to close the channel cooperatively with the peer, or unilaterally after *unilateraltimeout*, and the to-local output will be sent to the address specified in *destination*.",
         "",
-        "The peer needs to be live and connected in order to negotiate a mutual close. The default of unilaterally closing after 48 hours is usually a reasonable indication that you can no longer contact the peer."
+        "The peer needs to be live and connected in order to negotiate a mutual close. The default of unilaterally closing after 48 hours is usually a reasonable indication that you can no longer contact the peer.",
+        "",
+        "If a splice of the channel has not been locked yet, the mutual close only starts once it has been locked in by both peers."
       ],
       "request": {
         "required": [
