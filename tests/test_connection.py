@@ -5514,6 +5514,8 @@ OPT_ANCHORS_ZERO_FEE_HTLC_TX = 22
 WIRE_WARNING = 1
 WIRE_INIT = 16
 WIRE_ERROR = 17
+WIRE_PING = 18
+WIRE_PONG = 19
 WIRE_OPEN_CHANNEL = 32
 WIRE_ACCEPT_CHANNEL = 33
 WIRE_FUNDING_CREATED = 34
@@ -5523,6 +5525,9 @@ WIRE_TX_ADD_INPUT = 66
 WIRE_TX_ADD_OUTPUT = 67
 WIRE_TX_COMPLETE = 70
 WIRE_TX_ABORT = 74
+WIRE_CHANNEL_ANNOUNCEMENT = 256
+WIRE_NODE_ANNOUNCEMENT = 257
+WIRE_CHANNEL_UPDATE = 258
 
 # bitcoin/chainparams.c: max_supply, which is also libwally's WALLY_SATOSHI_MAX.
 MAX_SUPPLY_SAT = 2100000000000000
@@ -6117,3 +6122,51 @@ def test_open_channel2_tx_add_output_sum_above_max_supply(node_factory, bitcoind
 
     # node is still up
     assert l1.rpc.getinfo()["id"] == l1.info["id"]
+
+
+def test_oversized_gossip_no_stall(node_factory):
+    """Dropping oversized gossip in connectd must not stall peer reads.
+
+    Previously, the early return in handle_gossip_in() skipped waking
+    peer->peer_outq, leaving the peer reader parked in io_wait(&peer->peer_in)
+    until connectd next wrote something to the peer.
+    """
+    l1 = node_factory.get_node(options={
+        "dev-no-ping-timer": None,
+    })
+
+    lconn, _ = raw_peer_connect(l1)
+    lconn.connection.settimeout(5)
+
+    def ping_pong(pong_bytes):
+        lconn.send_message(struct.pack(">HHH", WIRE_PING, pong_bytes, 0))
+        while True:
+            msg = lconn.read_message()
+            mtype = struct.unpack(">H", msg[:2])[0]
+            if mtype == WIRE_PONG:
+                assert struct.unpack(">H", msg[2:4])[0] == pong_bytes
+                assert len(msg) == 4 + pong_bytes
+                return
+
+    # Drain any initial handshake traffic before testing oversized gossip.
+    ping_pong(1)
+
+    # Send oversized gossip messages of each gossip type, then a ping.
+    oversized = [
+        (WIRE_NODE_ANNOUNCEMENT, 5715, "WIRE_NODE_ANNOUNCEMENT"),
+        (WIRE_NODE_ANNOUNCEMENT, 65527, "WIRE_NODE_ANNOUNCEMENT"),
+        (WIRE_CHANNEL_ANNOUNCEMENT, 2000, "WIRE_CHANNEL_ANNOUNCEMENT"),
+        (WIRE_CHANNEL_UPDATE, 2000, "WIRE_CHANNEL_UPDATE"),
+    ]
+    for mtype, total_len, _ in oversized:
+        lconn.send_message(struct.pack(">H", mtype) + bytes(total_len - 2))
+
+    # Must not stall: connectd should keep reading and answer our ping.
+    ping_pong(42)
+
+    for _, total_len, name in oversized:
+        l1.daemon.wait_for_log(
+            r"Ignoring oversized gossip {} \({} bytes\)".format(name, total_len)
+        )
+
+    lconn.connection.close()

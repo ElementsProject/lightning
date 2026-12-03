@@ -904,14 +904,6 @@ static void handle_pong_in(struct peer *peer, const u8 *msg)
 	abort();
 }
 
-/* Various cases where we don't send the msg to a gossipd, we want to
- * do IO logging! */
-static void log_peer_io(const struct peer *peer, const u8 *msg)
-{
-	status_peer_io(LOG_IO_IN, &peer->id, msg);
-	io_wake(peer->peer_outq);
-}
-
 /* Forward to gossipd */
 static void handle_gossip_in(struct peer *peer, const u8 *msg)
 {
@@ -934,7 +926,7 @@ static void handle_gossip_in(struct peer *peer, const u8 *msg)
 	gmsg = towire_gossipd_recv_gossip(NULL, &peer->id, msg);
 
 	/* gossipd doesn't log IO, so we log it here. */
-	log_peer_io(peer, msg);
+	status_peer_io(LOG_IO_IN, &peer->id, msg);
 	daemon_conn_send(peer->daemon->gossipd, take(gmsg));
 }
 
@@ -1046,11 +1038,11 @@ void custommsg_completed(struct daemon *daemon, const u8 *msg)
 	if (!fromwire_connectd_custommsg_in_complete(msg, &id))
 		master_badmsg(WIRE_CONNECTD_CUSTOMMSG_IN_COMPLETE, msg);
 
-	/* If it's still around, log it. */
+	/* If it's still around, resume reading from it. */
 	peer = peer_htable_get(daemon->peers, &id);
 	if (peer) {
 		status_peer_debug(&peer->id, "custommsg processing finished");
-		log_peer_io(peer, msg);
+		io_wake(peer->peer_outq);
 	}
 }
 
@@ -1063,38 +1055,36 @@ static bool handle_message_locally(struct peer *peer, const u8 *msg)
 	gossip_rcvd_filter_add(peer->gs.grf, msg);
 
 	if (type == WIRE_GOSSIP_TIMESTAMP_FILTER) {
-		log_peer_io(peer, msg);
+		status_peer_io(LOG_IO_IN, &peer->id, msg);
 		handle_gossip_timestamp_filter_in(peer, msg);
-		return true;
 	} else if (type == WIRE_PING) {
-		log_peer_io(peer, msg);
+		status_peer_io(LOG_IO_IN, &peer->id, msg);
 		handle_ping_in(peer, msg);
-		return true;
 	} else if (type == WIRE_PONG) {
-		log_peer_io(peer, msg);
+		status_peer_io(LOG_IO_IN, &peer->id, msg);
 		handle_pong_in(peer, msg);
-		return true;
 	} else if (type == WIRE_ONION_MESSAGE) {
-		log_peer_io(peer, msg);
+		status_peer_io(LOG_IO_IN, &peer->id, msg);
 		handle_onion_message(peer->daemon, peer, msg);
-		return true;
- 	} else if (type == WIRE_QUERY_CHANNEL_RANGE) {
+	} else if (type == WIRE_QUERY_CHANNEL_RANGE) {
 		handle_query_channel_range(peer, msg);
-		return true;
- 	} else if (type == WIRE_QUERY_SHORT_CHANNEL_IDS) {
+	} else if (type == WIRE_QUERY_SHORT_CHANNEL_IDS) {
 		handle_query_short_channel_ids(peer, msg);
-		return true;
 	} else if (handle_custommsg(peer->daemon, peer, msg)) {
+		/* custommsg pauses peer reads until lightningd sends
+		 * WIRE_CONNECTD_CUSTOMMSG_IN_COMPLETE (or send_warning
+		 * already woke peer_outq on disconnect). */
 		return true;
-	}
-
-	/* Do we want to divert to gossipd? */
-	if (is_msg_for_gossipd(msg)) {
+	} else if (is_msg_for_gossipd(msg)) {
 		handle_gossip_in(peer, msg);
-		return true;
+	} else {
+		return false;
 	}
 
-	return false;
+	/* read_body_from_peer_done() will io_wait(&peer->peer_in); wake
+	 * write_to_peer() so it drains (if needed) and wakes peer_in. */
+	io_wake(peer->peer_outq);
+	return true;
 }
 
 /* Move "channel_id" to temporary. */
