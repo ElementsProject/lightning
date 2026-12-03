@@ -619,7 +619,6 @@
         "RecklessCommand": {
             "disable": 6,
             "enable": 5,
-            "help": 9,
             "install": 0,
             "listavailable": 3,
             "listinstalled": 4,

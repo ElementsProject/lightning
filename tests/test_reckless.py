@@ -133,37 +133,7 @@ def check_stderr(logs):
             raise Exception(f"reckless stderr contains `{e}`")
 
 
-SUBCOMMANDS = [
-    "install",
-    "uninstall",
-    "listavailable",
-    "enable",
-    "disable",
-    "source",
-    "update",
-    "listinstalled",
-]
-
 LOG_LEVELS = ["io", "trace", "debug", "info", "unusual", "broken"]
-
-
-def test_help(node_factory):
-    """Validate that reckless provides overall and subcommand help."""
-    node = node_factory.get_node(options={})
-
-    r = node.rpc.call("reckless", ["help"], filter={"format-hint": True})
-    assert "Usage: reckless [OPTIONS] [COMMAND]" in r["result"]
-    for subcommand in SUBCOMMANDS:
-        assert subcommand in r["result"]
-
-    r = node.rpc.call("reckless", [], filter={"format-hint": True})
-    assert "Usage: reckless [OPTIONS] [COMMAND]" in r["result"]
-    for subcommand in SUBCOMMANDS:
-        assert subcommand in r["result"]
-
-    for subcmd in SUBCOMMANDS:
-        r = node.rpc.call("reckless", ["help", subcmd], filter={"format-hint": True})
-        assert f"Usage: {subcmd}" in r["result"]
 
 
 def test_sources(node_factory):

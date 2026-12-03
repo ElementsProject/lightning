@@ -4865,7 +4865,6 @@ message RecklessRequest {
 		DISABLE = 6;
 		SOURCE = 7;
 		TIP = 8;
-		HELP = 9;
 	}
 	// Reckless.subcommand
 	enum RecklessSubcommand {

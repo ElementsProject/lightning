@@ -160,7 +160,12 @@ impl<'a> RecklessLogger<'a> {
 }
 
 #[derive(Parser, Debug, Deserialize, PartialEq)]
-#[command(name = "reckless", no_binary_name = true, disable_help_flag = true)]
+#[command(
+    name = "reckless",
+    no_binary_name = true,
+    disable_help_flag = true,
+    disable_help_subcommand = true
+)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct RecklessArgs {
     #[arg(
@@ -173,7 +178,7 @@ pub struct RecklessArgs {
     pub verbose: bool,
 
     #[command(subcommand)]
-    pub command: Option<RecklessCmd>,
+    pub command: RecklessCmd,
 }
 
 #[derive(Subcommand, Debug, Deserialize, PartialEq)]
@@ -221,6 +226,7 @@ pub struct ListArgs {
 
 /// `reckless source <subcommand>`
 #[derive(Args, Debug, Deserialize, PartialEq)]
+#[command(disable_help_subcommand = true)]
 pub struct SourceArgs {
     #[command(subcommand)]
     pub subcommand: SourceCmd,
@@ -925,10 +931,10 @@ mod tests {
             rl_args,
             RecklessArgs {
                 verbose: true,
-                command: Some(RecklessCmd::Enable(EnableArgs {
+                command: RecklessCmd::Enable(EnableArgs {
                     target: "plugin_name".to_owned(),
                     options: vec![]
-                }))
+                })
             }
         );
 
@@ -943,10 +949,10 @@ mod tests {
             rl_args,
             RecklessArgs {
                 verbose: false,
-                command: Some(RecklessCmd::Enable(EnableArgs {
+                command: RecklessCmd::Enable(EnableArgs {
                     target: "plugin_name".to_owned(),
                     options: vec![("test-option".to_owned(), Some("value".to_owned()))]
-                }))
+                })
             }
         );
 
@@ -963,11 +969,11 @@ mod tests {
             rl_args,
             RecklessArgs {
                 verbose: true,
-                command: Some(RecklessCmd::Install(InstallArgs {
+                command: RecklessCmd::Install(InstallArgs {
                     target: "plugin_name".to_owned(),
                     developer: true,
                     options: vec![("test-option".to_owned(), Some("value".to_owned()))]
-                }))
+                })
             }
         );
 
@@ -983,11 +989,11 @@ mod tests {
             rl_args,
             RecklessArgs {
                 verbose: true,
-                command: Some(RecklessCmd::Source(SourceArgs {
+                command: RecklessCmd::Source(SourceArgs {
                     subcommand: SourceCmd::Add(TargetArgs {
                         target: "plugin_name".to_owned()
                     })
-                }))
+                })
             }
         );
 
@@ -1004,11 +1010,11 @@ mod tests {
             rl_args,
             RecklessArgs {
                 verbose: true,
-                command: Some(RecklessCmd::Tip(TipArgs {
+                command: RecklessCmd::Tip(TipArgs {
                     target: "offer1".to_owned(),
                     amount_msat: 1000,
                     payer_note: Some("test note".to_owned())
-                }))
+                })
             }
         );
     }
