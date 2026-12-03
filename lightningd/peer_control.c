@@ -3215,7 +3215,6 @@ static void setup_peer(struct peer *peer)
 		/* Normal cases where we watch funding */
 		case CHANNELD_AWAITING_LOCKIN:
 		case CHANNELD_NORMAL:
-		case CHANNELD_SHUTTING_DOWN:
 		case CLOSINGD_SIGEXCHANGE:
 		/* We still want to watch spend, to tell onchaind: */
 		case CLOSINGD_COMPLETE:
@@ -3238,6 +3237,17 @@ static void setup_peer(struct peer *peer)
 			channel_watch_funding(ld, channel);
 			list_for_each(&channel->inflights, inflight, list)
 				watch_splice_inflight(ld, inflight);
+			break;
+
+		/* A close may be waiting for a splice to lock (channeld
+		 * holds back shutdown until then).  A dual-funded open
+		 * being closed has inflights too, but they're not splices */
+		case CHANNELD_SHUTTING_DOWN:
+			channel_watch_funding(ld, channel);
+			list_for_each(&channel->inflights, inflight, list) {
+				if (inflight->funding->splice_remote_funding)
+					watch_splice_inflight(ld, inflight);
+			}
 			break;
 		}
 
