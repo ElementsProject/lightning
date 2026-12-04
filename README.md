@@ -209,7 +209,7 @@ Developers wishing to contribute should start with the developer guide [here](do
 [blockstream]: https://blockstream.com/
 [blockstream-lightning]: https://blockstream.com/lightning/
 [blockstream-badge]: https://img.shields.io/badge/Blockstream-Company-blue
-[blockstream-store-blog]: https://blockstream.com/2018/01/16/en-lightning-charge/
+[blockstream-store-blog]: https://blog.blockstream.com/en-lightning-charge/
 [std]: https://github.com/lightning/bolts
 [prs-badge]: https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat
 [prs]: http://makeapullrequest.com
