@@ -76,6 +76,11 @@ pub enum ChannelTypeName {
     ZEROCONF_EVEN = 4,
     #[serde(rename = "anchors/even")]
     ANCHORS_EVEN = 5,
+    /// A channel type this version of the crate has no name for, as a newer
+    /// `lightningd` may report. The feature bits are still in the `bits`
+    /// field next to the names.
+    #[serde(other, rename = "unknown")]
+    UNKNOWN = 6,
 }
 
 #[derive(Copy, Clone, Serialize, Deserialize, Debug)]
@@ -683,7 +688,7 @@ impl From<i32> for ChannelTypeName {
             3 => ChannelTypeName::SCID_ALIAS_EVEN,
             4 => ChannelTypeName::ZEROCONF_EVEN,
             5 => ChannelTypeName::ANCHORS_EVEN,
-            o => panic!("Unmapped ChannelTypeName {}", o),
+            _ => ChannelTypeName::UNKNOWN,
         }
     }
 }
@@ -697,6 +702,7 @@ impl From<ChannelTypeName> for i32 {
             ChannelTypeName::SCID_ALIAS_EVEN => 3,
             ChannelTypeName::ZEROCONF_EVEN => 4,
             ChannelTypeName::ANCHORS_EVEN => 5,
+            ChannelTypeName::UNKNOWN => 6,
         }
     }
 }
@@ -712,6 +718,7 @@ impl Display for ChannelTypeName {
             ChannelTypeName::SCID_ALIAS_EVEN => write!(f, "SCID_ALIAS_EVEN"),
             ChannelTypeName::ZEROCONF_EVEN => write!(f, "ZEROCONF_EVEN"),
             ChannelTypeName::ANCHORS_EVEN => write!(f, "ANCHORS_EVEN"),
+            ChannelTypeName::UNKNOWN => write!(f, "UNKNOWN"),
         }
     }
 }
@@ -901,6 +908,18 @@ mod test {
     use crate::model::responses::FundchannelResponse;
 
     use super::*;
+
+    #[test]
+    fn test_channel_type_name_unknown() {
+        // A name we do not know must not fail the whole response.
+        let names: Vec<ChannelTypeName> =
+            serde_json::from_str(r#"["anchors/even", "some_future_type/even"]"#).unwrap();
+        assert!(matches!(names[0], ChannelTypeName::ANCHORS_EVEN));
+        assert!(matches!(names[1], ChannelTypeName::UNKNOWN));
+        assert_eq!(i32::from(names[1]), 6);
+        assert!(matches!(ChannelTypeName::from(6), ChannelTypeName::UNKNOWN));
+        assert!(matches!(ChannelTypeName::from(99), ChannelTypeName::UNKNOWN));
+    }
 
     #[test]
     fn test_short_channel_id_from_str() {
