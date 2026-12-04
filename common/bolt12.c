@@ -870,6 +870,16 @@ struct tlv_invoice *invoice_decode(const tal_t *ctx,
 	}
 
 	/* BOLT #12:
+	 *    - if `offer_issuer_id` is present (invoice_request for an offer):
+	 *      - MUST reject the invoice if `invoice_node_id` is not equal to `offer_issuer_id`
+	 */
+	if (invoice->offer_issuer_id
+	    && !pubkey_eq(invoice->offer_issuer_id, invoice->invoice_node_id)) {
+		*fail = tal_strdup(ctx, "invoice_node_id does not match offer_issuer_id");
+		return tal_free(invoice);
+	}
+
+	/* BOLT #12:
 	 * - MUST reject the invoice if `invoice_paths` is not present or is
 	 *   empty. */
 	if (tal_count(invoice->invoice_paths) == 0) {
