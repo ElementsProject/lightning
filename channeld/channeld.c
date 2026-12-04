@@ -3502,7 +3502,7 @@ static struct amount_sat check_balances(struct peer *peer,
 {
 	struct amount_sat min_initiator_fee, min_accepter_fee,
 			  max_initiator_fee, max_accepter_fee,
-			  funding_amount_res;
+			  funding_amount_res, max_funding;
 	struct amount_msat funding_amount,
 			   initiator_fee, accepter_fee;
 	struct amount_msat in[NUM_TX_ROLES], out[NUM_TX_ROLES],
@@ -3825,6 +3825,15 @@ static struct amount_sat check_balances(struct peer *peer,
 					      peer->channel->view->owed[REMOTE]));
 	}
 
+	/* Same limit as max_channel_funding() applies when opening */
+	max_funding = peer->channel->option_wumbo
+		? chainparams->max_supply : chainparams->max_funding;
+	if (amount_sat_greater(funding_amount_res, max_funding))
+		splice_abort(peer, NULL,
+			     "Splice channel capacity %s exceeds maximum %s",
+			     fmt_amount_sat(tmpctx, funding_amount_res),
+			     fmt_amount_sat(tmpctx, max_funding));
+
 	return funding_amount_res;
 }
 
@@ -4109,6 +4118,14 @@ static void resume_splice_negotiation(struct peer *peer,
 		 *   - MUST sign the transaction using SIGHASH_ALL */
 		their_sig->sighash_type = SIGHASH_ALL;
 		their_sig->s = *their_txsigs_tlvs->shared_input_signature;
+
+		if (!check_tx_sig(bitcoin_tx, splice_funding_index, NULL,
+				  wit_script, their_pubkey, their_sig))
+			peer_failed_err(peer->pps, &peer->channel_id,
+					"Bad shared_input_signature %s for"
+					" splice tx %s",
+					fmt_bitcoin_signature(tmpctx, their_sig),
+					fmt_bitcoin_tx(tmpctx, bitcoin_tx));
 
 		/* Set the commit_sig on the commitment tx psbt */
 		if (!psbt_input_set_signature(current_psbt,

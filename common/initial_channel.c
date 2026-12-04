@@ -165,19 +165,19 @@ const char *channel_update_funding(struct channel *channel,
 	channel->funding = *funding;
 	channel->funding_sats = funding_sats;
 
-	if (splice_amnt * 1000 + (s64)channel->view[LOCAL].owed[LOCAL].millisatoshis < 0) /* Raw: splicing */
-		return tal_fmt(tmpctx, "Channel funding update would make local"
-			       " balance negative.");
+	for (enum side view = LOCAL; view < NUM_SIDES; view++) {
+		struct amount_msat *owed = channel->view[view].owed;
 
-	channel->view[LOCAL].owed[LOCAL].millisatoshis += splice_amnt * 1000; /* Raw: splicing */
-	channel->view[REMOTE].owed[LOCAL].millisatoshis += splice_amnt * 1000; /* Raw: splicing */
+		if (!amount_msat_add_sat_s64(&owed[LOCAL], owed[LOCAL],
+					     splice_amnt))
+			return tal_fmt(tmpctx, "Channel funding update would"
+				       " make local balance invalid.");
 
-	if (remote_splice_amnt * 1000 + (s64)channel->view[LOCAL].owed[REMOTE].millisatoshis < 0) /* Raw: splicing */
-		return tal_fmt(tmpctx, "Channel funding update would make"
-			       " remote balance negative.");
-
-	channel->view[LOCAL].owed[REMOTE].millisatoshis += remote_splice_amnt * 1000; /* Raw: splicing */
-	channel->view[REMOTE].owed[REMOTE].millisatoshis += remote_splice_amnt * 1000; /* Raw: splicing */
+		if (!amount_msat_add_sat_s64(&owed[REMOTE], owed[REMOTE],
+					     remote_splice_amnt))
+			return tal_fmt(tmpctx, "Channel funding update would"
+				       " make remote balance invalid.");
+	}
 
 	return NULL;
 }

@@ -494,6 +494,7 @@ char *process_interactivetx_updates(const tal_t *ctx,
 			size_t len;
 			struct bitcoin_tx *tx;
 			struct bitcoin_outpoint outpoint;
+			struct amount_sat in_amt;
 			struct tlv_tx_add_input_tlvs *tlvs;
 
 			if (!fromwire_tx_add_input(ctx, msg, &cid,
@@ -586,6 +587,12 @@ char *process_interactivetx_updates(const tal_t *ctx,
 				return tal_fmt(ctx,
 					       "Invalid tx sent. Not SegWit %s",
 					       fmt_bitcoin_tx(ctx, tx));
+
+			in_amt = bitcoin_tx_output_get_amount_sat(tx, outpoint.n);
+			if (amount_sat_greater(in_amt, chainparams->max_supply))
+				return tal_fmt(ctx,
+					       "Input amount of %s exceeds max supply",
+					       fmt_amount_sat(tmpctx, in_amt));
 
 			/*
 			 * BOLT #2:
