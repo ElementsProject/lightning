@@ -234,17 +234,11 @@ async fn install(
         command
             .args(["rev-parse", "HEAD"])
             .current_dir(rl_plugin.origin_plugin_path());
-        let commit_hash = run_logged_command(command, logger).await?;
-
-        let installed_ref = if let Some(gr) = &git_ref {
-            gr.clone()
-        } else {
-            commit_hash
-        };
+        let commit_hash = run_logged_command(command, logger).await?.trim().to_owned();
 
         rl_plugin
             .metadata_mut()
-            .new_install(Some(installed_ref), git_ref);
+            .new_install(Some(commit_hash), git_ref);
     }
 
     write_metadata(rl_plugin).await?;

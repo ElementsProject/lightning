@@ -5614,7 +5614,7 @@ pub mod requests {
 	    }
 	}
 
-	/// ['Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.', '- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
+	/// ['Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Pass *check* (`--check`) to check for newer commits without building or restarting plugins. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.', '- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
 	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 	#[allow(non_camel_case_types)]
 	pub enum RecklessCommand {
@@ -5680,6 +5680,8 @@ pub mod requests {
 	pub struct RecklessRequest {
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub amount_msat: Option<Amount>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub check: Option<bool>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub developer: Option<bool>,
 	    #[serde(skip_serializing_if = "Option::is_none")]
@@ -13899,10 +13901,58 @@ pub mod responses {
 	    pub running: bool,
 	}
 
+	/// ['Outcome for this plugin: **updated** (rebuilt and replaced), **unchanged** (already on the target commit), **update_available** (a newer commit is available when *check* is true), **skipped** (e.g. version-pinned during a general update), or **failed**.']
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessUpdateStatus {
+	    #[serde(rename = "updated")]
+	    UPDATED = 0,
+	    #[serde(rename = "unchanged")]
+	    UNCHANGED = 1,
+	    #[serde(rename = "update_available")]
+	    UPDATE_AVAILABLE = 2,
+	    #[serde(rename = "skipped")]
+	    SKIPPED = 3,
+	    #[serde(rename = "failed")]
+	    FAILED = 4,
+	}
+
+	impl TryFrom<i32> for RecklessUpdateStatus {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessUpdateStatus, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessUpdateStatus::UPDATED),
+	    1 => Ok(RecklessUpdateStatus::UNCHANGED),
+	    2 => Ok(RecklessUpdateStatus::UPDATE_AVAILABLE),
+	    3 => Ok(RecklessUpdateStatus::SKIPPED),
+	    4 => Ok(RecklessUpdateStatus::FAILED),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessUpdateStatus", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessUpdateStatus {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessUpdateStatus::UPDATED => "UPDATED",
+	            RecklessUpdateStatus::UNCHANGED => "UNCHANGED",
+	            RecklessUpdateStatus::UPDATE_AVAILABLE => "UPDATE_AVAILABLE",
+	            RecklessUpdateStatus::SKIPPED => "SKIPPED",
+	            RecklessUpdateStatus::FAILED => "FAILED",
+	        }.to_string()
+	    }
+	}
+
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessUpdate {
 	    #[serde(skip_serializing_if = "Option::is_none")]
-	    pub installed_commit: Option<String>,
+	    pub error: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub new_commit: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub old_commit: Option<String>,
+	    // Path `Reckless.update[].status`
+	    pub status: RecklessUpdateStatus,
 	    pub enabled: bool,
 	    pub plugin_name: String,
 	}

@@ -3681,8 +3681,11 @@ def reckless_uninstall2py(m):
 
 def reckless_update2py(m):
     return remove_default({
+        "status": str(m.status),  # EnumField in generate_composite
         "enabled": m.enabled,  # PrimitiveField in generate_composite
-        "installed_commit": m.installed_commit,  # PrimitiveField in generate_composite
+        "error": m.error,  # PrimitiveField in generate_composite
+        "new_commit": m.new_commit,  # PrimitiveField in generate_composite
+        "old_commit": m.old_commit,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
     })
 

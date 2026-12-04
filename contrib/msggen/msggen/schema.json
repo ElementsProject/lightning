@@ -34172,7 +34172,7 @@
               "Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):",
               "",
               "- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.",
-              "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.",
+              "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Pass *check* (`--check`) to check for newer commits without building or restarting plugins. Updates are staged before replacing the running plugin and rolled back on failure.",
               "- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.",
               "- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.",
               "- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.",
@@ -34257,6 +34257,13 @@
             "description": [
               "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (positional flag: `--developer`)."
             ]
+          },
+          "check": {
+            "type": "boolean",
+            "added": "v27.03",
+            "description": [
+              "Check whether updates are available without building or restarting plugins when using *command* **update** (positional flag: `--check`)."
+            ]
           }
         }
       },
@@ -34293,7 +34300,7 @@
               "installed_commit": {
                 "type": "string",
                 "description": [
-                  "The git ref that was installed. Only present if source is a remote git repository."
+                  "The git commit hash that was installed. Only present if source is a remote git repository."
                 ]
               }
             },
@@ -34312,24 +34319,50 @@
                 "plugin_name": {
                   "type": "string",
                   "description": [
-                    "The name of the plugin that was updated."
+                    "The name of the plugin."
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "updated",
+                    "unchanged",
+                    "update_available",
+                    "skipped",
+                    "failed"
+                  ],
+                  "description": [
+                    "Outcome for this plugin: **updated** (rebuilt and replaced), **unchanged** (already on the target commit), **update_available** (a newer commit is available when *check* is true), **skipped** (e.g. version-pinned during a general update), or **failed**."
                   ]
                 },
                 "enabled": {
                   "type": "boolean",
                   "description": [
-                    "Whether the plugin was enabled or not."
+                    "Whether the plugin is currently enabled."
                   ]
                 },
-                "installed_commit": {
+                "old_commit": {
                   "type": "string",
                   "description": [
-                    "The git ref that the plugin was updated to. Only present if source is a remote git repository."
+                    "The git commit hash installed prior to this update call, if from a git repository."
+                  ]
+                },
+                "new_commit": {
+                  "type": "string",
+                  "description": [
+                    "The target or newly installed git commit hash, if available."
+                  ]
+                },
+                "error": {
+                  "type": "string",
+                  "description": [
+                    "Reason the plugin was skipped or failed, if applicable."
                   ]
                 }
               },
               "required": [
                 "plugin_name",
+                "status",
                 "enabled"
               ],
               "additionalProperties": false
@@ -34525,7 +34558,7 @@
                 "installed_commit": {
                   "type": "string",
                   "description": [
-                    "The git ref that was installed."
+                    "The git commit hash that was installed."
                   ]
                 },
                 "enabled": {

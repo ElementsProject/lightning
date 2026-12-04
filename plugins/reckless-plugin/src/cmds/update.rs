@@ -15,15 +15,15 @@ use crate::{
         enable::{disable_plugin, enable_plugin},
         list::list_installed,
     },
-    error::{RecklessError, RecklessErrorCode, extract_reckless_error, rpc_error, to_rpc_error},
+    error::{RecklessError, RecklessErrorCode, to_rpc_error},
     installers::{
         install_custom_plugin, install_go_plugin, install_nodejs_plugin, install_poetry_plugin,
         install_python_plugin, install_rust_plugin, install_uv_legacy_plugin, install_uv_plugin,
         install_uv_shebang_plugin,
     },
     structs::{
-        InstallResult, Installer, PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin,
-        UpdateArgs, UpdateResponse,
+        Installer, PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin, UpdateArgs,
+        UpdateResponse, UpdateResult, UpdateStatus,
     },
     util::{
         cln_list_plugins, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
@@ -43,7 +43,9 @@ fn next_update_id() -> String {
 }
 
 enum StageOutcome {
-    AlreadyUpToDate,
+    AlreadyUpToDate { commit_hash: String },
+    UpdateAvailable { commit_hash: String },
+    Skipped { reason: String },
     Staged(StagedUpdate),
 }
 
@@ -62,6 +64,7 @@ pub async fn handle_update(
     verbose: bool,
 ) -> Result<serde_json::Value, anyhow::Error> {
     let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Update, verbose);
+    let explicit_target = install_args.target.is_some();
     if let Some(ref raw_target) = install_args.target {
         if let Ok((plugin_name, _)) = parse_target(raw_target) {
             logger.set_plugin_name(Some(plugin_name));
@@ -83,9 +86,6 @@ pub async fn handle_update(
         Err(e) => return Err(to_rpc_error(e, RecklessErrorCode::UpdateFailed, logger)),
     };
 
-    let single_target = targets.len() == 1;
-    let mut last_error: Option<RecklessError> = None;
-
     for target in targets {
         let (plugin_name, git_ref) = match parse_target(&target) {
             Ok(o) => o,
@@ -95,63 +95,129 @@ pub async fn handle_update(
             }
         };
         logger.set_plugin_name(Some(plugin_name.clone()));
-        let mut detailed =
-            match search_sources_detailed(&plugin, Some(plugin_name.clone()), &mut logger).await {
-                Ok(o) => o,
-                Err(e) => {
-                    logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-                    last_error = Some(extract_reckless_error(&e).cloned().unwrap_or_else(|| {
-                        RecklessError::new(RecklessErrorCode::SourceError, e.to_string())
-                    }));
-                    continue;
-                }
-            };
-        let Some(new_rl_plugin) = detailed.plugins.get_mut(&plugin_name) else {
-            if let Some(tool_err) = detailed.missing_tools.remove(&plugin_name) {
-                logger.log(&tool_err.to_string(), LogLevel::UNUSUAL).await?;
-                last_error = Some(tool_err);
-            } else {
-                let line = format!("{plugin_name} not found in any known sources");
-                logger.log(&line, LogLevel::UNUSUAL).await?;
-                last_error = Some(RecklessError::new(RecklessErrorCode::PluginNotFound, line));
-            }
-            continue;
-        };
 
         let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
-
         let mut old_rl_plugin = match read_metadata(&plugin_name, &plugin_dir).await {
             Ok(o) => o,
             Err(e) => {
                 logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-                last_error = Some(extract_reckless_error(&e).cloned().unwrap_or_else(|| {
-                    RecklessError::new(RecklessErrorCode::NotInstalled, e.to_string())
-                }));
+                if explicit_target {
+                    return Err(to_rpc_error(e, RecklessErrorCode::NotInstalled, logger));
+                }
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Failed,
+                    enabled: false,
+                    old_commit: None,
+                    new_commit: None,
+                    error: Some(e.to_string()),
+                });
                 continue;
             }
         };
 
-        if let Err(e) = check_upgradeable(&old_rl_plugin, new_rl_plugin, ignore_pinned) {
-            let line = format!("{plugin_name} is not upgradeable: {e}");
-            logger.log(&line, LogLevel::UNUSUAL).await?;
-            last_error = Some(
-                extract_reckless_error(&e)
-                    .cloned()
-                    .unwrap_or_else(|| RecklessError::new(RecklessErrorCode::UpdateFailed, line)),
-            );
-            continue;
-        }
+        let old_commit = old_rl_plugin
+            .metadata()
+            .installed_commit()
+            .map(ToOwned::to_owned);
 
         let was_enabled = match is_plugin_active(&plugin, &old_rl_plugin, &mut logger).await {
             Ok(active) => active,
             Err(e) => {
                 logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-                last_error = Some(extract_reckless_error(&e).cloned().unwrap_or_else(|| {
-                    RecklessError::new(RecklessErrorCode::UpdateFailed, e.to_string())
-                }));
+                if explicit_target {
+                    return Err(to_rpc_error(e, RecklessErrorCode::UpdateFailed, logger));
+                }
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Failed,
+                    enabled: false,
+                    old_commit,
+                    new_commit: None,
+                    error: Some(e.to_string()),
+                });
                 continue;
             }
         };
+
+        if let Some(pinned_ref) = old_rl_plugin.metadata().requested_commit() {
+            if !ignore_pinned {
+                let reason = format!("version-pinned to {pinned_ref}");
+                let line = format!("skipping {plugin_name}: {reason}");
+                logger.log(&line, LogLevel::INFO).await?;
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Skipped,
+                    enabled: was_enabled,
+                    old_commit,
+                    new_commit: None,
+                    error: Some(reason),
+                });
+                continue;
+            }
+        }
+
+        let mut detailed =
+            match search_sources_detailed(&plugin, Some(plugin_name.clone()), &mut logger).await {
+                Ok(o) => o,
+                Err(e) => {
+                    logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                    if explicit_target {
+                        return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+                    }
+                    update_results.push(UpdateResult {
+                        plugin_name,
+                        status: UpdateStatus::Failed,
+                        enabled: was_enabled,
+                        old_commit,
+                        new_commit: None,
+                        error: Some(e.to_string()),
+                    });
+                    continue;
+                }
+            };
+        let Some(new_rl_plugin) = detailed.plugins.get_mut(&plugin_name) else {
+            let (err, code) = if let Some(tool_err) = detailed.missing_tools.remove(&plugin_name) {
+                logger.log(&tool_err.to_string(), LogLevel::UNUSUAL).await?;
+                (tool_err, RecklessErrorCode::MissingBuildTool)
+            } else {
+                let line = format!("{plugin_name} not found in any known sources");
+                logger.log(&line, LogLevel::UNUSUAL).await?;
+                (
+                    RecklessError::new(RecklessErrorCode::PluginNotFound, line),
+                    RecklessErrorCode::PluginNotFound,
+                )
+            };
+            if explicit_target {
+                return Err(to_rpc_error(err.into(), code, logger));
+            }
+            update_results.push(UpdateResult {
+                plugin_name,
+                status: UpdateStatus::Failed,
+                enabled: was_enabled,
+                old_commit,
+                new_commit: None,
+                error: Some(err.to_string()),
+            });
+            continue;
+        };
+
+        if let Err(e) = check_upgradeable(&old_rl_plugin, new_rl_plugin, ignore_pinned) {
+            let line = format!("{plugin_name} is not upgradeable: {e}");
+            logger.log(&line, LogLevel::UNUSUAL).await?;
+            if explicit_target {
+                return Err(to_rpc_error(e, RecklessErrorCode::UpdateFailed, logger));
+            }
+            update_results.push(UpdateResult {
+                plugin_name,
+                status: UpdateStatus::Failed,
+                enabled: was_enabled,
+                old_commit,
+                new_commit: None,
+                error: Some(e.to_string()),
+            });
+            continue;
+        }
 
         let stage_result = prepare_staged_update(
             git_ref.clone(),
@@ -159,21 +225,63 @@ pub async fn handle_update(
             new_rl_plugin,
             &mut logger,
             install_args.developer,
+            install_args.check,
         )
         .await;
 
         match stage_result {
-            Ok(StageOutcome::AlreadyUpToDate) => {
-                update_results.push(InstallResult {
-                    plugin_name: plugin_name.clone(),
+            Ok(StageOutcome::AlreadyUpToDate { commit_hash }) => {
+                if !install_args.check
+                    && old_rl_plugin.metadata().requested_commit() != git_ref.as_deref()
+                {
+                    old_rl_plugin.metadata_mut().set_requested_commit(git_ref);
+                    if let Err(e) = write_metadata(&old_rl_plugin).await {
+                        logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                        if explicit_target {
+                            return Err(to_rpc_error(e, RecklessErrorCode::UpdateFailed, logger));
+                        }
+                        update_results.push(UpdateResult {
+                            plugin_name,
+                            status: UpdateStatus::Failed,
+                            enabled: was_enabled,
+                            old_commit,
+                            new_commit: Some(commit_hash),
+                            error: Some(e.to_string()),
+                        });
+                        continue;
+                    }
+                }
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Unchanged,
                     enabled: was_enabled,
-                    installed_commit: old_rl_plugin
-                        .metadata()
-                        .installed_commit()
-                        .map(std::borrow::ToOwned::to_owned),
+                    old_commit,
+                    new_commit: Some(commit_hash),
+                    error: None,
+                });
+            }
+            Ok(StageOutcome::UpdateAvailable { commit_hash }) => {
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::UpdateAvailable,
+                    enabled: was_enabled,
+                    old_commit,
+                    new_commit: Some(commit_hash),
+                    error: None,
+                });
+            }
+            Ok(StageOutcome::Skipped { reason }) => {
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Skipped,
+                    enabled: was_enabled,
+                    old_commit,
+                    new_commit: None,
+                    error: Some(reason),
                 });
             }
             Ok(StageOutcome::Staged(staged)) => {
+                let new_commit = staged.installed_commit.clone();
                 match activate_staged_update(
                     plugin.clone(),
                     &mut old_rl_plugin,
@@ -185,21 +293,28 @@ pub async fn handle_update(
                 .await
                 {
                     Ok(enabled) => {
-                        update_results.push(InstallResult {
-                            plugin_name: plugin_name.clone(),
+                        update_results.push(UpdateResult {
+                            plugin_name,
+                            status: UpdateStatus::Updated,
                             enabled,
-                            installed_commit: new_rl_plugin
-                                .metadata()
-                                .installed_commit()
-                                .map(std::borrow::ToOwned::to_owned),
+                            old_commit,
+                            new_commit,
+                            error: None,
                         });
                     }
                     Err(e) => {
                         logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-                        last_error =
-                            Some(extract_reckless_error(&e).cloned().unwrap_or_else(|| {
-                                RecklessError::new(RecklessErrorCode::StartFailed, e.to_string())
-                            }));
+                        if explicit_target {
+                            return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
+                        }
+                        update_results.push(UpdateResult {
+                            plugin_name,
+                            status: UpdateStatus::Failed,
+                            enabled: was_enabled,
+                            old_commit,
+                            new_commit,
+                            error: Some(e.to_string()),
+                        });
                     }
                 }
             }
@@ -212,31 +327,23 @@ pub async fn handle_update(
                     );
                     logger.log(&line, LogLevel::UNUSUAL).await?;
                 }
-                last_error = Some(extract_reckless_error(&e).cloned().unwrap_or_else(|| {
-                    RecklessError::new(RecklessErrorCode::BuildFailed, e.to_string())
-                }));
+                if explicit_target {
+                    return Err(to_rpc_error(e, RecklessErrorCode::BuildFailed, logger));
+                }
+                update_results.push(UpdateResult {
+                    plugin_name,
+                    status: UpdateStatus::Failed,
+                    enabled: was_enabled,
+                    old_commit,
+                    new_commit: None,
+                    error: Some(e.to_string()),
+                });
             }
         }
     }
 
-    if !single_target {
+    if !explicit_target {
         logger.set_plugin_name(None);
-    }
-
-    if update_results.is_empty() {
-        let line = "No updates succeeded";
-        logger.log(line, LogLevel::UNUSUAL).await?;
-        if single_target {
-            if let Some(mut err) = last_error {
-                err.message = line.to_owned();
-                return Err(to_rpc_error(
-                    err.into(),
-                    RecklessErrorCode::UpdateFailed,
-                    logger,
-                ));
-            }
-        }
-        return Err(rpc_error(RecklessErrorCode::UpdateFailed, line, logger));
     }
 
     let response = UpdateResponse::new(update_results, logger);
@@ -312,12 +419,24 @@ async fn gather_update_targets(
                 return Err(e);
             }
         };
-        let mut targets = Vec::new();
-        for (name, _) in listinstalled {
-            targets.push(name);
-        }
+        let mut targets: Vec<String> = listinstalled.into_keys().collect();
+        targets.sort_unstable();
         Ok(targets)
     }
+}
+
+async fn resolve_remote_branch(origin_plugin_path: &Path, git_ref: &str) -> bool {
+    Command::new("git")
+        .args([
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/remotes/origin/{git_ref}"),
+        ])
+        .current_dir(origin_plugin_path)
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
 }
 
 async fn prepare_staged_update(
@@ -326,8 +445,19 @@ async fn prepare_staged_update(
     new_rl_plugin: &mut RecklessPlugin,
     logger: &mut RecklessLogger<'_>,
     developer: bool,
+    check_only: bool,
 ) -> Result<StageOutcome, anyhow::Error> {
     let (installed_commit, requested_commit) = if new_rl_plugin.is_local_path() {
+        if check_only {
+            let reason = "local path plugin cannot be checked without rebuilding".to_owned();
+            logger
+                .log(
+                    &format!("skipping {}: {reason}", old_rl_plugin.name()),
+                    LogLevel::INFO,
+                )
+                .await?;
+            return Ok(StageOutcome::Skipped { reason });
+        }
         (None, None)
     } else {
         let map_source_err = |e: anyhow::Error| -> anyhow::Error {
@@ -357,56 +487,97 @@ async fn prepare_staged_update(
             .await
             .map_err(map_source_err)?;
 
-        let mut command = Command::new("git");
-        command
-            .args(["checkout", git_ref.as_deref().unwrap_or("HEAD")])
-            .current_dir(new_rl_plugin.origin_plugin_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
-            .args(["rev-parse", "HEAD"])
-            .current_dir(new_rl_plugin.origin_plugin_path());
-        let commit_hash = run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let ref_to_be_installed = if let Some(gr) = &git_ref {
-            gr.clone()
+        let commit_hash = if check_only {
+            let rev_spec = match git_ref.as_deref() {
+                None => "HEAD".to_owned(),
+                Some(gr) => {
+                    if resolve_remote_branch(new_rl_plugin.origin_plugin_path(), gr).await {
+                        format!("refs/remotes/origin/{gr}^{{commit}}")
+                    } else {
+                        format!("{gr}^{{commit}}")
+                    }
+                }
+            };
+            let mut command = Command::new("git");
+            command
+                .args(["rev-parse", "--verify", &rev_spec])
+                .current_dir(new_rl_plugin.origin_plugin_path());
+            run_logged_command(command, logger)
+                .await
+                .map_err(map_source_err)?
+                .trim()
+                .to_owned()
         } else {
-            commit_hash
+            let checkout_target = match git_ref.as_deref() {
+                None => "HEAD".to_owned(),
+                Some(gr) => {
+                    if resolve_remote_branch(new_rl_plugin.origin_plugin_path(), gr).await {
+                        format!("refs/remotes/origin/{gr}")
+                    } else {
+                        gr.to_owned()
+                    }
+                }
+            };
+            let mut command = Command::new("git");
+            command
+                .args(["checkout", &checkout_target])
+                .current_dir(new_rl_plugin.origin_plugin_path());
+            run_logged_command(command, logger)
+                .await
+                .map_err(map_source_err)?;
+
+            let mut command = Command::new("git");
+            command
+                .args(["rev-parse", "HEAD"])
+                .current_dir(new_rl_plugin.origin_plugin_path());
+            run_logged_command(command, logger)
+                .await
+                .map_err(map_source_err)?
+                .trim()
+                .to_owned()
         };
 
         if let Some(installed_commit) = old_rl_plugin.metadata().installed_commit() {
-            if installed_commit == ref_to_be_installed {
+            if installed_commit == commit_hash {
                 let line = format!(
-                    "{} is already on the latest version: {ref_to_be_installed}",
+                    "{} is already on the latest version: {commit_hash}",
                     old_rl_plugin.name()
                 );
                 logger.log(&line, LogLevel::INFO).await?;
-                return Ok(StageOutcome::AlreadyUpToDate);
+                return Ok(StageOutcome::AlreadyUpToDate { commit_hash });
             }
         } else {
             let line = format!(
-                "{} should have a git ref for the current install",
+                "{} should have a git commit hash for the current install",
                 old_rl_plugin.name()
             );
             logger.log(&line, LogLevel::UNUSUAL).await?;
         }
 
+        if check_only {
+            let old_desc = old_rl_plugin
+                .metadata()
+                .installed_commit()
+                .unwrap_or("unknown");
+            let line = format!(
+                "{} has an update available: {old_desc} -> {commit_hash}",
+                old_rl_plugin.name()
+            );
+            logger.log(&line, LogLevel::INFO).await?;
+            return Ok(StageOutcome::UpdateAvailable { commit_hash });
+        }
+
         let line = format!(
-            "updating {} from {} to {ref_to_be_installed}",
+            "updating {} from {} to {commit_hash}",
             old_rl_plugin.name(),
             old_rl_plugin
                 .metadata()
                 .installed_commit()
-                .ok_or_else(|| anyhow!("corrupted metadata: missing installed commit"))?
+                .unwrap_or("unknown")
         );
         logger.log(&line, LogLevel::INFO).await?;
 
-        (Some(ref_to_be_installed), git_ref)
+        (Some(commit_hash), git_ref)
     };
 
     let update_id = next_update_id();

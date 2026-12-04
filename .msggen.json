@@ -652,6 +652,13 @@
             "list": 1,
             "remove": 2
         },
+        "RecklessUpdateStatus": {
+            "failed": 4,
+            "skipped": 3,
+            "unchanged": 1,
+            "update_available": 2,
+            "updated": 0
+        },
         "RecoverResult": {
             "Recovery restart in progress": 0
         },
@@ -4165,13 +4172,14 @@
         },
         "RecklessRequest": {
             "Reckless.amount_msat": 1,
-            "Reckless.command": 2,
-            "Reckless.developer": 3,
-            "Reckless.options": 4,
-            "Reckless.payer_note": 5,
-            "Reckless.subcommand": 6,
-            "Reckless.target": 7,
-            "Reckless.verbose": 8
+            "Reckless.check": 2,
+            "Reckless.command": 3,
+            "Reckless.developer": 4,
+            "Reckless.options": 5,
+            "Reckless.payer_note": 6,
+            "Reckless.subcommand": 7,
+            "Reckless.target": 8,
+            "Reckless.verbose": 9
         },
         "RecklessResponse": {
             "Reckless.disable": 1,
@@ -4198,8 +4206,11 @@
         },
         "RecklessUpdate": {
             "Reckless.update[].enabled": 1,
-            "Reckless.update[].installed_commit": 2,
-            "Reckless.update[].plugin_name": 3
+            "Reckless.update[].error": 2,
+            "Reckless.update[].new_commit": 3,
+            "Reckless.update[].old_commit": 4,
+            "Reckless.update[].plugin_name": 5,
+            "Reckless.update[].status": 6
         },
         "RecoverRequest": {
             "Recover.hsmsecret": 1
@@ -8110,13 +8121,14 @@
         },
         "RecklessRequest": {
             "1": "optional Amount",
-            "2": "plain enum",
-            "3": "optional bool",
-            "4": "plain map<string, string>",
-            "5": "optional string",
-            "6": "optional enum",
-            "7": "optional string",
-            "8": "optional bool"
+            "2": "optional bool",
+            "3": "plain enum",
+            "4": "optional bool",
+            "5": "plain map<string, string>",
+            "6": "optional string",
+            "7": "optional enum",
+            "8": "optional string",
+            "9": "optional bool"
         },
         "RecklessResponse": {
             "1": "optional message",
@@ -8144,7 +8156,10 @@
         "RecklessUpdate": {
             "1": "plain bool",
             "2": "optional string",
-            "3": "plain string"
+            "3": "optional string",
+            "4": "optional string",
+            "5": "plain string",
+            "6": "plain enum"
         },
         "RecoverRequest": {
             "1": "plain string"
@@ -17942,6 +17957,10 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.check": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.command": {
             "added": "v22.11",
             "deprecated": null
@@ -18158,11 +18177,23 @@
             "added": "v27.03",
             "deprecated": null
         },
-        "Reckless.update[].installed_commit": {
+        "Reckless.update[].error": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.update[].new_commit": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.update[].old_commit": {
             "added": "v27.03",
             "deprecated": null
         },
         "Reckless.update[].plugin_name": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.update[].status": {
             "added": "v27.03",
             "deprecated": null
         },

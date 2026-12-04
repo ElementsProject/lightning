@@ -4874,13 +4874,14 @@ message RecklessRequest {
 		REMOVE = 2;
 	}
 	optional Amount amount_msat = 1;
-	RecklessCommand command = 2;
-	optional bool developer = 3;
-	map<string, string> options = 4;
-	optional string payer_note = 5;
-	optional RecklessSubcommand subcommand = 6;
-	optional string target = 7;
-	optional bool verbose = 8;
+	optional bool check = 2;
+	RecklessCommand command = 3;
+	optional bool developer = 4;
+	map<string, string> options = 5;
+	optional string payer_note = 6;
+	optional RecklessSubcommand subcommand = 7;
+	optional string target = 8;
+	optional bool verbose = 9;
 }
 
 message RecklessResponse {
@@ -4961,9 +4962,20 @@ message RecklessUninstall {
 }
 
 message RecklessUpdate {
+	// Reckless.update[].status
+	enum RecklessUpdateStatus {
+		UPDATED = 0;
+		UNCHANGED = 1;
+		UPDATE_AVAILABLE = 2;
+		SKIPPED = 3;
+		FAILED = 4;
+	}
 	bool enabled = 1;
-	optional string installed_commit = 2;
-	string plugin_name = 3;
+	optional string error = 2;
+	optional string new_commit = 3;
+	optional string old_commit = 4;
+	string plugin_name = 5;
+	RecklessUpdateStatus status = 6;
 }
 
 message StreamBalanceSnapshotRequest {

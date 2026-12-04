@@ -253,6 +253,9 @@ pub struct UpdateArgs {
     #[arg(long, help = "build plugins in debug mode and keep build files")]
     pub developer: bool,
 
+    #[arg(long, help = "check for updates without installing or restarting")]
+    pub check: bool,
+
     #[arg(value_parser = parse_key_val, help = "plugin config options in key=value format")]
     pub options: Vec<(String, Option<String>)>,
 }
@@ -354,6 +357,10 @@ pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
 
             if get_flag("developer", obj, &mut remaining)? {
                 argv.push("--developer".to_owned());
+            }
+
+            if get_flag("check", obj, &mut remaining)? {
+                argv.push("--check".to_owned());
             }
 
             for key in ["target", "amount_msat", "payer_note"] {
@@ -730,6 +737,9 @@ impl Metadata {
     pub fn requested_commit(&self) -> Option<&str> {
         self.requested_commit.as_deref()
     }
+    pub fn set_requested_commit(&mut self, requested_commit: Option<String>) {
+        self.requested_commit = requested_commit;
+    }
     pub fn installed_commit(&self) -> Option<&str> {
         self.installed_commit.as_deref()
     }
@@ -758,14 +768,37 @@ pub struct InstallResult {
     pub installed_commit: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatus {
+    Updated,
+    Unchanged,
+    UpdateAvailable,
+    Skipped,
+    Failed,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateResult {
+    pub plugin_name: String,
+    pub status: UpdateStatus,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct UpdateResponse {
     id: String,
-    update: Vec<InstallResult>,
+    update: Vec<UpdateResult>,
     log: Vec<String>,
 }
 impl UpdateResponse {
-    pub fn new(result: Vec<InstallResult>, logger: RecklessLogger) -> UpdateResponse {
+    pub fn new(result: Vec<UpdateResult>, logger: RecklessLogger) -> UpdateResponse {
         UpdateResponse {
             id: logger.id,
             update: result,

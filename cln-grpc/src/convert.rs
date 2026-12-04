@@ -5264,8 +5264,11 @@ impl From<responses::RecklessUpdate> for pb::RecklessUpdate {
     fn from(c: responses::RecklessUpdate) -> Self {
         Self {
             enabled: c.enabled, // Rule #2 for type boolean
-            installed_commit: c.installed_commit, // Rule #2 for type string?
+            error: c.error, // Rule #2 for type string?
+            new_commit: c.new_commit, // Rule #2 for type string?
+            old_commit: c.old_commit, // Rule #2 for type string?
             plugin_name: c.plugin_name, // Rule #2 for type string
+            status: c.status as i32,
         }
     }
 }
@@ -7701,6 +7704,7 @@ impl From<requests::RecklessRequest> for pb::RecklessRequest {
     fn from(c: requests::RecklessRequest) -> Self {
         Self {
             amount_msat: c.amount_msat.map(|f| f.into()), // Rule #2 for type msat?
+            check: c.check, // Rule #2 for type boolean?
             command: c.command as i32,
             developer: c.developer, // Rule #2 for type boolean?
             options: c.options.unwrap_or(HashMap::new()), // Rule #2 for type string_map?
@@ -10019,6 +10023,7 @@ impl TryFrom<pb::RecklessRequest> for requests::RecklessRequest {
     fn try_from(c: pb::RecklessRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             amount_msat: c.amount_msat.map(|a| a.into()), // Rule #1 for type msat?
+            check: c.check, // Rule #1 for type boolean?
             command: c.command.try_into().map_err(|e| invalid_argument("command", e))?,
             developer: c.developer, // Rule #1 for type boolean?
             options: Some(c.options), // Rule #1 for type string_map?

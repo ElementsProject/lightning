@@ -501,10 +501,13 @@ def test_tag_install(node_factory):
     assert version == "v2"
     r = node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
     assert r["uninstall"]["plugin_name"] == "testplugpass"
+    v1_hash = subprocess.check_output(
+        ["git", "rev-parse", "v1^{commit}"], cwd=os.environ["REDIR_GITHUB"], text=True
+    ).strip()
     r = node.rpc.call("reckless", ["install", "-v", "testplugpass@v1"])
     assert r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugpass"
-    assert r["install"]["installed_commit"] == "v1"
+    assert r["install"]["installed_commit"] == v1_hash
     # v1 should now be checked out.
     version = node.rpc.gettestplugversion()
     assert version == "v1"
@@ -513,7 +516,7 @@ def test_tag_install(node_factory):
     with open(metadata_file, "r") as md:
         metadata = json.load(md)
     assert metadata["metadata"]["requested_commit"] == "v1"
-    assert metadata["metadata"]["installed_commit"] == "v1"
+    assert metadata["metadata"]["installed_commit"] == v1_hash
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
@@ -669,25 +672,137 @@ def test_reckless_manifest(node_factory):
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
 def test_update(node_factory):
-    "install a plugin from an old tag and update it"
-    node = node_factory.get_node(options={})
+    """Verify update statuses (updated, unchanged, update_available, skipped,
+    failed), commit hashes, --check mode, no-restart on unchanged, and empty
+    list when nothing is installed."""
+    node = node_factory.get_node(
+        options={},
+        broken_log=".*no-such-package-xyz.*|.*command .* failed.*",
+    )
+    git_repo = Path(os.environ["REDIR_GITHUB"])
+    v1_hash = subprocess.check_output(
+        ["git", "rev-parse", "v1^{commit}"], cwd=git_repo, text=True
+    ).strip()
+    v2_hash = subprocess.check_output(
+        ["git", "rev-parse", "v2^{commit}"], cwd=git_repo, text=True
+    ).strip()
+
+    # Updating with nothing installed returns an empty list, not an error.
+    r_empty = node.rpc.call("reckless", ["update", "-v"])
+    assert r_empty["update"] == []
+
     r = node.rpc.call("reckless", ["install", "-v", "testPlugPass@v1"])
     assert r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugpass"
+    assert r["install"]["installed_commit"] == v1_hash
 
     version = node.rpc.gettestplugversion()
     assert version == "v1"
 
-    # testplugpass was pinned during install and a general update call will skip it
-    with pytest.raises(RpcError, match="No updates succeeded"):
-        node.rpc.call("reckless", ["update", "-v"])
+    # testplugpass was pinned during install; a general update skips it cleanly.
+    r_skip = node.rpc.call("reckless", ["update", "-v"])
+    assert len(r_skip["update"]) == 1
+    assert r_skip["update"][0]["plugin_name"] == "testplugpass"
+    assert r_skip["update"][0]["status"] == "skipped"
+    assert r_skip["update"][0]["enabled"] is True
+    assert r_skip["update"][0]["old_commit"] == v1_hash
+    assert "version-pinned" in r_skip["update"][0]["error"]
 
-    # a specific update call for testplugpass should ignore the pinned version and update
+    # --check reports update_available without modifying or restarting the plugin.
+    pid_before_check = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    r_chk = node.rpc.call("reckless", ["update", "--check", "testplugpass"])
+    assert len(r_chk["update"]) == 1
+    assert r_chk["update"][0]["plugin_name"] == "testplugpass"
+    assert r_chk["update"][0]["status"] == "update_available"
+    assert r_chk["update"][0]["old_commit"] == v1_hash
+    assert r_chk["update"][0]["new_commit"] == v2_hash
+    assert node.rpc.gettestplugversion() == "v1"
+    pid_after_check = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    assert pid_before_check == pid_after_check
+
+    # A specific update call for testplugpass ignores the pin and updates.
     r = node.rpc.call("reckless", ["update", "-v", "testplugpass"])
+    assert len(r["update"]) == 1
     assert r["update"][0]["plugin_name"] == "testplugpass"
+    assert r["update"][0]["status"] == "updated"
+    assert r["update"][0]["enabled"] is True
+    assert r["update"][0]["old_commit"] == v1_hash
+    assert r["update"][0]["new_commit"] == v2_hash
 
     version = node.rpc.gettestplugversion()
     assert version == "v2"
+
+    # Updating again when already up to date reports unchanged and does not restart.
+    pid_before_noop = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    r_noop = node.rpc.call("reckless", ["update", "-v", "testplugpass"])
+    assert len(r_noop["update"]) == 1
+    assert r_noop["update"][0]["plugin_name"] == "testplugpass"
+    assert r_noop["update"][0]["status"] == "unchanged"
+    assert r_noop["update"][0]["enabled"] is True
+    assert r_noop["update"][0]["old_commit"] == v2_hash
+    assert r_noop["update"][0]["new_commit"] == v2_hash
+    pid_after_noop = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    assert pid_before_noop == pid_after_noop
+
+    # Installing @master stores the commit hash (not "master"), so updating
+    # @master after a new commit detects and applies the new commit.
+    node.rpc.call("reckless", ["uninstall", "testplugpass"])
+    r_m = node.rpc.call("reckless", ["install", "testplugpass@master"])
+    assert r_m["install"]["installed_commit"] == v2_hash
+
+    # Commit a new change on master in the upstream repo.
+    plug_py = git_repo / "testplugpass" / "testplugpass.py"
+    plug_py.write_text(plug_py.read_text().replace("'v2'", "'v3'"))
+    git_env = os.environ.copy()
+    git_env["HOME"] = str(git_repo.parent)
+    subprocess.check_call(
+        ["git", "add", "testplugpass/testplugpass.py"], cwd=git_repo, env=git_env
+    )
+    subprocess.check_call(
+        ["git", "commit", "-m", "bump to v3"], cwd=git_repo, env=git_env
+    )
+    v3_hash = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=git_repo, text=True
+    ).strip()
+    assert v3_hash != v2_hash
+
+    r_mchk = node.rpc.call(
+        "reckless", {"command": "update", "target": "testplugpass@master", "check": True}
+    )
+    assert r_mchk["update"][0]["status"] == "update_available"
+    assert r_mchk["update"][0]["old_commit"] == v2_hash
+    assert r_mchk["update"][0]["new_commit"] == v3_hash
+
+    r_mupd = node.rpc.call("reckless", ["update", "testplugpass@master"])
+    assert r_mupd["update"][0]["status"] == "updated"
+    assert r_mupd["update"][0]["old_commit"] == v2_hash
+    assert r_mupd["update"][0]["new_commit"] == v3_hash
+    assert node.rpc.gettestplugversion() == "v3"
+
+    # Batch update reports failed plugins alongside skipped/unchanged entries.
+    node.rpc.call("reckless", ["install", "testplugreqopts", "required-opt=foo"])
+    (git_repo / "testplugreqopts" / "requirements.txt").write_text(
+        "no-such-package-xyz==9.9.9\n"
+    )
+    subprocess.check_call(
+        ["git", "add", "testplugreqopts/requirements.txt"], cwd=git_repo, env=git_env
+    )
+    subprocess.check_call(
+        ["git", "commit", "-m", "break reqopts"], cwd=git_repo, env=git_env
+    )
+    r_batch = node.rpc.call("reckless", ["update"])
+    by_name = {entry["plugin_name"]: entry for entry in r_batch["update"]}
+    assert by_name["testplugpass"]["status"] == "skipped"
+    assert by_name["testplugreqopts"]["status"] == "failed"
+    assert by_name["testplugreqopts"]["error"]
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
@@ -704,10 +819,10 @@ def test_update_with_options_is_noop(node_factory):
     config = node.rpc.listconfigs("required-opt")["configs"]
     assert config["required-opt"]["value_str"] == "foo"
 
-    # No newer version exists, but `update` still goes through the
-    # disable -> enable cycle.
+    # No newer version exists; `update` reports unchanged and keeps options intact.
     r = node.rpc.call("reckless", ["update", "-v", "testplugreqopts"])
     assert r["update"][0]["plugin_name"] == "testplugreqopts"
+    assert r["update"][0]["status"] == "unchanged"
     assert r["update"][0]["enabled"], (
         "a no-op update must not disable a plugin that has configured options"
     )
@@ -750,8 +865,9 @@ def test_update_failed_build_preserves_running_plugin(node_factory, tmp_path):
     assert node.rpc.call("local_version") == "v1"
 
     (plug / "requirements.txt").write_text("no-such-package-xyz==9.9.9\n")
-    with pytest.raises(RpcError, match="No updates succeeded"):
+    with pytest.raises(RpcError) as exc_info:
         node.rpc.call("reckless", ["update", "-v", "testpluglocal"])
+    assert exc_info.value.error["code"] == 2106
 
     assert node.rpc.call("local_version") == "v1"
     conf_lines = conf.read_text().splitlines()
@@ -782,8 +898,9 @@ def test_update_failed_build_preserves_running_plugin(node_factory, tmp_path):
         ["git", "commit", "-m", "break requirements"], cwd=git_repo, env=git_env
     )
 
-    with pytest.raises(RpcError, match="No updates succeeded"):
+    with pytest.raises(RpcError) as exc_info:
         node.rpc.call("reckless", ["update", "-v", "testplugpass"])
+    assert exc_info.value.error["code"] == 2106
 
     assert node.rpc.gettestplugversion() == "v1"
     conf_lines = conf.read_text().splitlines()
@@ -848,8 +965,9 @@ def test_update_failed_start_rolls_back(node_factory, tmp_path):
 
     # 1. New version has a syntax error (fails getmanifest before swap).
     (plug / "testplugrollback.py").write_text("def broken(:\n")
-    with pytest.raises(RpcError, match="No updates succeeded"):
+    with pytest.raises(RpcError) as exc_info:
         node.rpc.call("reckless", ["update", "-v", "testplugrollback"])
+    assert exc_info.value.error["code"] == 2107
     assert node.rpc.call("rollback_status") == {"version": "v1", "opt": "hello"}
     conf_lines = conf.read_text().splitlines()
     assert any(
@@ -859,8 +977,9 @@ def test_update_failed_start_rolls_back(node_factory, tmp_path):
 
     # 2. New version passes getmanifest but crashes during init (rolls back after swap).
     (plug / "testplugrollback.py").write_text(plugin_code("v2", fail_init=True))
-    with pytest.raises(RpcError, match="No updates succeeded"):
+    with pytest.raises(RpcError) as exc_info:
         node.rpc.call("reckless", ["update", "-v", "testplugrollback"])
+    assert exc_info.value.error["code"] == 2107
     assert node.rpc.call("rollback_status") == {"version": "v1", "opt": "hello"}
     conf_lines = conf.read_text().splitlines()
     assert any(
@@ -994,13 +1113,16 @@ def test_listinstalled(node_factory):
     r = node.rpc.call("reckless", ["listinstalled", "-v"])
     assert len(r["listinstalled"]) == 0
 
+    v2_hash = subprocess.check_output(
+        ["git", "rev-parse", "v2^{commit}"], cwd=os.environ["REDIR_GITHUB"], text=True
+    ).strip()
     node.rpc.call("reckless", ["install", "-v", "testplugpass@v2"])
 
     r = node.rpc.call("reckless", ["listinstalled", "-v"])
     assert len(r["listinstalled"]) == 1
     assert r["listinstalled"][0]["plugin_name"] == "testplugpass"
     assert r["listinstalled"][0]["requested_commit"] == "v2"
-    assert r["listinstalled"][0]["installed_commit"] == "v2"
+    assert r["listinstalled"][0]["installed_commit"] == v2_hash
     assert (
         r["listinstalled"][0]["original_source"]
         == "https://github.com/lightningd/plugins"
