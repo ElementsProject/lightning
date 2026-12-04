@@ -117,7 +117,7 @@ int main(int argc, char *argv[])
 	/* Minimal invoice */
 	inv = tlv_invoice_new(tmpctx);
 	inv->invreq_metadata = tal_arrz(inv, u8, 16);
-	inv->offer_issuer_id = pubkey_for_letter(inv, 'A');
+	inv->offer_issuer_id = pubkey_for_letter(inv, 'F');
 
 	inv->invreq_amount = tal(inv, u64);
 	*inv->invreq_amount = 1;
