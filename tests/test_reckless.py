@@ -1576,3 +1576,212 @@ def test_structured_error_codes(node_factory, tmp_path):
 
     # 2112 not_installable
     assert_err(["install", "-v", "testplugnoinst"], 2112, "not_installable")
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_options_reuse_override_reset_and_update(node_factory, tmp_path):
+    """enable reuses stored options, lets new values override them (including
+    while running with rollback on failure), --reset-options clears stored
+    options cleanly, and update applies options both on no-op and real updates."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "optrepo"
+    opt_plug = repo / "testplugopt"
+    opt_plug.mkdir(parents=True)
+
+    def opt_plug_code(version: str) -> str:
+        return (
+            "#!/usr/bin/env python3\n"
+            "from pyln.client import Plugin\n"
+            "plugin = Plugin()\n"
+            "@plugin.init()\n"
+            "def init(options, configuration, plugin, **kwargs):\n"
+            "    plugin.opts = {\n"
+            "        k: v for k, v in options.items()\n"
+            "        if k in ('opt-a', 'opt-b', 'opt-flag')\n"
+            "    }\n"
+            "@plugin.method('opt_state')\n"
+            "def opt_state(plugin):\n"
+            f"    return {{'version': '{version}', 'opts': plugin.opts}}\n"
+            "plugin.add_option('opt-a', None, 'string opt')\n"
+            "plugin.add_option('opt-b', None, 'int opt', opt_type='int')\n"
+            "plugin.add_flag_option('opt-flag', 'flag opt')\n"
+            "plugin.run()\n"
+        )
+
+    (opt_plug / "testplugopt.py").write_text(opt_plug_code("v1"))
+    (opt_plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node(options={})
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+
+    # 1. Re-enabling a disabled plugin reuses all stored options, even after a
+    # repeated disable call.
+    r = node.rpc.call(
+        "reckless",
+        [
+            "install",
+            "-v",
+            "testplugreqopts",
+            "required-opt=foo",
+            "int-opt=10",
+            "bool-opt=true",
+            "flag-opt",
+        ],
+    )
+    assert r["install"]["enabled"]
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 10,
+        "bool-opt": True,
+        "flag-opt": None,
+    }
+
+    node.rpc.call("reckless", ["disable", "-v", "testplugreqopts"])
+    node.rpc.call("reckless", ["disable", "-v", "testplugreqopts"])
+
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugreqopts"])
+    assert r["enable"]["plugin_name"] == "testplugreqopts"
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 10,
+        "bool-opt": True,
+        "flag-opt": None,
+    }
+
+    # 2. Re-enabling with a partial override keeps the other stored options.
+    node.rpc.call("reckless", ["disable", "-v", "testplugreqopts"])
+    node.rpc.call("reckless", ["enable", "-v", "testplugreqopts", "int-opt=20"])
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 20,
+        "bool-opt": True,
+        "flag-opt": None,
+    }
+
+    # 3. Changing one option on an already-running plugin works without disable,
+    # avoids restart when unchanged, and rolls back if restart fails.
+    node.rpc.call("reckless", ["enable", "-v", "testplugreqopts", "bool-opt=false"])
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 20,
+        "bool-opt": False,
+        "flag-opt": None,
+    }
+
+    pid_before = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugreqopts/"], text=True
+    ).strip()
+    node.rpc.call("reckless", ["enable", "-v", "testplugreqopts", "bool-opt=false"])
+    pid_after = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugreqopts/"], text=True
+    ).strip()
+    assert pid_before == pid_after
+
+    # Failing --reset-options (missing required-opt) must roll back to running state.
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call("reckless", ["enable", "--reset-options", "testplugreqopts"])
+    assert exc_info.value.error["code"] == 2107
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 20,
+        "bool-opt": False,
+        "flag-opt": None,
+    }
+
+    # 4. update applies options even when already on the latest commit, and does
+    # not restart when options are already identical.
+    r_upd = node.rpc.call("reckless", ["update", "-v", "testplugreqopts", "int-opt=9"])
+    assert r_upd["update"][0]["status"] == "updated"
+    assert node.rpc.get_opts() == {
+        "required-opt": "foo",
+        "int-opt": 9,
+        "bool-opt": False,
+        "flag-opt": None,
+    }
+
+    pid_before = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugreqopts/"], text=True
+    ).strip()
+    r_noop = node.rpc.call("reckless", ["update", "-v", "testplugreqopts", "int-opt=9"])
+    assert r_noop["update"][0]["status"] == "unchanged"
+    pid_after = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugreqopts/"], text=True
+    ).strip()
+    assert pid_before == pid_after
+
+    # Invalid update option combinations fail with invalid_params.
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call(
+            "reckless",
+            {"command": "update", "options": {"int-opt": 5}},
+        )
+    assert exc_info.value.error["code"] == -32602
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call(
+            "reckless",
+            {
+                "command": "update",
+                "target": "testplugreqopts",
+                "check": True,
+                "options": {"int-opt": 5},
+            },
+        )
+    assert exc_info.value.error["code"] == -32602
+
+    # 5. --reset-options enables a plugin with all options unset (both from
+    # disabled and while running) and does not resurrect old options later.
+    r = node.rpc.call(
+        "reckless",
+        ["install", "-v", "testplugopt", "opt-a=hello", "opt-b=42", "opt-flag"],
+    )
+    assert r["install"]["enabled"]
+    assert node.rpc.call("opt_state") == {
+        "version": "v1",
+        "opts": {"opt-a": "hello", "opt-b": 42, "opt-flag": True},
+    }
+
+    node.rpc.call("reckless", ["disable", "-v", "testplugopt"])
+    node.rpc.call("reckless", ["enable", "--reset-options", "testplugopt"])
+    assert node.rpc.call("opt_state") == {"version": "v1", "opts": {}}
+
+    # Disabling and re-enabling again must keep options unset (no resurrection).
+    node.rpc.call("reckless", ["disable", "-v", "testplugopt"])
+    node.rpc.call("reckless", ["enable", "testplugopt"])
+    assert node.rpc.call("opt_state") == {"version": "v1", "opts": {}}
+
+    # Set options while running, then clear all with JSON reset_options=True.
+    node.rpc.call(
+        "reckless",
+        {
+            "command": "enable",
+            "target": "testplugopt",
+            "options": {"opt-a": "world", "opt-b": 7},
+        },
+    )
+    assert node.rpc.call("opt_state") == {
+        "version": "v1",
+        "opts": {"opt-a": "world", "opt-b": 7},
+    }
+
+    # Updating to a new version applies option overrides while keeping others.
+    (opt_plug / "testplugopt.py").write_text(opt_plug_code("v2"))
+    r_v2 = node.rpc.call("reckless", ["update", "testplugopt", "opt-a=upgraded"])
+    assert r_v2["update"][0]["status"] == "updated"
+    assert node.rpc.call("opt_state") == {
+        "version": "v2",
+        "opts": {"opt-a": "upgraded", "opt-b": 7},
+    }
+
+    # Reset all options in place via JSON object form.
+    node.rpc.call(
+        "reckless",
+        {"command": "enable", "target": "testplugopt", "reset_options": True},
+    )
+    assert node.rpc.call("opt_state") == {"version": "v2", "opts": {}}
+    li = node.rpc.call("reckless", ["listinstalled"])
+    by_name = {e["plugin_name"]: e for e in li["listinstalled"]}
+    assert by_name["testplugopt"]["options"] == []

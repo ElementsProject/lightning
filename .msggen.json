@@ -4177,9 +4177,10 @@
             "Reckless.developer": 4,
             "Reckless.options": 5,
             "Reckless.payer_note": 6,
-            "Reckless.subcommand": 7,
-            "Reckless.target": 8,
-            "Reckless.verbose": 9
+            "Reckless.reset_options": 7,
+            "Reckless.subcommand": 8,
+            "Reckless.target": 9,
+            "Reckless.verbose": 10
         },
         "RecklessResponse": {
             "Reckless.disable": 1,
@@ -8121,14 +8122,15 @@
         },
         "RecklessRequest": {
             "1": "optional Amount",
+            "10": "optional bool",
             "2": "optional bool",
             "3": "plain enum",
             "4": "optional bool",
             "5": "plain map<string, string>",
             "6": "optional string",
-            "7": "optional enum",
-            "8": "optional string",
-            "9": "optional bool"
+            "7": "optional bool",
+            "8": "optional enum",
+            "9": "optional string"
         },
         "RecklessResponse": {
             "1": "optional message",
@@ -18122,6 +18124,10 @@
             "deprecated": null
         },
         "Reckless.payer_note": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.reset_options": {
             "added": "v27.03",
             "deprecated": null
         },

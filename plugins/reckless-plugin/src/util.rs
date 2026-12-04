@@ -318,6 +318,52 @@ pub fn parse_options(
     Ok(result)
 }
 
+pub fn format_parsed_options(
+    parsed: &[(String, Option<options::Value>)],
+) -> Result<Vec<(String, Option<String>)>, anyhow::Error> {
+    parsed
+        .iter()
+        .map(|(name, value)| {
+            let value_str = match value {
+                Some(v) => match v {
+                    options::Value::String(s) => Some(s.clone()),
+                    options::Value::Integer(i) => Some(i.to_string()),
+                    options::Value::Boolean(b) => Some(b.to_string()),
+                    _ => return Err(anyhow!("Unsupported value type for option: {value:?}")),
+                },
+                // Flags don't have a value and must have just the option name
+                None => None,
+            };
+            Ok((name.clone(), value_str))
+        })
+        .collect()
+}
+
+pub fn merge_options(
+    base: &[(String, Option<String>)],
+    overrides: &[(String, Option<String>)],
+) -> Vec<(String, Option<String>)> {
+    let override_keys: HashSet<&str> = overrides.iter().map(|(k, _)| k.as_str()).collect();
+    let mut merged: Vec<(String, Option<String>)> = base
+        .iter()
+        .filter(|(k, _)| !override_keys.contains(k.as_str()))
+        .cloned()
+        .collect();
+    merged.extend(overrides.iter().cloned());
+    merged
+}
+
+pub fn options_match(a: &[(String, Option<String>)], b: &[(String, Option<String>)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut a_sorted = a.to_vec();
+    let mut b_sorted = b.to_vec();
+    a_sorted.sort();
+    b_sorted.sort();
+    a_sorted == b_sorted
+}
+
 pub fn repo_path_from_url(url: &Url) -> Result<PathBuf, anyhow::Error> {
     let mut segments = url
         .path_segments()
@@ -1482,26 +1528,16 @@ pub async fn add_plugin_to_config(
 
     let plugin_line = format!("plugin={}", path.display());
 
-    let mut option_lines: Vec<(String, String)> = options
-        .iter()
-        .map(|(name, value)| {
-            let value_str = match value {
-                Some(v) => match v {
-                    options::Value::String(s) => Some(s.clone()),
-                    options::Value::Integer(i) => Some(i.to_string()),
-                    options::Value::Boolean(b) => Some(b.to_string()),
-                    _ => return Err(anyhow!("Unsupported value type for option: {value:?}")),
-                },
-                // Flags don't have a value and must have just the option name in the config file
-                None => None,
-            };
+    let mut option_lines: Vec<(String, String)> = format_parsed_options(&options)?
+        .into_iter()
+        .map(|(name, value_str)| {
             let line = match value_str {
                 Some(v_str) => format!("{name}={v_str}"),
-                None => name.to_owned(),
+                None => name.clone(),
             };
-            Ok((name.clone(), line))
+            (name, line)
         })
-        .collect::<anyhow::Result<_>>()?;
+        .collect();
 
     let mut remove_options: HashSet<_> = manifest
         .options
@@ -1832,6 +1868,17 @@ pub fn active_lines_plugin_options(
     options
 }
 
+pub async fn read_plugin_active_options(
+    plugin: &Plugin<PluginState>,
+    known_options: &[String],
+) -> Result<Vec<(String, Option<String>)>, anyhow::Error> {
+    let active_lines = read_active_config_lines(plugin).await?;
+    Ok(active_lines_plugin_options(&active_lines, known_options)
+        .into_iter()
+        .map(|opt| (opt.name, opt.value))
+        .collect())
+}
+
 async fn include_reckless_config(plugin: Plugin<PluginState>) -> Result<(), anyhow::Error> {
     let rl_conf_path_str = plugin
         .state()
@@ -1877,8 +1924,8 @@ mod tests {
 
     use super::{
         InstalledOption, active_lines_enable_plugin, active_lines_plugin_options,
-        comment_out_plugin_in_config_file, config_file_enables_plugin, purge_config_file,
-        update_config_file,
+        comment_out_plugin_in_config_file, config_file_enables_plugin, merge_options,
+        options_match, purge_config_file, update_config_file,
     };
 
     // when disabling a plugin (e.g. during `reckless update`),
@@ -2155,5 +2202,33 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn merge_options_reuses_and_overrides_including_multi() {
+        let base = vec![
+            ("required-opt".to_owned(), Some("foo".to_owned())),
+            ("int-opt".to_owned(), Some("10".to_owned())),
+            ("flag-opt".to_owned(), None),
+            ("multi-opt".to_owned(), Some("a".to_owned())),
+            ("multi-opt".to_owned(), Some("b".to_owned())),
+        ];
+
+        assert!(options_match(&merge_options(&base, &[]), &base));
+
+        let overrides = vec![
+            ("int-opt".to_owned(), Some("9".to_owned())),
+            ("multi-opt".to_owned(), Some("c".to_owned())),
+        ];
+        let merged = merge_options(&base, &overrides);
+        assert!(options_match(
+            &merged,
+            &[
+                ("required-opt".to_owned(), Some("foo".to_owned())),
+                ("flag-opt".to_owned(), None),
+                ("int-opt".to_owned(), Some("9".to_owned())),
+                ("multi-opt".to_owned(), Some("c".to_owned())),
+            ]
+        ));
     }
 }

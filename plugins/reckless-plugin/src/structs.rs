@@ -256,6 +256,12 @@ pub struct UpdateArgs {
     #[arg(long, help = "check for updates without installing or restarting")]
     pub check: bool,
 
+    #[arg(
+        long,
+        help = "ignore stored options and use only the options provided here"
+    )]
+    pub reset_options: bool,
+
     #[arg(value_parser = parse_key_val, help = "plugin config options in key=value format")]
     pub options: Vec<(String, Option<String>)>,
 }
@@ -264,6 +270,12 @@ pub struct UpdateArgs {
 pub struct EnableArgs {
     #[arg(help = "name of plugin to enable")]
     pub target: String,
+
+    #[arg(
+        long,
+        help = "ignore stored options and use only the options provided here"
+    )]
+    pub reset_options: bool,
 
     #[arg(value_parser = parse_key_val, help = "plugin config options in key=value format")]
     pub options: Vec<(String, Option<String>)>,
@@ -361,6 +373,22 @@ pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
 
             if get_flag("check", obj, &mut remaining)? {
                 argv.push("--check".to_owned());
+            }
+
+            let reset_options = get_flag("reset_options", obj, &mut remaining)?;
+            if reset_options {
+                argv.push("--reset-options".to_owned());
+            }
+
+            let has_target = obj.contains_key("target");
+            let has_options = match obj.get("options") {
+                Some(serde_json::Value::Array(arr)) => !arr.is_empty(),
+                Some(serde_json::Value::Object(map)) => !map.is_empty(),
+                Some(_) => true,
+                None => false,
+            };
+            if (has_options || reset_options) && !has_target {
+                return Err(anyhow!("`options` and `reset_options` require `target`"));
             }
 
             for key in ["target", "amount_msat", "payer_note"] {
@@ -603,6 +631,8 @@ pub struct RecklessPlugin {
     installer: Installer,
     manifest: RecklessManifest,
     known_options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_options: Vec<(String, Option<String>)>,
     #[serde(skip)]
     staged_entry_dir: Option<PathBuf>,
 }
@@ -637,6 +667,7 @@ impl RecklessPlugin {
             installer,
             manifest,
             known_options: Vec::new(),
+            saved_options: Vec::new(),
             staged_entry_dir: None,
         }
     }
@@ -684,6 +715,12 @@ impl RecklessPlugin {
     }
     pub fn set_known_options(&mut self, options: Vec<String>) {
         self.known_options = options;
+    }
+    pub fn saved_options(&self) -> &[(String, Option<String>)] {
+        &self.saved_options
+    }
+    pub fn set_saved_options(&mut self, options: Vec<(String, Option<String>)>) {
+        self.saved_options = options;
     }
     pub fn get_entrypath(&self) -> Result<PathBuf, anyhow::Error> {
         let dir = self.staged_entry_dir.as_deref().unwrap_or(&self.path);
@@ -995,7 +1032,7 @@ mod tests {
 
     use crate::structs::{
         EnableArgs, InstallArgs, RecklessArgs, RecklessCmd, SourceArgs, SourceCmd, TargetArgs,
-        TipArgs, json_to_argv,
+        TipArgs, UpdateArgs, json_to_argv,
     };
 
     #[test]
@@ -1013,6 +1050,7 @@ mod tests {
                 verbose: true,
                 command: RecklessCmd::Enable(EnableArgs {
                     target: "plugin_name".to_owned(),
+                    reset_options: false,
                     options: vec![]
                 })
             }
@@ -1021,6 +1059,7 @@ mod tests {
         let enable_opts = json!({
             "command": "enable",
             "target": "plugin_name",
+            "reset_options": true,
             "options": ["test-option=value"]
         });
         let argv = json_to_argv(&enable_opts).unwrap();
@@ -1031,7 +1070,30 @@ mod tests {
                 verbose: false,
                 command: RecklessCmd::Enable(EnableArgs {
                     target: "plugin_name".to_owned(),
+                    reset_options: true,
                     options: vec![("test-option".to_owned(), Some("value".to_owned()))]
+                })
+            }
+        );
+
+        let update_reset = json!({
+            "command": "update",
+            "target": "plugin_name",
+            "reset_options": true,
+            "options": {"int-opt": 9}
+        });
+        let argv = json_to_argv(&update_reset).unwrap();
+        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        assert_eq!(
+            rl_args,
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Update(UpdateArgs {
+                    target: Some("plugin_name".to_owned()),
+                    developer: false,
+                    check: false,
+                    reset_options: true,
+                    options: vec![("int-opt".to_owned(), Some("9".to_owned()))]
                 })
             }
         );
@@ -1128,6 +1190,25 @@ mod tests {
             "options": 42,
         });
         assert!(json_to_argv(&bad_options).is_err());
+
+        let options_without_target = json!({
+            "command": "update",
+            "options": {"int-opt": 5},
+        });
+        assert!(json_to_argv(&options_without_target).is_err());
+
+        let empty_options_without_target = json!({
+            "command": "listinstalled",
+            "options": {},
+        });
+        assert_eq!(
+            RecklessArgs::try_parse_from(json_to_argv(&empty_options_without_target).unwrap())
+                .unwrap(),
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Listinstalled,
+            }
+        );
     }
 
     #[test]

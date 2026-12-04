@@ -134,8 +134,16 @@ pub async fn handle_install(
             .map(std::borrow::ToOwned::to_owned),
     };
 
-    match enable_plugin(plugin.clone(), rl_plugin, install_args.options, &mut logger).await {
-        Ok(()) => install_result.enabled = true,
+    match enable_plugin(
+        plugin.clone(),
+        rl_plugin,
+        install_args.options,
+        false,
+        &mut logger,
+    )
+    .await
+    {
+        Ok(_) => install_result.enabled = true,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
             let line =

@@ -7709,6 +7709,7 @@ impl From<requests::RecklessRequest> for pb::RecklessRequest {
             developer: c.developer, // Rule #2 for type boolean?
             options: c.options.unwrap_or(HashMap::new()), // Rule #2 for type string_map?
             payer_note: c.payer_note, // Rule #2 for type string?
+            reset_options: c.reset_options, // Rule #2 for type boolean?
             subcommand: c.subcommand.map(|v| v as i32),
             target: c.target, // Rule #2 for type string?
             verbose: c.verbose, // Rule #2 for type boolean?
@@ -10028,6 +10029,7 @@ impl TryFrom<pb::RecklessRequest> for requests::RecklessRequest {
             developer: c.developer, // Rule #1 for type boolean?
             options: Some(c.options), // Rule #1 for type string_map?
             payer_note: c.payer_note, // Rule #1 for type string?
+            reset_options: c.reset_options, // Rule #1 for type boolean?
             subcommand: c.subcommand.map(|v| v.try_into().map_err(|e| invalid_argument("subcommand", e))).transpose()?,
             target: c.target, // Rule #1 for type string?
             verbose: c.verbose, // Rule #1 for type boolean?

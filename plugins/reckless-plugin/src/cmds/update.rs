@@ -12,23 +12,26 @@ use tokio::{fs, process::Command};
 
 use crate::{
     cmds::{
-        enable::{disable_plugin, enable_plugin},
+        enable::{
+            disable_plugin, enable_plugin, resolve_effective_options,
+            update_disabled_plugin_options,
+        },
         list::list_installed,
     },
-    error::{RecklessError, RecklessErrorCode, to_rpc_error},
+    error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     installers::{
         install_custom_plugin, install_go_plugin, install_nodejs_plugin, install_poetry_plugin,
         install_python_plugin, install_rust_plugin, install_uv_legacy_plugin, install_uv_plugin,
         install_uv_shebang_plugin,
     },
     structs::{
-        Installer, PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin, UpdateArgs,
-        UpdateResponse, UpdateResult, UpdateStatus,
+        GetManifestResponse, Installer, PluginState, RecklessLogCommand, RecklessLogger,
+        RecklessPlugin, UpdateArgs, UpdateResponse, UpdateResult, UpdateStatus,
     },
     util::{
         cln_list_plugins, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
-        is_plugin_enabled_in_config, parse_target, read_metadata, run_logged_command,
-        search_sources_detailed, write_metadata,
+        is_plugin_enabled_in_config, parse_target, read_metadata, read_plugin_active_options,
+        run_logged_command, search_sources_detailed, write_metadata,
     },
 };
 
@@ -53,6 +56,7 @@ struct StagedUpdate {
     staged_source_parent: PathBuf,
     staged_entry_dir: PathBuf,
     staged_entry_path: PathBuf,
+    staged_manifest: GetManifestResponse,
     installed_commit: Option<String>,
     requested_commit: Option<String>,
 }
@@ -70,6 +74,21 @@ pub async fn handle_update(
             logger.set_plugin_name(Some(plugin_name));
         }
     }
+
+    let wants_option_change = !install_args.options.is_empty() || install_args.reset_options;
+    if wants_option_change {
+        if !explicit_target {
+            let line = "options and --reset-options require a specific target plugin";
+            logger.log(line, LogLevel::UNUSUAL).await?;
+            return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
+        }
+        if install_args.check {
+            let line = "options and --reset-options cannot be used with --check";
+            logger.log(line, LogLevel::UNUSUAL).await?;
+            return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
+        }
+    }
+
     let mut update_results = Vec::new();
 
     let mut ignore_pinned = false;
@@ -251,9 +270,38 @@ pub async fn handle_update(
                         continue;
                     }
                 }
+                let mut status = UpdateStatus::Unchanged;
+                if !install_args.check && wants_option_change {
+                    let opt_res = if was_enabled {
+                        enable_plugin(
+                            plugin.clone(),
+                            &mut old_rl_plugin,
+                            install_args.options.clone(),
+                            install_args.reset_options,
+                            &mut logger,
+                        )
+                        .await
+                    } else {
+                        update_disabled_plugin_options(
+                            &mut old_rl_plugin,
+                            install_args.options.clone(),
+                            install_args.reset_options,
+                            &mut logger,
+                        )
+                        .await
+                    };
+                    match opt_res {
+                        Ok(true) => status = UpdateStatus::Updated,
+                        Ok(false) => {}
+                        Err(e) => {
+                            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                            return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
+                        }
+                    }
+                }
                 update_results.push(UpdateResult {
                     plugin_name,
-                    status: UpdateStatus::Unchanged,
+                    status,
                     enabled: was_enabled,
                     old_commit,
                     new_commit: Some(commit_hash),
@@ -288,6 +336,8 @@ pub async fn handle_update(
                     new_rl_plugin,
                     staged,
                     was_enabled,
+                    &install_args.options,
+                    install_args.reset_options,
                     &mut logger,
                 )
                 .await
@@ -598,10 +648,11 @@ async fn prepare_staged_update(
     new_rl_plugin.set_staged_entry_dir(None);
 
     match build_res {
-        Ok(staged_entry_path) => Ok(StageOutcome::Staged(StagedUpdate {
+        Ok((staged_entry_path, staged_manifest)) => Ok(StageOutcome::Staged(StagedUpdate {
             staged_source_parent,
             staged_entry_dir,
             staged_entry_path,
+            staged_manifest,
             installed_commit,
             requested_commit,
         })),
@@ -619,7 +670,7 @@ async fn build_staged_update(
     staged_entry_dir: &Path,
     logger: &mut RecklessLogger<'_>,
     developer: bool,
-) -> Result<PathBuf, anyhow::Error> {
+) -> Result<(PathBuf, GetManifestResponse), anyhow::Error> {
     fs::create_dir_all(staged_source_path).await?;
     fs::create_dir_all(staged_entry_dir).await?;
 
@@ -649,18 +700,20 @@ async fn build_staged_update(
 
     // Validate the newly built plugin responds to getmanifest before stopping
     // or touching the currently installed version.
-    get_plugin_manifest(&staged_entry_path, logger).await?;
+    let staged_manifest = get_plugin_manifest(&staged_entry_path, logger).await?;
 
-    Ok(staged_entry_path)
+    Ok((staged_entry_path, staged_manifest))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn activate_staged_update(
     plugin: Plugin<PluginState>,
     old_rl_plugin: &mut RecklessPlugin,
     new_rl_plugin: &mut RecklessPlugin,
     staged: StagedUpdate,
     was_enabled: bool,
+    option_overrides: &[(String, Option<String>)],
+    reset_options: bool,
     logger: &mut RecklessLogger<'_>,
 ) -> Result<bool, anyhow::Error> {
     let plugin_dir = old_rl_plugin.path().clone();
@@ -668,6 +721,44 @@ async fn activate_staged_update(
     let old_entry_filename = old_rl_plugin.manifest().entry_filename()?.to_owned();
     let new_entry_path = new_rl_plugin.get_entrypath()?;
     let new_entry_file = new_rl_plugin.manifest().entry_filename_str()?;
+
+    let new_known_options: Vec<String> = staged
+        .staged_manifest
+        .options
+        .iter()
+        .map(|o| o.name.clone())
+        .collect();
+    new_rl_plugin.set_known_options(new_known_options.clone());
+
+    let precheck_base = if was_enabled {
+        let lookup_names = if old_rl_plugin.known_options().is_empty() {
+            new_known_options.as_slice()
+        } else {
+            old_rl_plugin.known_options()
+        };
+        read_plugin_active_options(&plugin, lookup_names).await?
+    } else {
+        old_rl_plugin.saved_options().to_vec()
+    };
+
+    let disabled_saved_options = match resolve_effective_options(
+        &staged.staged_manifest,
+        new_rl_plugin,
+        &precheck_base,
+        option_overrides,
+        reset_options,
+        was_enabled,
+        logger,
+    )
+    .await
+    {
+        Ok((_, canonical)) => canonical,
+        Err(e) => {
+            remove_dir_if_exists(&staged.staged_entry_dir, logger).await;
+            remove_dir_if_exists(&staged.staged_source_parent, logger).await;
+            return Err(e);
+        }
+    };
 
     let old_options = if was_enabled {
         match disable_plugin(plugin.clone(), old_rl_plugin, logger).await {
@@ -705,11 +796,23 @@ async fn activate_staged_update(
         new_rl_plugin
             .metadata_mut()
             .new_install(staged.installed_commit, staged.requested_commit);
+        if was_enabled {
+            new_rl_plugin.set_saved_options(old_options.clone());
+        } else {
+            new_rl_plugin.set_saved_options(disabled_saved_options);
+        }
         write_metadata(new_rl_plugin).await?;
         metadata_written = true;
 
         if was_enabled {
-            enable_plugin(plugin.clone(), new_rl_plugin, old_options.clone(), logger).await?;
+            enable_plugin(
+                plugin.clone(),
+                new_rl_plugin,
+                option_overrides.to_vec(),
+                reset_options,
+                logger,
+            )
+            .await?;
         }
 
         Ok(())
@@ -783,8 +886,9 @@ async fn activate_staged_update(
             remove_dir_if_exists(&backup_dir, logger).await;
 
             if was_enabled {
-                match enable_plugin(plugin.clone(), old_rl_plugin, old_options, logger).await {
-                    Ok(()) => {
+                match enable_plugin(plugin.clone(), old_rl_plugin, old_options, true, logger).await
+                {
+                    Ok(_) => {
                         let line =
                             format!("Rolled back {} to previous version", old_rl_plugin.name());
                         let _ = logger.log(&line, LogLevel::INFO).await;

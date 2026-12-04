@@ -4879,9 +4879,10 @@ message RecklessRequest {
 	optional bool developer = 4;
 	map<string, string> options = 5;
 	optional string payer_note = 6;
-	optional RecklessSubcommand subcommand = 7;
-	optional string target = 8;
-	optional bool verbose = 9;
+	optional bool reset_options = 7;
+	optional RecklessSubcommand subcommand = 8;
+	optional string target = 9;
+	optional bool verbose = 10;
 }
 
 message RecklessResponse {
