@@ -1133,6 +1133,14 @@ def test_query_short_channel_id(node_factory, bitcoind, chainparams):
     assert msgs[8].startswith('0101')
     assert msgs[9] == '0106{}01'.format(chain_hash)
 
+    # Unknown chain: no gossip, just a reply_short_channel_ids_end with
+    # completeflag = 0.
+    msgs = l4.query_gossip('query_short_channel_ids',
+                           'ff' * 32,
+                           encoded,
+                           filters=['0109', '0107', '0012'])
+    assert msgs == ['0106{}00'.format('ff' * 32)]
+
 
 def test_gossip_addresses(node_factory, bitcoind):
     l1 = node_factory.get_node(options={
