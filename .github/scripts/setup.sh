@@ -11,13 +11,57 @@ sudo cp -a ~/ci-cache/apt/. /var/cache/apt/archives/ 2>/dev/null || true
 # do not use and which transiently returns 403 Forbidden on apt-get update.
 sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
 
-sudo apt-get -o Acquire::Retries=3 update
+APT_OPTS=(
+     -o Acquire::http::Timeout=30
+     -o Acquire::https::Timeout=30
+     -o Acquire::Retries=3
+)
+
+sudo_retry_timeout() {
+     local max_attempts="$1"
+     local timeout_secs="$2"
+     shift 2
+     local attempt=1
+     local rc=0
+     while [ "$attempt" -le "$max_attempts" ]; do
+          if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 "$timeout_secs" "$@"; then
+               return 0
+          else
+               rc=$?
+          fi
+          if [ "$attempt" -eq "$max_attempts" ]; then
+               echo "Command failed after $max_attempts attempts (rc=$rc): $*" >&2
+               return "$rc"
+          fi
+          echo "Attempt $attempt/$max_attempts failed (rc=$rc), retrying in 5s: $*" >&2
+          sleep 5
+          attempt=$((attempt + 1))
+     done
+}
+
+# Download under a hard timeout with retries (idempotent), then unpack offline
+# so a stalled mirror can never leave dpkg interrupted mid-install.
+apt_install() {
+     local wrapper=()
+     if [ "$1" = "--eatmydata" ]; then
+          wrapper=(eatmydata)
+          shift
+     fi
+     sudo_retry_timeout 3 180 apt-get install --no-install-recommends --allow-unauthenticated -yy \
+          --download-only \
+          "${APT_OPTS[@]}" \
+          -o APT::Keep-Downloaded-Packages=true \
+          "$@"
+     sudo env DEBIAN_FRONTEND=noninteractive "${wrapper[@]}" apt-get install --no-install-recommends --allow-unauthenticated -yy \
+          --no-download \
+          -o APT::Keep-Downloaded-Packages=true \
+          "$@"
+}
+
+sudo_retry_timeout 3 120 apt-get "${APT_OPTS[@]}" update
 
 # Install eatmydata, then use it for the rest.
-sudo apt-get install --no-install-recommends --allow-unauthenticated -yy \
-     -o Acquire::Retries=3 \
-     -o APT::Keep-Downloaded-Packages=true \
-     eatmydata
+apt_install eatmydata
 
 # Runtime packages needed to execute prebuilt binaries and integration tests.
 TEST_PKGS=(
@@ -86,10 +130,7 @@ else
      PKGS=("${TEST_PKGS[@]}" "${BUILD_PKGS[@]}")
 fi
 
-sudo eatmydata apt-get install --no-install-recommends --allow-unauthenticated -yy \
-    -o Acquire::Retries=3 \
-    -o APT::Keep-Downloaded-Packages=true \
-    "${PKGS[@]}"
+apt_install --eatmydata "${PKGS[@]}"
 
 echo "tester ALL=(root) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/tester
 sudo chmod 0440 /etc/sudoers.d/tester
@@ -97,7 +138,7 @@ sudo chmod 0440 /etc/sudoers.d/tester
 "$(dirname "$0")"/install-bitcoind.sh ~/ci-cache/
 
 if [ "${TEST_ONLY:-0}" != "1" ]; then
-     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- \
+     curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 -sSf https://sh.rustup.rs | sh -s -- \
           -y --default-toolchain ${RUST_VERSION}
 fi
 
