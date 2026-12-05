@@ -412,7 +412,17 @@ fn request_body_to_rpc_params(
                     message: format!("Use rpc method name as root element: `{}`", rpc_method),
                 })
             })?;
-            serde_json::from_value(json_without_root.to_owned()).unwrap()
+            serde_json::from_value(json_without_root.to_owned()).map_err(|e| {
+                AppError::InternalServerError(RpcError {
+                    code: None,
+                    data: None,
+                    message: format!(
+                        "Could not parse `{}` as XML request, root element must contain child elements or be empty: {}",
+                        String::from_utf8_lossy(&request_bytes),
+                        e
+                    ),
+                })
+            })?
         }
         "form" => serde_qs::from_bytes(&request_bytes).map_err(|e| {
             AppError::InternalServerError(RpcError {
@@ -589,4 +599,52 @@ pub async fn auth_socket_io_middleware(
         params: None,
     };
     verify_rune(&plugin, rune, &checkrune_params).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xml_body_to_params(
+        body: &'static str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, AppError> {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("content-type", "application/xml".parse().unwrap());
+        let mut rpc_params = serde_json::Map::new();
+        request_body_to_rpc_params(
+            &mut rpc_params,
+            &headers,
+            "getinfo",
+            axum::body::Bytes::from_static(body.as_bytes()),
+        )?;
+        Ok(rpc_params)
+    }
+
+    #[test]
+    fn xml_root_with_text_is_rejected() {
+        assert!(matches!(
+            xml_body_to_params("<getinfo>hello</getinfo>"),
+            Err(AppError::InternalServerError(e)) if e.message.contains("expected a map")
+        ));
+    }
+
+    #[test]
+    fn xml_root_with_number_is_rejected() {
+        assert!(matches!(
+            xml_body_to_params("<getinfo>5</getinfo>"),
+            Err(AppError::InternalServerError(e)) if e.message.contains("expected a map")
+        ));
+    }
+
+    #[test]
+    fn xml_root_with_children_is_accepted() {
+        let params = xml_body_to_params("<getinfo><id>x</id></getinfo>").unwrap();
+        assert_eq!(serde_json::Value::Object(params), json!({"id": "x"}));
+    }
+
+    #[test]
+    fn xml_empty_root_is_accepted() {
+        let params = xml_body_to_params("<getinfo/>").unwrap();
+        assert!(params.is_empty());
+    }
 }
