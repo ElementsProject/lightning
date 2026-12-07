@@ -120,7 +120,7 @@ pub async fn handle_update(
         let mut old_rl_plugin = match read_metadata(&plugin_name, &plugin_dir).await {
             Ok(o) => o,
             Err(e) => {
-                logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
                 if explicit_target {
                     return Err(to_rpc_error(e, RecklessErrorCode::NotInstalled, logger));
                 }
@@ -187,7 +187,7 @@ pub async fn handle_update(
             match search_sources_detailed(&plugin, Some(plugin_name.clone()), &mut logger).await {
                 Ok(o) => o,
                 Err(e) => {
-                    logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                    logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
                     if explicit_target {
                         return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
                     }
@@ -400,7 +400,7 @@ pub async fn handle_update(
                         });
                     }
                     Err(e) => {
-                        logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                        logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
                         if explicit_target {
                             return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
                         }
@@ -418,7 +418,7 @@ pub async fn handle_update(
                 }
             }
             Err(e) => {
-                logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
                 if let Some(deps) = &new_rl_plugin.manifest().dependencies {
                     let line = format!(
                         "Make sure you have the following system dependencies installed: {}",

@@ -376,9 +376,14 @@ pub async fn handle_uninstall(
         },
         Err(e) => {
             let line = format!("{plugin_name} NOT uninstalled: {e}");
-            logger.log(&line, LogLevel::BROKEN).await?;
             let kind =
                 extract_reckless_error(&e).map_or(RecklessErrorCode::UninstallFailed, |re| re.kind);
+            let level = if kind == RecklessErrorCode::NotInstalled {
+                LogLevel::UNUSUAL
+            } else {
+                LogLevel::BROKEN
+            };
+            logger.log(&line, level).await?;
             return Err(rpc_error(kind, line, logger));
         }
     };

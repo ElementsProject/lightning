@@ -275,10 +275,7 @@ def test_install(node_factory):
 def test_install_cleanup(node_factory):
     """test failed start which should give a chance to enable with options and"""
     """a failed installation which should cleanup the plugin folder"""
-    n = node_factory.get_node(
-        options={},
-        broken_log=".*uv failed.*|.*sofijowesifjwoiefjow.*|.*unsatisfiable.*|.*could not read metadata for testpluginvaliddeps.*",
-    )
+    n = node_factory.get_node(options={})
     r = n.rpc.call("reckless", ["install", "-v", "testplugreqopts"])
     assert not r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugreqopts"
@@ -686,10 +683,7 @@ def test_update(node_factory):
     """Verify update statuses (updated, unchanged, update_available, skipped,
     failed), commit hashes, --check mode, no-restart on unchanged, and empty
     list when nothing is installed."""
-    node = node_factory.get_node(
-        options={},
-        broken_log=".*no-such-package-xyz.*|.*command .* failed.*",
-    )
+    node = node_factory.get_node(options={})
     git_repo = Path(os.environ["REDIR_GITHUB"])
     v1_hash = subprocess.check_output(
         ["git", "rev-parse", "v1^{commit}"], cwd=git_repo, text=True
@@ -863,10 +857,7 @@ def test_update_failed_build_preserves_running_plugin(node_factory, tmp_path):
     )
     (plug / "requirements.txt").write_text(req_ok)
 
-    node = node_factory.get_node(
-        options={},
-        broken_log=".*no-such-package-xyz.*|.*command .* failed.*",
-    )
+    node = node_factory.get_node(options={})
     conf = Path(node.lightning_dir) / "reckless" / f"{NETWORK}-reckless.conf"
 
     # Local source: install working plugin, break requirements.txt, attempt update.
@@ -962,10 +953,7 @@ def test_update_failed_start_rolls_back(node_factory, tmp_path):
     (plug / "testplugrollback.py").write_text(plugin_code("v1"))
     (plug / "requirements.txt").write_text(req_ok)
 
-    node = node_factory.get_node(
-        options={},
-        broken_log=".*plugin exited before sending getmanifest response.*|.*failed to start.*",
-    )
+    node = node_factory.get_node(options={})
     conf = Path(node.lightning_dir) / "reckless" / f"{NETWORK}-reckless.conf"
     node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
     r = node.rpc.call(
@@ -1533,10 +1521,7 @@ def test_structured_error_codes(node_factory, tmp_path):
     (noinst_plug / "requirements.txt").write_text(req_ok)
     (noinst_plug / "manifest.json").write_text(json.dumps({"installable": False}))
 
-    node = node_factory.get_node(
-        options={},
-        broken_log=".*sofijowesifjwoiefjow.*|.*unsatisfiable.*|.*NOT uninstalled.*",
-    )
+    node = node_factory.get_node(options={})
     node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
 
     def assert_err(args, expected_code, expected_id, expect_log=True):

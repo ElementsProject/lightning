@@ -920,8 +920,8 @@ pub async fn parse_install_target(
                 (plugin_name, None)
             }
             Err(e2) => {
-                logger.log(&e1.to_string(), LogLevel::BROKEN).await?;
-                logger.log(&e2.to_string(), LogLevel::BROKEN).await?;
+                logger.log(&e1.to_string(), LogLevel::UNUSUAL).await?;
+                logger.log(&e2.to_string(), LogLevel::UNUSUAL).await?;
                 return Err(RecklessError::new(
                     RecklessErrorCode::InvalidParams,
                     "neither a valid target or path",
