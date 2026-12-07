@@ -5216,6 +5216,8 @@ impl From<responses::RecklessListavailable> for pb::RecklessListavailable {
             missing_tool: c.missing_tool, // Rule #2 for type string?
             origin: c.origin, // Rule #2 for type string
             plugin_name: c.plugin_name, // Rule #2 for type string
+            // Field: Reckless.listavailable[].tags[]
+            tags: c.tags.into_iter().map(|i| i.into()).collect(), // Rule #3 for type string
             unavailable_reason: c.unavailable_reason, // Rule #2 for type string?
         }
     }

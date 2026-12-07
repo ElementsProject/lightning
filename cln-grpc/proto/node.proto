@@ -4939,6 +4939,7 @@ message RecklessListavailable {
 	bool installed = 6;
 	optional string missing_tool = 7;
 	optional string unavailable_reason = 8;
+	repeated string tags = 9;
 }
 
 message RecklessListavailableManifest {

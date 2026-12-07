@@ -500,6 +500,9 @@ def test_disable_enable(node_factory):
 def test_tag_install(node_factory):
     "install a plugin from a specific commit hash or tag"
     node = node_factory.get_node(options={})
+    avail = node.rpc.call("reckless", ["listavailable", "testplugpass"])
+    assert len(avail["listavailable"]) == 1
+    assert avail["listavailable"][0]["tags"] == ["v2", "v1"]
     r = node.rpc.call("reckless", ["install", "-v", "testPlugPass"])
     assert r["install"]["enabled"]
     assert r["install"]["plugin_name"] == "testplugpass"
@@ -2296,6 +2299,7 @@ def test_listavailable_catalogue_and_source_refresh(node_factory, tmp_path, monk
     assert rust_entry["installable"] is False
     assert rust_entry["missing_tool"] == "cargo"
     assert "cargo" in rust_entry["unavailable_reason"]
+    assert rust_entry["tags"] == []
 
     # Installing the missing-tool plugin still fails cleanly with 2105 missing_build_tool.
     with pytest.raises(RpcError) as exc_info:
@@ -2320,6 +2324,7 @@ def test_listavailable_catalogue_and_source_refresh(node_factory, tmp_path, monk
         assert len(grpc_avail.listavailable) == 1
         g_entry = grpc_avail.listavailable[0]
         assert g_entry.plugin_name == "testplugrust"
+        assert list(g_entry.tags) == []
         assert g_entry.installed is False
         assert g_entry.installable is False
         assert g_entry.missing_tool == "cargo"

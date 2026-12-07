@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use cln_plugin::Plugin;
@@ -16,7 +16,8 @@ use crate::{
     },
     util::{
         active_lines_enable_plugin, active_lines_plugin_options, cln_list_plugin_entries,
-        list_available_plugins, matching_running_plugins, read_active_config_lines, read_metadata,
+        list_available_plugins, list_plugin_tags, matching_running_plugins,
+        read_active_config_lines, read_metadata,
     },
 };
 
@@ -46,18 +47,28 @@ pub async fn handle_list_available(
         }
     };
 
-    let listavailable_results: Vec<ListavailableResult> = discovered
-        .into_iter()
-        .map(|entry| {
-            let installed = installed_names.contains(entry.plugin.name());
-            ListavailableResult::new(
-                entry.plugin,
-                installed,
-                entry.missing_tool,
-                entry.unavailable_reason,
+    let mut tag_cache: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    let mut listavailable_results = Vec::with_capacity(discovered.len());
+    for entry in discovered {
+        let installed = installed_names.contains(entry.plugin.name());
+        let tags = if entry.plugin.is_local_path() {
+            Vec::new()
+        } else {
+            list_plugin_tags(
+                entry.plugin.origin_plugin_path(),
+                entry.plugin.origin_repo_path(),
+                &mut tag_cache,
             )
-        })
-        .collect();
+            .await
+        };
+        listavailable_results.push(ListavailableResult::new(
+            entry.plugin,
+            installed,
+            entry.missing_tool,
+            entry.unavailable_reason,
+            tags,
+        ));
+    }
 
     let response = ListavailableResponse::new(listavailable_results, logger);
 

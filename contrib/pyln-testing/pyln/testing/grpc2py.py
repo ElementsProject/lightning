@@ -3643,6 +3643,7 @@ def reckless_listavailable_manifest2py(m):
 
 def reckless_listavailable2py(m):
     return remove_default({
+        "tags": [m.tags for i in m.tags],  # ArrayField[primitive] in generate_composite
         "installable": m.installable,  # PrimitiveField in generate_composite
         "installed": m.installed,  # PrimitiveField in generate_composite
         "installer": m.installer,  # PrimitiveField in generate_composite

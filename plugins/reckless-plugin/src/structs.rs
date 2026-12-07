@@ -1256,6 +1256,7 @@ pub struct ListavailableResult {
     missing_tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<String>,
+    tags: Vec<String>,
     manifest: RecklessManifest,
 }
 impl ListavailableResult {
@@ -1264,6 +1265,7 @@ impl ListavailableResult {
         installed: bool,
         missing_tool: Option<String>,
         unavailable_reason: Option<String>,
+        tags: Vec<String>,
     ) -> Self {
         let (installable, unavailable_reason) = if missing_tool.is_some() {
             (false, unavailable_reason)
@@ -1285,6 +1287,7 @@ impl ListavailableResult {
             installable,
             missing_tool,
             unavailable_reason,
+            tags,
             manifest: plugin.manifest,
         }
     }

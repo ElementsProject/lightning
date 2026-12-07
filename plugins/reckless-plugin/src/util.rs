@@ -1577,6 +1577,52 @@ fn normalized_contains(haystack: &str, needle: &str) -> bool {
         .contains(&needle.to_ascii_lowercase().replace('-', "_"))
 }
 
+fn enclosing_git_repo(plugin_path: &Path, repo_path: &Path) -> PathBuf {
+    let mut cur = plugin_path;
+    loop {
+        if cur.join(".git").exists() {
+            return cur.to_path_buf();
+        }
+        if cur == repo_path {
+            break;
+        }
+        match cur.parent() {
+            Some(parent) => cur = parent,
+            None => break,
+        }
+    }
+    repo_path.to_path_buf()
+}
+
+pub async fn list_plugin_tags(
+    plugin_path: &Path,
+    repo_path: &Path,
+    cache: &mut HashMap<PathBuf, Vec<String>>,
+) -> Vec<String> {
+    let git_root = enclosing_git_repo(plugin_path, repo_path);
+    if let Some(cached) = cache.get(&git_root) {
+        return cached.clone();
+    }
+
+    let tags = match Command::new("git")
+        .args(["tag", "--sort=-version:refname"])
+        .current_dir(&git_root)
+        .output()
+        .await
+    {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(ToOwned::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    cache.insert(git_root, tags.clone());
+    tags
+}
+
 pub async fn list_available_plugins(
     plugin: &Plugin<PluginState>,
     search_name: Option<String>,

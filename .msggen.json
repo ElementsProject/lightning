@@ -4152,6 +4152,7 @@
             "Reckless.listavailable[].missing_tool": 7,
             "Reckless.listavailable[].origin": 3,
             "Reckless.listavailable[].plugin_name": 4,
+            "Reckless.listavailable[].tags[]": 9,
             "Reckless.listavailable[].unavailable_reason": 8
         },
         "RecklessListavailableManifest": {
@@ -8129,7 +8130,8 @@
             "5": "plain bool",
             "6": "plain bool",
             "7": "optional string",
-            "8": "optional string"
+            "8": "optional string",
+            "9": "repeated string"
         },
         "RecklessListavailableManifest": {
             "1": "repeated string",
@@ -18165,6 +18167,10 @@
             "deprecated": null
         },
         "Reckless.listavailable[].plugin_name": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listavailable[].tags[]": {
             "added": "v27.03",
             "deprecated": null
         },
