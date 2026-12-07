@@ -778,17 +778,11 @@ async fn activate_staged_update(
     let new_entry_path = new_rl_plugin.get_entrypath()?;
     let new_entry_file = new_rl_plugin.manifest().entry_filename_str()?;
 
-    let new_known_options: Vec<String> = staged
-        .staged_manifest
-        .options
-        .iter()
-        .map(|o| o.name.clone())
-        .collect();
-    new_rl_plugin.set_known_options(new_known_options.clone());
+    new_rl_plugin.update_manifest_options(&staged.staged_manifest);
 
     let precheck_base = if was_enabled {
         let lookup_names = if old_rl_plugin.known_options().is_empty() {
-            new_known_options.as_slice()
+            new_rl_plugin.known_options()
         } else {
             old_rl_plugin.known_options()
         };

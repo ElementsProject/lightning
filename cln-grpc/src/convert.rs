@@ -5222,6 +5222,22 @@ impl From<responses::RecklessListavailable> for pb::RecklessListavailable {
 }
 
 #[allow(unused_variables)]
+impl From<responses::RecklessListinstalledAvailableOptions> for pb::RecklessListinstalledAvailableOptions {
+    fn from(c: responses::RecklessListinstalledAvailableOptions) -> Self {
+        Self {
+            default_value: c.default_value, // Rule #2 for type string?
+            deprecated: c.deprecated, // Rule #2 for type boolean
+            description: c.description, // Rule #2 for type string?
+            dynamic: c.dynamic, // Rule #2 for type boolean
+            multi: c.multi, // Rule #2 for type boolean
+            name: c.name, // Rule #2 for type string
+            required: c.required, // Rule #2 for type boolean
+            item_type: c.item_type, // Rule #2 for type string
+        }
+    }
+}
+
+#[allow(unused_variables)]
 impl From<responses::RecklessListinstalledOptions> for pb::RecklessListinstalledOptions {
     fn from(c: responses::RecklessListinstalledOptions) -> Self {
         Self {
@@ -5235,6 +5251,8 @@ impl From<responses::RecklessListinstalledOptions> for pb::RecklessListinstalled
 impl From<responses::RecklessListinstalled> for pb::RecklessListinstalled {
     fn from(c: responses::RecklessListinstalled) -> Self {
         Self {
+            // Field: Reckless.listinstalled[].available_options[]
+            available_options: c.available_options.into_iter().map(|i| i.into()).collect(), // Rule #3 for type RecklessListinstalledAvailableOptions
             enabled: c.enabled, // Rule #2 for type boolean
             installation_date: c.installation_date, // Rule #2 for type string
             installation_time: c.installation_time, // Rule #2 for type u64

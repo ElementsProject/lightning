@@ -3653,6 +3653,19 @@ def reckless_listavailable2py(m):
     })
 
 
+def reckless_listinstalled_available_options2py(m):
+    return remove_default({
+        "default_value": m.default_value,  # PrimitiveField in generate_composite
+        "deprecated": m.deprecated,  # PrimitiveField in generate_composite
+        "description": m.description,  # PrimitiveField in generate_composite
+        "dynamic": m.dynamic,  # PrimitiveField in generate_composite
+        "multi": m.multi,  # PrimitiveField in generate_composite
+        "name": m.name,  # PrimitiveField in generate_composite
+        "required": m.required,  # PrimitiveField in generate_composite
+        "item_type": m.type,  # PrimitiveField in generate_composite
+    })
+
+
 def reckless_listinstalled_options2py(m):
     return remove_default({
         "name": m.name,  # PrimitiveField in generate_composite
@@ -3662,6 +3675,7 @@ def reckless_listinstalled_options2py(m):
 
 def reckless_listinstalled2py(m):
     return remove_default({
+        "available_options": [reckless_listinstalled_available_options2py(i) for i in m.available_options],  # ArrayField[composite] in generate_composite
         "options": [reckless_listinstalled_options2py(i) for i in m.options],  # ArrayField[composite] in generate_composite
         "enabled": m.enabled,  # PrimitiveField in generate_composite
         "installation_date": m.installation_date,  # PrimitiveField in generate_composite

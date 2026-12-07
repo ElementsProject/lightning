@@ -4165,6 +4165,7 @@
             "Reckless.listavailable[].manifest.short_description": 8
         },
         "RecklessListinstalled": {
+            "Reckless.listinstalled[].available_options[]": 12,
             "Reckless.listinstalled[].enabled": 1,
             "Reckless.listinstalled[].installation_date": 2,
             "Reckless.listinstalled[].installation_time": 3,
@@ -4176,6 +4177,16 @@
             "Reckless.listinstalled[].requested_commit": 9,
             "Reckless.listinstalled[].running": 10,
             "Reckless.listinstalled[].short_description": 11
+        },
+        "RecklessListinstalledAvailableOptions": {
+            "Reckless.listinstalled[].available_options[].default_value": 1,
+            "Reckless.listinstalled[].available_options[].deprecated": 2,
+            "Reckless.listinstalled[].available_options[].description": 3,
+            "Reckless.listinstalled[].available_options[].dynamic": 4,
+            "Reckless.listinstalled[].available_options[].multi": 5,
+            "Reckless.listinstalled[].available_options[].name": 6,
+            "Reckless.listinstalled[].available_options[].required": 7,
+            "Reckless.listinstalled[].available_options[].type": 8
         },
         "RecklessListinstalledOptions": {
             "Reckless.listinstalled[].options[].name": 1,
@@ -8134,6 +8145,7 @@
             "1": "plain bool",
             "10": "plain bool",
             "11": "optional string",
+            "12": "repeated message",
             "2": "plain string",
             "3": "plain uint64",
             "4": "optional string",
@@ -8142,6 +8154,16 @@
             "7": "plain string",
             "8": "plain string",
             "9": "optional string"
+        },
+        "RecklessListinstalledAvailableOptions": {
+            "1": "optional string",
+            "2": "plain bool",
+            "3": "optional string",
+            "4": "plain bool",
+            "5": "plain bool",
+            "6": "plain string",
+            "7": "plain bool",
+            "8": "plain string"
         },
         "RecklessListinstalledOptions": {
             "1": "plain string",
@@ -18151,6 +18173,42 @@
             "deprecated": null
         },
         "Reckless.listinstalled[]": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[]": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].default_value": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].deprecated": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].description": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].dynamic": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].multi": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].name": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].required": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listinstalled[].available_options[].type": {
             "added": "v27.03",
             "deprecated": null
         },

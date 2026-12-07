@@ -170,13 +170,7 @@ pub async fn enable_plugin(
         .log(&format!("{plugin_manifest:#?}"), LogLevel::TRACE)
         .await?;
 
-    let option_names: Vec<String> = plugin_manifest
-        .options
-        .iter()
-        .map(|o| o.name.clone())
-        .collect();
-    if rl_plugin.known_options() != option_names.as_slice() {
-        rl_plugin.set_known_options(option_names);
+    if rl_plugin.update_manifest_options(&plugin_manifest) {
         write_metadata(rl_plugin).await?;
     }
 
@@ -360,13 +354,7 @@ pub async fn update_disabled_plugin_options(
 ) -> Result<bool, anyhow::Error> {
     let entry_path = rl_plugin.get_entrypath()?;
     let plugin_manifest = get_plugin_manifest(&entry_path, logger).await?;
-    let option_names: Vec<String> = plugin_manifest
-        .options
-        .iter()
-        .map(|o| o.name.clone())
-        .collect();
-    if rl_plugin.known_options() != option_names.as_slice() {
-        rl_plugin.set_known_options(option_names);
+    if rl_plugin.update_manifest_options(&plugin_manifest) {
         write_metadata(rl_plugin).await?;
     }
 

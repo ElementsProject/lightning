@@ -1136,6 +1136,7 @@ def test_listinstalled(node_factory):
     assert r["listinstalled"][0]["enabled"] is True
     assert r["listinstalled"][0]["running"] is True
     assert r["listinstalled"][0]["options"] == []
+    assert r["listinstalled"][0]["available_options"] == []
     assert not any("old python reckless" in line for line in r["log"])
 
 
@@ -1566,6 +1567,21 @@ def test_structured_error_codes(node_factory, tmp_path):
     assert "my-req-opt" in r["install"]["error"]
     err = assert_err(["enable", "-v", "testplugmanireq"], 2104, "missing_option")
     assert err["data"]["option"] == "my-req-opt"
+    li = {
+        p["plugin_name"]: p
+        for p in node.rpc.call("reckless", ["listinstalled"])["listinstalled"]
+    }
+    assert li["testplugmanireq"]["available_options"] == [
+        {
+            "name": "my-req-opt",
+            "type": "string",
+            "description": "required option",
+            "multi": False,
+            "dynamic": False,
+            "deprecated": False,
+            "required": True,
+        }
+    ]
 
     # 2106 build_failed
     assert_err(["install", "-v", "testpluginvaliddeps"], 2106, "build_failed")

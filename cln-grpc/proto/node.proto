@@ -4964,6 +4964,18 @@ message RecklessListinstalled {
 	optional string requested_commit = 9;
 	bool running = 10;
 	optional string short_description = 11;
+	repeated RecklessListinstalledAvailableOptions available_options = 12;
+}
+
+message RecklessListinstalledAvailableOptions {
+	optional string default_value = 1;
+	bool deprecated = 2;
+	optional string description = 3;
+	bool dynamic = 4;
+	bool multi = 5;
+	string name = 6;
+	bool required = 7;
+	string item_type = 8;
 }
 
 message RecklessListinstalledOptions {

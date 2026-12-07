@@ -725,22 +725,74 @@ pub struct UntypedConfigOption {
     pub name: String,
     #[serde(rename = "type")]
     pub value_type: options::ValueType,
-    // pub default: Option<options::Value>,
-    // pub description: String,
-    // pub deprecated: Option<bool>,
-    // pub dynamic: Option<bool>,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub deprecated: Option<serde_json::Value>,
+    #[serde(default)]
+    pub dynamic: Option<bool>,
+    #[serde(default)]
     pub multi: Option<bool>,
 }
 impl UntypedConfigOption {
-    // pub fn is_dynamic(&self) -> bool {
-    //     self.dynamic.unwrap_or(false)
-    // }
     pub fn is_multi(&self) -> bool {
         self.multi.unwrap_or(false)
     }
-    // pub fn is_deprecated(&self) -> bool {
-    //     self.deprecated.unwrap_or(false)
-    // }
+
+    pub fn to_available_option(&self, required_options: Option<&[String]>) -> AvailableOption {
+        let option_type = match self.value_type {
+            options::ValueType::String => "string",
+            options::ValueType::Integer => "int",
+            options::ValueType::Boolean => "bool",
+            options::ValueType::Flag => "flag",
+        }
+        .to_owned();
+        let default_value = match &self.default {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Bool(b)) => Some(b.to_string()),
+            Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+            Some(other) => Some(other.to_string()),
+        };
+        let description = self.description.clone().filter(|d| !d.is_empty());
+        let deprecated = match &self.deprecated {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::Array(arr)) => !arr.is_empty(),
+            _ => false,
+        };
+        let required = required_options.is_some_and(|req| req.iter().any(|r| r == &self.name));
+        AvailableOption {
+            name: self.name.clone(),
+            option_type,
+            default_value,
+            description,
+            multi: self.is_multi(),
+            dynamic: self.dynamic.unwrap_or(false),
+            deprecated,
+            required,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AvailableOption {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub option_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub multi: bool,
+    #[serde(default)]
+    pub dynamic: bool,
+    #[serde(default)]
+    pub deprecated: bool,
+    #[serde(default)]
+    pub required: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -866,6 +918,8 @@ pub struct RecklessPlugin {
     manifest: RecklessManifest,
     known_options: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    available_options: Vec<AvailableOption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     saved_options: Vec<(String, Option<String>)>,
     #[serde(skip)]
     staged_entry_dir: Option<PathBuf>,
@@ -901,6 +955,7 @@ impl RecklessPlugin {
             installer,
             manifest,
             known_options: Vec::new(),
+            available_options: Vec::new(),
             saved_options: Vec::new(),
             staged_entry_dir: None,
         }
@@ -947,8 +1002,24 @@ impl RecklessPlugin {
     pub fn known_options(&self) -> &[String] {
         &self.known_options
     }
-    pub fn set_known_options(&mut self, options: Vec<String>) {
-        self.known_options = options;
+    pub fn update_manifest_options(&mut self, plugin_manifest: &GetManifestResponse) -> bool {
+        let option_names: Vec<String> = plugin_manifest
+            .options
+            .iter()
+            .map(|o| o.name.clone())
+            .collect();
+        let required_options = self.manifest.required_options.as_deref();
+        let available: Vec<AvailableOption> = plugin_manifest
+            .options
+            .iter()
+            .map(|o| o.to_available_option(required_options))
+            .collect();
+        let changed = self.known_options != option_names || self.available_options != available;
+        if changed {
+            self.known_options = option_names;
+            self.available_options = available;
+        }
+        changed
     }
     pub fn saved_options(&self) -> &[(String, Option<String>)] {
         &self.saved_options
@@ -1254,6 +1325,7 @@ pub struct ListinstalledResult {
     enabled: bool,
     running: bool,
     options: Vec<InstalledOption>,
+    available_options: Vec<AvailableOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     short_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1269,6 +1341,7 @@ impl ListinstalledResult {
     ) -> ListinstalledResult {
         let metadata = rl_plugin.metadata;
         let manifest = rl_plugin.manifest;
+        let available_options = rl_plugin.available_options;
         ListinstalledResult {
             plugin_name,
             installation_date: metadata.installation_date,
@@ -1279,6 +1352,7 @@ impl ListinstalledResult {
             enabled,
             running,
             options,
+            available_options,
             short_description: manifest.short_description,
             long_description: manifest.long_description,
         }
