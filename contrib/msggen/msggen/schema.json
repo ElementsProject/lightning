@@ -34138,7 +34138,7 @@
     "reckless.json": {
       "$schema": "../rpc-schema-draft.json",
       "type": "object",
-      "added": "v22.11",
+      "added": "v24.08",
       "rpc": "reckless",
       "title": "Reckless, a plugin manager",
       "description": [
@@ -34146,7 +34146,7 @@
         "",
         "Plugin repositories, installed plugin directories, metadata, and the reckless config file (`<network>-reckless.conf`) are stored under the directory configured via `--reckless-dir` (default: `<lightning-dir>/reckless`).",
         "",
-        "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`, with `-v`/`--verbose` and `--developer` flags)."
+        "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0 verbose=true developer=true`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`). When passing positional flags starting with `-` (such as `-v`/`--verbose`, `--developer`, `--check`, or `--reset-options`) via `lightning-cli`, place `--` before `reckless` so `lightning-cli` does not interpret the flags itself (e.g. `lightning-cli -- reckless -v install summary --developer`)."
       ],
       "request": {
         "required": [
@@ -34249,28 +34249,28 @@
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (positional flag: `-v` / `--verbose`)."
+              "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (keyword: `verbose=true`; positional flag after `--`: `-v` / `--verbose`)."
             ]
           },
           "developer": {
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (positional flag: `--developer`)."
+              "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (keyword: `developer=true`; positional flag after `--`: `--developer`)."
             ]
           },
           "check": {
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Check whether updates are available without building or restarting plugins when using *command* **update** (positional flag: `--check`)."
+              "Check whether updates are available without building or restarting plugins when using *command* **update** (keyword: `check=true`; positional flag after `--`: `--check`)."
             ]
           },
           "reset_options": {
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Ignore previously stored plugin options when using *command* **enable** or **update**, applying only the *options* supplied in this call (or unsetting all options if none are given; positional flag: `--reset-options`)."
+              "Ignore previously stored plugin options when using *command* **enable** or **update**, applying only the *options* supplied in this call (or unsetting all options if none are given; keyword: `reset_options=true`; positional flag after `--`: `--reset-options`)."
             ]
           }
         }
@@ -34871,7 +34871,7 @@
               "INFO: running command: `git submodule sync --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
               "<snip>",
               "INFO: running command: `git submodule update --init --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
-              "WARNING: could not detect installer for /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins: entryfile not found",
+              "UNUSUAL: could not detect installer for /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins: entryfile not found",
               "INFO: Plugins matching 'summary':",
               "INFO:   summary (https://github.com/lightningd/plugins)",
               "INFO: found summary in source: https://github.com/lightningd/plugins",
@@ -34886,13 +34886,13 @@
               "INFO: running command: `git rev-parse HEAD` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins/summary)",
               "INFO: 002761088174c151237e8a847c50603db20d5abf",
               "INFO: plugin installed: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/summary/summary.py",
-              "WARNING: summary failed to start: plugin exited before sending getmanifest response"
+              "UNUSUAL: summary failed to start: plugin exited before sending getmanifest response"
             ]
           }
         },
         {
           "request": {
-            "id": "example:reckless#1",
+            "id": "example:reckless#2",
             "method": "reckless",
             "params": {
               "command": "tip",
@@ -34911,24 +34911,24 @@
               "successful_parts": 1
             },
             "log": [
-              "WARNING: summary is not installed",
+              "UNUSUAL: summary is not installed",
               "INFO: summary not installed, searching in sources...",
               "INFO: running command: `git remote set-head origin -a` (cwd: /tmp/l1/reckless/lightningd/plugins)",
               "INFO: origin/HEAD set to master",
               "INFO: running command: `git symbolic-ref refs/remotes/origin/HEAD --short` (cwd: /tmp/l1/reckless/lightningd/plugins)",
               "INFO: origin/master",
               "INFO: running command: `git checkout master` (cwd: /tmp/l1/reckless/lightningd/plugins)",
-              "WARNING: Already on 'master'",
+              "UNUSUAL: Already on 'master'",
               "INFO: Your branch is up to date with 'origin/master'.",
               "INFO: running command: `git pull --ff-only` (cwd: /tmp/l1/reckless/lightningd/plugins)",
               "INFO: Already up to date.",
               "INFO: running command: `git submodule sync --recursive` (cwd: /tmp/l1/reckless/lightningd/plugins)",
               "<snip>",
               "INFO: running command: `git submodule update --init --recursive` (cwd: /tmp/l1/reckless/lightningd/plugins)",
-              "WARNING: could not detect installer for /tmp/l1/reckless/lightningd/plugins: entryfile not found",
+              "UNUSUAL: could not detect installer for /tmp/l1/reckless/lightningd/plugins: entryfile not found",
               "INFO: Plugins matching 'summary':",
-              "INFO:   summary (/media/addonssd/dev/plugins/summary)",
-              "INFO: found summary in source: /media/addonssd/dev/plugins/summary",
+              "INFO:   summary (https://github.com/lightningd/plugins)",
+              "INFO: found summary in source: https://github.com/lightningd/plugins",
               "INFO: Sending 1000msat to summary author...",
               "INFO: Successfully sent 1000msat to summary author!"
             ]

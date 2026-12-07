@@ -134,11 +134,11 @@ impl<'a> RecklessLogger<'a> {
                     log::info!("{line}");
                 }
                 LogLevel::UNUSUAL => {
-                    self.log.push(format!("WARNING: {line}"));
+                    self.log.push(format!("UNUSUAL: {line}"));
                     log::warn!("{line}");
                 }
                 LogLevel::BROKEN => {
-                    self.log.push(format!("ERROR: {line}"));
+                    self.log.push(format!("BROKEN: {line}"));
                     log::error!("{line}");
                 }
             }

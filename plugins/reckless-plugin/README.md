@@ -8,7 +8,7 @@ These options can be set in your `lightning.conf` config file or passed directly
 
 ### `reckless-dir=PATH`
 
-Set the directory where `reckless` saves remote git repositories, the plugin installations, a config file, and other metadata. Defaults to your lightning directory (not network directory).
+Set the directory where `reckless` saves remote git repositories, the plugin installations, a config file, and other metadata. Defaults to `<lightning-dir>/reckless` (in your base lightning directory, not the network subdirectory).
 
 ## CLI help
 
@@ -49,7 +49,7 @@ lightning-cli reckless install <name@gitref> [options]
 
 You can just provide the plugin name to install the latest version or specifiy a git reference like a commit hash or git tag to install a specific version.
 
-You can, and sometimes must, pass plugin configuration options here too. They are in the same format as you would write them to the config file: `config-name:config-value`.
+You can, and sometimes must, pass plugin configuration options here too. They are in the same format as you would write them to the config file: `config-name=config-value` (or bare `config-name` for flag options).
 
 This will install dependencies, try to start the plugin, and if successfull, persist the plugin and it's options to a config file. Some plugins are not dynamic and will only start the next time you restart your CLN node.
 

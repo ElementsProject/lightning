@@ -17991,7 +17991,7 @@
             "deprecated": null
         },
         "Reckless": {
-            "added": "v22.11",
+            "added": "v24.08",
             "deprecated": null
         },
         "Reckless.amount_msat": {
@@ -18003,7 +18003,7 @@
             "deprecated": null
         },
         "Reckless.command": {
-            "added": "v22.11",
+            "added": "v24.08",
             "deprecated": null
         },
         "Reckless.developer": {
@@ -18207,7 +18207,7 @@
             "deprecated": null
         },
         "Reckless.log[]": {
-            "added": "v22.11",
+            "added": "v24.08",
             "deprecated": null
         },
         "Reckless.options": {
@@ -18231,7 +18231,7 @@
             "deprecated": null
         },
         "Reckless.target": {
-            "added": "v22.11",
+            "added": "v24.08",
             "deprecated": null
         },
         "Reckless.tip": {

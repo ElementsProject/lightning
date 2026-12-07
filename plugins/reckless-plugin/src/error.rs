@@ -213,7 +213,7 @@ mod tests {
         let rpc_err = to_rpc_error_with_log(
             err,
             RecklessErrorCode::BuildFailed,
-            vec!["ERROR: pip failed".to_owned()],
+            vec!["BROKEN: pip failed".to_owned()],
             None,
         );
         let parsed: Value = serde_json::from_str(&rpc_err.to_string()).unwrap();
@@ -224,7 +224,7 @@ mod tests {
         assert!(parsed["data"].get("id").is_none());
         assert_eq!(
             parsed["data"]["log"],
-            serde_json::json!(["ERROR: pip failed"])
+            serde_json::json!(["BROKEN: pip failed"])
         );
     }
 }
