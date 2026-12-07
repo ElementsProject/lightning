@@ -34,6 +34,7 @@ pub struct PluginState {
     pub reckless_conf: PathBuf,
     pub github_redir: Option<String>,
     pub rpc: Arc<Mutex<ClnRpc>>,
+    pub op_lock: Arc<Mutex<()>>,
 }
 impl PluginState {
     pub fn get_cln_configs(&self) -> Vec<&Path> {

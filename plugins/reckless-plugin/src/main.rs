@@ -171,6 +171,7 @@ async fn main() -> Result<(), anyhow::Error> {
         reckless_conf,
         github_redir,
         rpc: Arc::new(Mutex::new(rpc)),
+        op_lock: Arc::new(Mutex::new(())),
     };
     let plugin = conf_plugin.start(state).await?;
 
@@ -184,6 +185,10 @@ async fn reckless(
     let parsed = structs::parse_reckless_args(&args).map_err(|e| {
         to_rpc_error_with_log(e, RecklessErrorCode::InvalidParams, Vec::new(), None)
     })?;
+
+    // Serialize reckless commands so concurrent callers do not race on shared
+    // source clones, config files, or plugin directories.
+    let _guard = plugin.state().op_lock.lock().await;
 
     match parsed.command {
         RecklessCmd::Install(args) => handle_install(plugin.clone(), args, parsed.verbose).await,
