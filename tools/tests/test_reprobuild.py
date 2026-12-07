@@ -106,7 +106,6 @@ def publish(tmp_path, monkeypatch):
     return types.SimpleNamespace(calls=calls, notes=notes, top=tmp_path)
 
 
-@pytest.mark.xfail(strict=True)
 def test_publish_release_goes_to_github_repo(publish):
     create = next(c for c in publish.calls if c[:3] == ['gh', 'release', 'create'])
     assert create[create.index('--repo') + 1] == GITHUB_REPO

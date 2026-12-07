@@ -1258,7 +1258,7 @@ class Driver:
         # guard was really protecting against, is staleness: that this layout is
         # the one built for *this* release, from *this* commit.  The image's own
         # OCI labels answer that.
-        repo, layoutdir = "docker.io/elementsproject/", out / "docker"
+        docker_repo, layoutdir = "docker.io/elementsproject/", out / "docker"
         images = ["lightningd"] + (["lightningd-vls"] if RELEASE_SHIPS_VLS else [])
         for image in images:
             layout = layoutdir / image
@@ -1277,14 +1277,14 @@ class Driver:
             idx = self.oci_index_digest(layout)
             info(f"publish: pushing {image}:{ver} ({idx}), labels match {mrev[:12]}")
             self.skopeo("copy", "--all", "--preserve-digests",
-                        f"oci:{layout}", f"docker://{repo}{image}:{ver}")
+                        f"oci:{layout}", f"docker://{docker_repo}{image}:{ver}")
             if self.args.latest:
                 if "rc" in ver:
                     die(f"refusing --latest on an rc tag ({ver})")
                 suffix = "-vls" if image == "lightningd-vls" else ""
                 info(f"publish: tagging latest{suffix}")
                 self.skopeo("copy", "--all", "--preserve-digests",
-                            f"oci:{layout}", f"docker://{repo}lightningd:latest{suffix}")
+                            f"oci:{layout}", f"docker://{docker_repo}lightningd:latest{suffix}")
 
         # The tag last: it is the one step that cannot be taken back.
         run("git", "-C", str(self.top), "push", remote, f"refs/tags/{ver}")
