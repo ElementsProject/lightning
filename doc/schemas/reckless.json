@@ -37,11 +37,11 @@
           "- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.",
           "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Pass *check* (`--check`) to check for newer commits without building or restarting plugins. When updating a specific plugin, *options* overrides stored options (or pass *reset_options* / `--reset-options` to clear stored options first) and is applied even if the plugin is already on the target commit. Updates are staged before replacing the running plugin and rolled back on failure.",
           "- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.",
-          "- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.",
+          "- **listavailable**: List plugins available from all configured sources in deterministic order (sorted by plugin name, then origin), keeping entries from multiple sources when names collide. Reads from cached local clones without hitting the network (cloning a remote source only on first access); use `source refresh` to pull updates. If *target* is provided, returns all plugins whose name contains *target* (case-insensitive). Reports whether each plugin is already `installed` and whether it is `installable` on this host (listing `missing_tool` and `unavailable_reason` when a required build tool is missing).",
           "- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.",
           "- **enable**: Start a reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart) and enable it in configuration. If the plugin is already enabled and running with the effective options, this succeeds without restarting it. Previously stored options are reused and overridden by any *options* given here; pass *reset_options* (`--reset-options`) to ignore stored options and start with only the *options* supplied (or none). Passing *options* or *reset_options* for an already-running plugin updates its options in place (restarting dynamic plugins with rollback on failure).",
           "- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk. Succeeds if the plugin is already disabled.",
-          "- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).",
+          "- **source**: Manage plugin sources via *subcommand* (`list`, `add`, `remove`, or `refresh`).",
           "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."
         ]
       },
@@ -51,10 +51,11 @@
         "enum": [
           "add",
           "list",
-          "remove"
+          "remove",
+          "refresh"
         ],
         "description": [
-          "Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, and **remove** removes *target* and its cached clone."
+          "Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, **remove** removes *target* and its cached clone, and **refresh** updates cached remote git sources (all sources if *target* is omitted, or the specific source in *target*)."
         ]
       },
       "target": {
@@ -66,7 +67,7 @@
           "- For **update**: optional plugin name (with optional `@<ref>` git tag, branch, or commit hash); omit to update all unpinned installed plugins.",
           "- For **uninstall**, **enable**, **disable**, **tip**: name of the plugin.",
           "- For **listavailable**: optional plugin name filter.",
-          "- For **source** **add** / **remove**: remote git repository URL or local directory path."
+          "- For **source** **add** / **remove** / **refresh**: remote git repository URL or local directory path (optional for **refresh**)."
         ]
       },
       "options": {
@@ -395,6 +396,30 @@
                 "Lower-case identifier of the installer that will be used (e.g. `python_uv`, `python`, `nodejs`, `rust`, `go`, `custom`)."
               ]
             },
+            "installed": {
+              "type": "boolean",
+              "description": [
+                "Whether a plugin with this name is currently installed through reckless."
+              ]
+            },
+            "installable": {
+              "type": "boolean",
+              "description": [
+                "Whether this plugin can be installed on this host (false if a required build tool is missing or the manifest marks it non-installable)."
+              ]
+            },
+            "missing_tool": {
+              "type": "string",
+              "description": [
+                "Name of the required build tool missing from PATH (e.g. `cargo`, `go`, `npm`, `uv`, `poetry`, `pip`), if applicable."
+              ]
+            },
+            "unavailable_reason": {
+              "type": "string",
+              "description": [
+                "Human-readable reason why the plugin cannot be installed on this host, when *installable* is false."
+              ]
+            },
             "manifest": {
               "type": "object",
               "properties": {
@@ -471,6 +496,8 @@
           "required": [
             "plugin_name",
             "installer",
+            "installed",
+            "installable",
             "manifest",
             "origin"
           ],

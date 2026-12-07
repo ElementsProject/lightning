@@ -27,7 +27,7 @@ use url::Url;
 use which::which;
 
 use crate::{
-    error::{RecklessError, RecklessErrorCode, extract_reckless_error},
+    error::{RecklessError, RecklessErrorCode},
     structs::{
         GetManifestResponse, InstalledOption, Installer, PluginOrigin, PluginState, RecklessLogger,
         RecklessManifest, RecklessPlugin, parse_key_val,
@@ -468,11 +468,18 @@ pub fn repo_path_from_url(url: &Url) -> Result<PathBuf, anyhow::Error> {
 pub async fn init_plugin_repo(
     plugin: &Plugin<PluginState>,
     mut url: Url,
+    refresh: bool,
     logger: &mut RecklessLogger<'_>,
 ) -> Result<PathBuf, anyhow::Error> {
     let repo_path = plugin.state().reckless_dir.join(repo_path_from_url(&url)?);
     let line = format!("initializing repo `{url}` in: `{}`", repo_path.display());
     logger.log(&line, LogLevel::DEBUG).await?;
+
+    if repo_path.exists() && !refresh {
+        let line = format!("using cached local source: `{}`", repo_path.display());
+        logger.log(&line, LogLevel::DEBUG).await?;
+        return Ok(repo_path);
+    }
 
     if let Some(domain) = url.domain() {
         if domain == "github.com" {
@@ -556,18 +563,32 @@ pub struct SourceSearchResult {
     pub missing_tools: HashMap<String, RecklessError>,
 }
 
+#[derive(Debug, Clone)]
+pub struct DetectedInstaller {
+    pub installer: Installer,
+    pub missing_tool: Option<String>,
+    pub unavailable_reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredPlugin {
+    pub plugin: RecklessPlugin,
+    pub missing_tool: Option<String>,
+    pub unavailable_reason: Option<String>,
+}
+
 pub async fn find_plugin_locs(
     reckless_dir: &Path,
     origin: String,
     repo_dir: PathBuf,
     max_depth: usize,
-    missing_tools: &mut HashMap<String, RecklessError>,
     logger: &mut RecklessLogger<'_>,
-) -> Result<HashMap<String, RecklessPlugin>, anyhow::Error> {
+) -> Result<Vec<DiscoveredPlugin>, anyhow::Error> {
     let line = format!("trying to find plugins in: `{}`", repo_dir.display());
     logger.log(&line, LogLevel::DEBUG).await?;
 
-    let mut plugin_locs = HashMap::new();
+    let mut discovered = Vec::new();
+    let mut seen_names = HashSet::new();
 
     let mut queue = VecDeque::new();
     queue.push_back((repo_dir.clone(), 0usize));
@@ -597,37 +618,36 @@ pub async fn find_plugin_locs(
         let detected = match read_reckless_manifest(&path).await {
             Ok(m) => {
                 let mut rl_manifest = m.unwrap_or_default();
-                detect_installer(&path, &mut rl_manifest)
+                detect_installer_info(&path, &mut rl_manifest)
                     .await
-                    .map(|installer| (installer, rl_manifest))
+                    .map(|info| (info, rl_manifest))
             }
             Err(e) => Err(anyhow!("invalid manifest: {e}")),
         };
 
         match detected {
-            Ok((installer, rl_manifest)) => {
-                let plugin_origin = PluginOrigin::new(&origin)?;
-                plugin_locs.insert(
-                    normalize_plugin_name(name),
-                    RecklessPlugin::new(
-                        plugin_origin,
-                        path.clone(),
-                        repo_dir.clone(),
-                        normalize_plugin_name(name),
-                        reckless_dir,
-                        installer,
-                        rl_manifest,
-                    ),
-                );
+            Ok((info, rl_manifest)) => {
+                let norm_name = normalize_plugin_name(name);
+                if seen_names.insert(norm_name.clone()) {
+                    let plugin_origin = PluginOrigin::new(&origin)?;
+                    discovered.push(DiscoveredPlugin {
+                        plugin: RecklessPlugin::new(
+                            plugin_origin,
+                            path.clone(),
+                            repo_dir.clone(),
+                            norm_name,
+                            reckless_dir,
+                            info.installer,
+                            rl_manifest,
+                        ),
+                        missing_tool: info.missing_tool,
+                        unavailable_reason: info.unavailable_reason,
+                    });
+                }
 
                 continue;
             }
             Err(e) => {
-                if let Some(re) = extract_reckless_error(&e) {
-                    if re.kind == RecklessErrorCode::MissingBuildTool {
-                        missing_tools.insert(normalize_plugin_name(name), re.clone());
-                    }
-                }
                 let line = format!("could not detect installer for {}: {e}", path.display());
                 logger.log(&line, LogLevel::UNUSUAL).await?;
             }
@@ -641,6 +661,7 @@ pub async fn find_plugin_locs(
             continue;
         };
 
+        let mut child_paths = Vec::new();
         while let Ok(Some(entry)) = entries.next_entry().await {
             let Ok(file_type) = entry.file_type().await else {
                 continue;
@@ -654,11 +675,15 @@ pub async fn find_plugin_locs(
                 continue;
             }
 
-            queue.push_back((entry.path(), depth + 1));
+            child_paths.push(entry.path());
+        }
+        child_paths.sort();
+        for child_path in child_paths {
+            queue.push_back((child_path, depth + 1));
         }
     }
 
-    Ok(plugin_locs)
+    Ok(discovered)
 }
 
 async fn file_hash(path: &Path) -> Result<Vec<u8>, anyhow::Error> {
@@ -1005,6 +1030,22 @@ pub async fn detect_installer(
     plugin_path: &Path,
     rl_manifest: &mut RecklessManifest,
 ) -> Result<Installer, anyhow::Error> {
+    let info = detect_installer_info(plugin_path, rl_manifest).await?;
+    if let Some(tool) = info.missing_tool {
+        let msg = info
+            .unavailable_reason
+            .unwrap_or_else(|| format!("required build tool `{tool}` not found"));
+        return Err(RecklessError::new(RecklessErrorCode::MissingBuildTool, msg)
+            .with_detail("tool", tool)
+            .into());
+    }
+    Ok(info.installer)
+}
+
+pub async fn detect_installer_info(
+    plugin_path: &Path,
+    rl_manifest: &mut RecklessManifest,
+) -> Result<DetectedInstaller, anyhow::Error> {
     let mut entries = fs::read_dir(plugin_path).await?;
     let mut files = Vec::new();
 
@@ -1022,8 +1063,19 @@ pub async fn detect_installer(
         .to_str()
         .ok_or_else(|| anyhow!("not a valid path"))?;
 
+    let ok_available = |installer: Installer| DetectedInstaller {
+        installer,
+        missing_tool: None,
+        unavailable_reason: None,
+    };
+    let ok_missing = |installer: Installer, tool: &str, reason: &str| DetectedInstaller {
+        installer,
+        missing_tool: Some(tool.to_owned()),
+        unavailable_reason: Some(reason.to_owned()),
+    };
+
     if rl_manifest.install_cmd.as_ref().is_some() && rl_manifest.entrypoint.as_ref().is_some() {
-        return Ok(Installer::Custom);
+        return Ok(ok_available(Installer::Custom));
     }
 
     let entry_file = if let Some(et) = &rl_manifest.entrypoint {
@@ -1041,14 +1093,13 @@ pub async fn detect_installer(
             rl_manifest.entrypoint = Some(PathBuf::from_str(plugin_name)?);
         }
         if which("cargo").is_ok() {
-            return Ok(Installer::Rust);
+            return Ok(ok_available(Installer::Rust));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::Rust,
+            "cargo",
             "rust plugin requires cargo",
-        )
-        .with_detail("tool", "cargo")
-        .into());
+        ));
     }
 
     if has("go.mod").is_some() {
@@ -1056,14 +1107,9 @@ pub async fn detect_installer(
             rl_manifest.entrypoint = Some(PathBuf::from_str(plugin_name)?);
         }
         if which("go").is_ok() {
-            return Ok(Installer::Go);
+            return Ok(ok_available(Installer::Go));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
-            "go plugin requires go",
-        )
-        .with_detail("tool", "go")
-        .into());
+        return Ok(ok_missing(Installer::Go, "go", "go plugin requires go"));
     }
 
     let entry_is_python = entry_file.as_ref().is_some_and(|ef| {
@@ -1077,14 +1123,13 @@ pub async fn detect_installer(
             return Err(anyhow!("node plugin entrypoint not found"));
         }
         if which("npm").is_ok() {
-            return Ok(Installer::Nodejs);
+            return Ok(ok_available(Installer::Nodejs));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::Nodejs,
+            "npm",
             "node plugin requires npm",
-        )
-        .with_detail("tool", "npm")
-        .into());
+        ));
     }
 
     let actual_python_entry =
@@ -1103,65 +1148,60 @@ pub async fn detect_installer(
 
     if has_uv_shebang(plugin_path.join(actual_python_entry)).await? {
         if which("uv").is_ok() {
-            return Ok(Installer::PythonUvShebang);
+            return Ok(ok_available(Installer::PythonUvShebang));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::PythonUvShebang,
+            "uv",
             "python plugin uses uv shebang but uv not found",
-        )
-        .with_detail("tool", "uv")
-        .into());
+        ));
     }
 
     if has("uv.lock").is_some() {
         if which("uv").is_ok() {
-            return Ok(Installer::PythonUv);
+            return Ok(ok_available(Installer::PythonUv));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::PythonUv,
+            "uv",
             "python plugin uses uv but uv not found",
-        )
-        .with_detail("tool", "uv")
-        .into());
+        ));
     }
 
     if has("poetry.lock").is_some() {
         if which("poetry").is_ok() {
-            return Ok(Installer::PoetryVenv);
+            return Ok(ok_available(Installer::PoetryVenv));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::PoetryVenv,
+            "poetry",
             "python plugin uses poetry but poetry not found",
-        )
-        .with_detail("tool", "poetry")
-        .into());
+        ));
     }
 
     if has("pyproject.toml").is_some() {
         if which("pip").is_ok() {
-            return Ok(Installer::PyprojectViaPip);
+            return Ok(ok_available(Installer::PyprojectViaPip));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::PyprojectViaPip,
+            "pip",
             "python pyproject.toml detected but no pip found",
-        )
-        .with_detail("tool", "pip")
-        .into());
+        ));
     }
 
     if has("requirements.txt").is_some() {
         if which("uv").is_ok() {
-            return Ok(Installer::PythonUvLegacy);
+            return Ok(ok_available(Installer::PythonUvLegacy));
         }
         if which("pip").is_ok() {
-            return Ok(Installer::Python);
+            return Ok(ok_available(Installer::Python));
         }
-        return Err(RecklessError::new(
-            RecklessErrorCode::MissingBuildTool,
+        return Ok(ok_missing(
+            Installer::Python,
+            "pip",
             "python requirements.txt detected but no pip found",
-        )
-        .with_detail("tool", "pip")
-        .into());
+        ));
     }
 
     Err(RecklessError::new(
@@ -1473,6 +1513,99 @@ pub async fn cln_stop_plugin(
     }
 }
 
+async fn collect_all_source_plugins(
+    plugin: &Plugin<PluginState>,
+    refresh: bool,
+    logger: &mut RecklessLogger<'_>,
+) -> Result<Vec<DiscoveredPlugin>, anyhow::Error> {
+    let (sources, _source_file) = read_sources_file(plugin).await?;
+    let mut urls: Vec<String> = Vec::new();
+    let mut paths: Vec<PathBuf> = Vec::new();
+
+    for source in sources {
+        match source {
+            PluginOrigin::Url(url) => urls.push(url),
+            PluginOrigin::LocalPath(path) => paths.push(path),
+        }
+    }
+
+    let mut all_discovered = Vec::new();
+
+    for url_str in &urls {
+        let url = Url::from_str(url_str)
+            .map_err(|e| RecklessError::new(RecklessErrorCode::SourceError, e.to_string()))?;
+        let repo_dir = init_plugin_repo(plugin, url.clone(), refresh, logger).await?;
+        all_discovered.extend(
+            find_plugin_locs(
+                &plugin.state().reckless_dir,
+                url.as_str().to_owned(),
+                repo_dir,
+                5,
+                logger,
+            )
+            .await?,
+        );
+    }
+
+    for path in paths {
+        let origin = path
+            .to_str()
+            .ok_or_else(|| anyhow!("non-UTF-8 paths are not supported"))?
+            .to_owned();
+        all_discovered
+            .extend(find_plugin_locs(&plugin.state().reckless_dir, origin, path, 3, logger).await?);
+    }
+
+    Ok(all_discovered)
+}
+
+fn normalized_contains(haystack: &str, needle: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .contains(&needle.to_ascii_lowercase().replace('-', "_"))
+}
+
+pub async fn list_available_plugins(
+    plugin: &Plugin<PluginState>,
+    search_name: Option<String>,
+    logger: &mut RecklessLogger<'_>,
+) -> Result<Vec<DiscoveredPlugin>, anyhow::Error> {
+    let mut discovered = collect_all_source_plugins(plugin, false, logger).await?;
+    discovered.sort_by(|a, b| {
+        a.plugin.name().cmp(b.plugin.name()).then_with(|| {
+            a.plugin
+                .origin()
+                .to_string()
+                .cmp(&b.plugin.origin().to_string())
+        })
+    });
+
+    let Some(search) = search_name else {
+        return Ok(discovered);
+    };
+
+    let matches: Vec<DiscoveredPlugin> = discovered
+        .into_iter()
+        .filter(|entry| normalized_contains(entry.plugin.name(), &search))
+        .collect();
+
+    if matches.is_empty() {
+        logger
+            .log("Search exhausted all sources", LogLevel::INFO)
+            .await?;
+    } else {
+        let header = format!("Plugins matching '{search}':");
+        logger.log(&header, LogLevel::INFO).await?;
+        for entry in &matches {
+            let line = format!("  {} ({})", entry.plugin.name(), entry.plugin.origin());
+            logger.log(&line, LogLevel::INFO).await?;
+        }
+    }
+
+    Ok(matches)
+}
+
 pub async fn search_sources(
     plugin: &Plugin<PluginState>,
     search_name: Option<String>,
@@ -1488,51 +1621,24 @@ pub async fn search_sources_detailed(
     search_name: Option<String>,
     logger: &mut RecklessLogger<'_>,
 ) -> Result<SourceSearchResult, anyhow::Error> {
-    let (sources, _source_file) = read_sources_file(plugin).await?;
+    let discovered = collect_all_source_plugins(plugin, true, logger).await?;
     let mut rl_plugins = HashMap::new();
     let mut missing_tools = HashMap::new();
 
-    let mut urls: Vec<String> = Vec::new();
-    let mut paths: Vec<PathBuf> = Vec::new();
-
-    for source in sources {
-        match source {
-            PluginOrigin::Url(url) => urls.push(url),
-            PluginOrigin::LocalPath(path) => paths.push(path),
+    for entry in discovered {
+        let name = entry.plugin.name().to_owned();
+        if let Some(tool) = entry.missing_tool {
+            let msg = entry
+                .unavailable_reason
+                .unwrap_or_else(|| format!("required build tool `{tool}` not found"));
+            missing_tools.insert(
+                name,
+                RecklessError::new(RecklessErrorCode::MissingBuildTool, msg)
+                    .with_detail("tool", tool),
+            );
+        } else {
+            rl_plugins.insert(name, entry.plugin);
         }
-    }
-
-    for url_str in &urls {
-        let url = Url::from_str(url_str)
-            .map_err(|e| RecklessError::new(RecklessErrorCode::SourceError, e.to_string()))?;
-        let repo_dir = init_plugin_repo(plugin, url.clone(), logger).await?;
-        rl_plugins.extend(
-            find_plugin_locs(
-                &plugin.state().reckless_dir,
-                url.as_str().to_owned(),
-                repo_dir,
-                5,
-                &mut missing_tools,
-                logger,
-            )
-            .await?,
-        );
-    }
-
-    for path in paths {
-        rl_plugins.extend(
-            find_plugin_locs(
-                &plugin.state().reckless_dir,
-                path.to_str()
-                    .ok_or_else(|| anyhow!("non-UTF-8 paths are not supported"))?
-                    .to_owned(),
-                path,
-                3,
-                &mut missing_tools,
-                logger,
-            )
-            .await?,
-        );
     }
 
     let mut exact_matches = HashMap::new();

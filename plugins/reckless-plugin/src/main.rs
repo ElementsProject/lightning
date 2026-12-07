@@ -15,7 +15,9 @@ use crate::{
         enable::{handle_disable, handle_enable},
         install::{handle_install, handle_uninstall},
         list::{handle_list_available, handle_list_installed},
-        source::{handle_source_add, handle_source_list, handle_source_remove},
+        source::{
+            handle_source_add, handle_source_list, handle_source_refresh, handle_source_remove,
+        },
         tip::handle_tip,
         update::handle_update,
     },
@@ -211,6 +213,9 @@ async fn reckless(
             SourceCmd::Add(t) => handle_source_add(plugin.clone(), t.target, parsed.verbose).await,
             SourceCmd::Remove(t) => {
                 handle_source_remove(plugin.clone(), t.target, parsed.verbose).await
+            }
+            SourceCmd::Refresh(t) => {
+                handle_source_refresh(plugin.clone(), t.target, parsed.verbose).await
             }
         },
         RecklessCmd::Update(args) => handle_update(plugin.clone(), args, parsed.verbose).await,

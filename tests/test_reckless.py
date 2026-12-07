@@ -214,10 +214,16 @@ def test_list_partial_match(node_factory):
     """test that partial/substring listavailable returns matches"""
     n = node_factory.get_node(options={})
 
-    # Search for partial name "testplug" - should find all test plugins
+    # Search for partial name "testplug" - should find all test plugins in both result and log
     r = n.rpc.call("reckless", ["listavailable", "-v", "testplug"])
     # Should show the "Plugins matching" header
     assert "INFO: Plugins matching 'testplug':" in r["log"]
+    names = [entry["plugin_name"] for entry in r["listavailable"]]
+    assert names == sorted(names)
+    assert "testplugpass" in names
+    assert "testplugfail" in names
+    assert "testplugpyproj" in names
+    assert "testpluguv" in names
     # Should list multiple plugins (all start with "testplug")
     assert any("testplugpass" in line for line in r["log"])
     assert any("testplugfail" in line for line in r["log"])
@@ -227,12 +233,14 @@ def test_list_partial_match(node_factory):
     # Search for "pass" - should find testplugpass
     r = n.rpc.call("reckless", ["listavailable", "-v", "pass"])
     assert "INFO: Plugins matching 'pass':" in r["log"]
+    assert [entry["plugin_name"] for entry in r["listavailable"]] == ["testplugpass"]
     assert any("testplugpass" in line for line in r["log"])
     # Should not find plugins without "pass" in name
     assert all("testplugfail" not in line for line in r["log"])
 
     # Search for something that doesn't exist
     r = n.rpc.call("reckless", ["listavailable", "-v", "nonexistent"])
+    assert r["listavailable"] == []
     assert "INFO: Search exhausted all sources" in r["log"]
     assert all("nonexistent" not in plugin for plugin in r["log"])
 
@@ -2174,3 +2182,197 @@ def test_install_start_failure_status_and_reason(node_factory, tmp_path):
         "boom: missing native library libfoo" in line for line in r["log"]
     )
     assert all("may require options" not in line for line in r["log"])
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_listavailable_catalogue_and_source_refresh(node_factory, tmp_path, monkeypatch):
+    """listavailable returns a stable sorted catalogue preserving duplicate names
+    across sources, marks installed plugins, returns partial search matches in
+    the result, reads from local cached sources until `source refresh` is
+    called, and lists plugins with missing build tools along with the reason."""
+    # Build a PATH without `cargo` so a Rust plugin in our test source exercises
+    # missing build tool reporting on any machine.
+    filtered_path_dirs = []
+    for idx, entry in enumerate(os.environ.get("PATH", "").split(os.pathsep)):
+        if not entry or not os.path.isdir(entry):
+            continue
+        if os.path.exists(os.path.join(entry, "cargo")):
+            mirror = tmp_path / f"no_cargo_bin_{idx}"
+            mirror.mkdir()
+            for item in os.listdir(entry):
+                if item == "cargo":
+                    continue
+                os.symlink(os.path.join(entry, item), mirror / item)
+            filtered_path_dirs.append(str(mirror))
+        else:
+            filtered_path_dirs.append(entry)
+    monkeypatch.setenv("PATH", os.pathsep.join(filtered_path_dirs))
+
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    # Local source containing a duplicate `testplugpass`, a Rust plugin whose
+    # toolchain (`cargo`) is missing, and a manifest-non-installable plugin.
+    local_src = tmp_path / "localsrc"
+    dup_plug = local_src / "testplugpass"
+    dup_plug.mkdir(parents=True)
+    (dup_plug / "testplugpass.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "plugin.run()\n"
+    )
+    (dup_plug / "requirements.txt").write_text(req_ok)
+
+    rust_plug = local_src / "testplugrust"
+    rust_plug.mkdir(parents=True)
+    (rust_plug / "Cargo.toml").write_text(
+        '[package]\nname = "testplugrust"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+
+    noinst_plug = local_src / "testplugnoinst"
+    noinst_plug.mkdir(parents=True)
+    (noinst_plug / "testplugnoinst.py").write_text("#!/usr/bin/env python3\n")
+    (noinst_plug / "requirements.txt").write_text("")
+    (noinst_plug / "manifest.json").write_text(json.dumps({"installable": False}))
+
+    node = node_factory.get_node()
+    if RUST:
+        wait_for(lambda: node.daemon.is_in_log(r"serving grpc"))
+    node.rpc.call("reckless", ["source", "-v", "add", str(local_src)])
+
+    # 1. Stable deterministic order across repeated calls.
+    r1 = node.rpc.call("reckless", ["listavailable", "-v"])
+    r2 = node.rpc.call("reckless", ["listavailable", "-v"])
+    pairs1 = [(e["plugin_name"], e["origin"]) for e in r1["listavailable"]]
+    pairs2 = [(e["plugin_name"], e["origin"]) for e in r2["listavailable"]]
+    assert pairs1 == pairs2
+    assert pairs1 == sorted(pairs1)
+
+    # Second listavailable call must use cached local copy (no git pull/clone).
+    assert not any("git pull" in line or "git clone" in line for line in r2["log"])
+
+    # 2. Duplicate plugin name across two sources returns both entries.
+    dup_res = node.rpc.call("reckless", ["listavailable", "testplugpass"])
+    origins = [e["origin"] for e in dup_res["listavailable"]]
+    assert len(origins) == 2
+    assert "https://github.com/lightningd/plugins" in origins
+    assert str(local_src) in origins
+    assert all(e["installed"] is False for e in dup_res["listavailable"])
+
+    # 3. `installed` flag flips to True when installed, and back to False after uninstall.
+    # Remove local_src duplicate briefly or install directly; install installs by name.
+    inst = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert inst["install"]["enabled"] is True
+    after_inst = node.rpc.call("reckless", ["listavailable", "testplugpass"])
+    assert len(after_inst["listavailable"]) == 2
+    assert all(e["installed"] is True for e in after_inst["listavailable"])
+    node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+    after_uninst = node.rpc.call("reckless", ["listavailable", "testplugpass"])
+    assert all(e["installed"] is False for e in after_uninst["listavailable"])
+
+    # 4. Partial search returns matches directly in `listavailable`.
+    partial = node.rpc.call("reckless", ["listavailable", "testplugp"])
+    partial_names = {e["plugin_name"] for e in partial["listavailable"]}
+    assert "testplugpass" in partial_names
+    assert "testplugpyproj" in partial_names
+
+    # 5. Missing build tool & manifest installable=false plugins are still listed with reason.
+    rust_res = node.rpc.call("reckless", ["listavailable", "testplugrust"])
+    assert len(rust_res["listavailable"]) == 1
+    rust_entry = rust_res["listavailable"][0]
+    assert rust_entry["plugin_name"] == "testplugrust"
+    assert rust_entry["installer"] == "rust"
+    assert rust_entry["installable"] is False
+    assert rust_entry["missing_tool"] == "cargo"
+    assert "cargo" in rust_entry["unavailable_reason"]
+
+    # Installing the missing-tool plugin still fails cleanly with 2105 missing_build_tool.
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call("reckless", ["install", "testplugrust"])
+    assert exc_info.value.error["code"] == 2105
+    assert exc_info.value.error["data"]["tool"] == "cargo"
+
+    noinst_res = node.rpc.call("reckless", ["listavailable", "testplugnoinst"])
+    assert len(noinst_res["listavailable"]) == 1
+    assert noinst_res["listavailable"][0]["installable"] is False
+    assert "missing_tool" not in noinst_res["listavailable"][0]
+    assert "unavailable_reason" in noinst_res["listavailable"][0]
+
+    # Verify gRPC carries the new listavailable fields too.
+    if RUST:
+        grpc_avail = node.grpc.Reckless(
+            clnpb.RecklessRequest(
+                command=clnpb.RecklessRequest.RecklessCommand.LISTAVAILABLE,
+                target="testplugrust",
+            )
+        )
+        assert len(grpc_avail.listavailable) == 1
+        g_entry = grpc_avail.listavailable[0]
+        assert g_entry.plugin_name == "testplugrust"
+        assert g_entry.installed is False
+        assert g_entry.installable is False
+        assert g_entry.missing_tool == "cargo"
+        assert "cargo" in g_entry.unavailable_reason
+
+    # 6. Local copy vs separate `source refresh`: add a new plugin commit to the
+    #    fake remote git repo; listavailable won't see it until `source refresh`.
+    remote_repo = Path(os.environ["REDIR_GITHUB"])
+    new_plug = remote_repo / "testplugfresh"
+    new_plug.mkdir()
+    (new_plug / "testplugfresh.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "plugin.run()\n"
+    )
+    (new_plug / "requirements.txt").write_text("")
+    subprocess.check_output(["git", "add", "."], cwd=remote_repo, env=my_env)
+    subprocess.check_output(
+        [
+            "git",
+            "-c",
+            "user.name=reckless CI",
+            "-c",
+            "user.email=reckless@example.com",
+            "commit",
+            "-m",
+            "add testplugfresh",
+        ],
+        cwd=remote_repo,
+        env=my_env,
+    )
+
+    before_refresh = node.rpc.call("reckless", ["listavailable", "testplugfresh"])
+    assert before_refresh["listavailable"] == []
+
+    if RUST:
+        grpc_ref = node.grpc.Reckless(
+            clnpb.RecklessRequest(
+                command=clnpb.RecklessRequest.RecklessCommand.SOURCE,
+                subcommand=clnpb.RecklessRequest.RecklessSubcommand.REFRESH,
+            )
+        )
+        assert "https://github.com/lightningd/plugins" in list(grpc_ref.sources)
+    else:
+        ref = node.rpc.call("reckless", ["source", "-v", "refresh"])
+        assert "https://github.com/lightningd/plugins" in ref["sources"]
+
+    after_refresh = node.rpc.call("reckless", ["listavailable", "testplugfresh"])
+    assert [e["plugin_name"] for e in after_refresh["listavailable"]] == [
+        "testplugfresh"
+    ]
+
+    # Targeted refresh for a configured source succeeds; unknown source errors.
+    ref_one = node.rpc.call(
+        "reckless", ["source", "refresh", "https://github.com/lightningd/plugins"]
+    )
+    assert "https://github.com/lightningd/plugins" in ref_one["sources"]
+
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call(
+            "reckless", ["source", "refresh", "https://example.com/no-such-source"]
+        )
+    assert exc_info.value.error["code"] == 2108

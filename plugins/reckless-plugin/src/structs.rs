@@ -313,6 +313,9 @@ pub enum SourceCmd {
     /// Remove a plugin source repository
     #[command(aliases = ["rem", "rm"])]
     Remove(TargetArgs),
+
+    /// Refresh cached remote plugin sources
+    Refresh(ListArgs),
 }
 
 pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
@@ -945,14 +948,41 @@ pub struct ListavailableResult {
     plugin_name: String,
     origin: PluginOrigin,
     installer: Installer,
+    installed: bool,
+    installable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_reason: Option<String>,
     manifest: RecklessManifest,
 }
-impl From<RecklessPlugin> for ListavailableResult {
-    fn from(plugin: RecklessPlugin) -> Self {
+impl ListavailableResult {
+    pub fn new(
+        plugin: RecklessPlugin,
+        installed: bool,
+        missing_tool: Option<String>,
+        unavailable_reason: Option<String>,
+    ) -> Self {
+        let (installable, unavailable_reason) = if missing_tool.is_some() {
+            (false, unavailable_reason)
+        } else if plugin.manifest.installable == Some(false) {
+            (
+                false,
+                unavailable_reason.or_else(|| {
+                    Some("plugin is marked not installable in its manifest".to_owned())
+                }),
+            )
+        } else {
+            (true, None)
+        };
         ListavailableResult {
             plugin_name: plugin.plugin_name,
             origin: plugin.origin,
             installer: plugin.installer,
+            installed,
+            installable,
+            missing_tool,
+            unavailable_reason,
             manifest: plugin.manifest,
         }
     }
@@ -1125,6 +1155,41 @@ mod tests {
                     check: false,
                     reset_options: true,
                     options: vec![("int-opt".to_owned(), Some("9".to_owned()))]
+                })
+            }
+        );
+
+        let src_refresh_all = json!({
+            "command": "source",
+            "subcommand": "refresh"
+        });
+        let argv = json_to_argv(&src_refresh_all).unwrap();
+        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        assert_eq!(
+            rl_args,
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Source(SourceArgs {
+                    subcommand: SourceCmd::Refresh(crate::structs::ListArgs { target: None })
+                })
+            }
+        );
+
+        let src_refresh_one = json!({
+            "command": "source",
+            "subcommand": "refresh",
+            "target": "https://github.com/lightningd/plugins"
+        });
+        let argv = json_to_argv(&src_refresh_one).unwrap();
+        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        assert_eq!(
+            rl_args,
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Source(SourceArgs {
+                    subcommand: SourceCmd::Refresh(crate::structs::ListArgs {
+                        target: Some("https://github.com/lightningd/plugins".to_owned())
+                    })
                 })
             }
         );

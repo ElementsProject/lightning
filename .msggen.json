@@ -656,6 +656,7 @@
         "RecklessSubcommand": {
             "add": 0,
             "list": 1,
+            "refresh": 3,
             "remove": 2
         },
         "RecklessUpdateStatus": {
@@ -4144,10 +4145,14 @@
             "Reckless.install.status": 8
         },
         "RecklessListavailable": {
+            "Reckless.listavailable[].installable": 5,
+            "Reckless.listavailable[].installed": 6,
             "Reckless.listavailable[].installer": 1,
             "Reckless.listavailable[].manifest": 2,
+            "Reckless.listavailable[].missing_tool": 7,
             "Reckless.listavailable[].origin": 3,
-            "Reckless.listavailable[].plugin_name": 4
+            "Reckless.listavailable[].plugin_name": 4,
+            "Reckless.listavailable[].unavailable_reason": 8
         },
         "RecklessListavailableManifest": {
             "Reckless.listavailable[].manifest.dependencies[]": 1,
@@ -8109,7 +8114,11 @@
             "1": "plain string",
             "2": "plain message",
             "3": "plain string",
-            "4": "plain string"
+            "4": "plain string",
+            "5": "plain bool",
+            "6": "plain bool",
+            "7": "optional string",
+            "8": "optional string"
         },
         "RecklessListavailableManifest": {
             "1": "repeated string",
@@ -18077,6 +18086,14 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.listavailable[].installable": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listavailable[].installed": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.listavailable[].installer": {
             "added": "v27.03",
             "deprecated": null
@@ -18117,11 +18134,19 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.listavailable[].missing_tool": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.listavailable[].origin": {
             "added": "v27.03",
             "deprecated": null
         },
         "Reckless.listavailable[].plugin_name": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.listavailable[].unavailable_reason": {
             "added": "v27.03",
             "deprecated": null
         },

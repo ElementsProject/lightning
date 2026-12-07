@@ -5209,10 +5209,14 @@ impl From<responses::RecklessListavailableManifest> for pb::RecklessListavailabl
 impl From<responses::RecklessListavailable> for pb::RecklessListavailable {
     fn from(c: responses::RecklessListavailable) -> Self {
         Self {
+            installable: c.installable, // Rule #2 for type boolean
+            installed: c.installed, // Rule #2 for type boolean
             installer: c.installer, // Rule #2 for type string
             manifest: Some(c.manifest.into()),
+            missing_tool: c.missing_tool, // Rule #2 for type string?
             origin: c.origin, // Rule #2 for type string
             plugin_name: c.plugin_name, // Rule #2 for type string
+            unavailable_reason: c.unavailable_reason, // Rule #2 for type string?
         }
     }
 }

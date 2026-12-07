@@ -3643,9 +3643,13 @@ def reckless_listavailable_manifest2py(m):
 
 def reckless_listavailable2py(m):
     return remove_default({
+        "installable": m.installable,  # PrimitiveField in generate_composite
+        "installed": m.installed,  # PrimitiveField in generate_composite
         "installer": m.installer,  # PrimitiveField in generate_composite
+        "missing_tool": m.missing_tool,  # PrimitiveField in generate_composite
         "origin": m.origin,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "unavailable_reason": m.unavailable_reason,  # PrimitiveField in generate_composite
     })
 
 

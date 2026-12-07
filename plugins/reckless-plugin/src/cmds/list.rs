@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use cln_plugin::Plugin;
 use cln_rpc::notifications::LogLevel;
@@ -13,7 +16,7 @@ use crate::{
     },
     util::{
         active_lines_enable_plugin, active_lines_plugin_options, cln_list_plugin_entries,
-        matching_running_plugins, read_active_config_lines, read_metadata, search_sources,
+        list_available_plugins, matching_running_plugins, read_active_config_lines, read_metadata,
     },
 };
 
@@ -26,9 +29,8 @@ pub async fn handle_list_available(
     if let Some(ref target_name) = target {
         logger.set_plugin_name(Some(target_name.clone()));
     }
-    let mut listavailable_results = Vec::new();
 
-    let reckless_plugins = match search_sources(&plugin, target, &mut logger).await {
+    let discovered = match list_available_plugins(&plugin, target, &mut logger).await {
         Ok(o) => o,
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
@@ -36,9 +38,26 @@ pub async fn handle_list_available(
         }
     };
 
-    for (_plugin_name, plugin) in reckless_plugins {
-        listavailable_results.push(ListavailableResult::from(plugin));
-    }
+    let installed_names: HashSet<String> = match list_installed(plugin.clone()).await {
+        Ok(map) => map.into_keys().collect(),
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
+        }
+    };
+
+    let listavailable_results: Vec<ListavailableResult> = discovered
+        .into_iter()
+        .map(|entry| {
+            let installed = installed_names.contains(entry.plugin.name());
+            ListavailableResult::new(
+                entry.plugin,
+                installed,
+                entry.missing_tool,
+                entry.unavailable_reason,
+            )
+        })
+        .collect();
 
     let response = ListavailableResponse::new(listavailable_results, logger);
 

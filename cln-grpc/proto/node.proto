@@ -4872,6 +4872,7 @@ message RecklessRequest {
 		ADD = 0;
 		LIST = 1;
 		REMOVE = 2;
+		REFRESH = 3;
 	}
 	optional Amount amount_msat = 1;
 	optional bool check = 2;
@@ -4934,6 +4935,10 @@ message RecklessListavailable {
 	RecklessListavailableManifest manifest = 2;
 	string origin = 3;
 	string plugin_name = 4;
+	bool installable = 5;
+	bool installed = 6;
+	optional string missing_tool = 7;
+	optional string unavailable_reason = 8;
 }
 
 message RecklessListavailableManifest {

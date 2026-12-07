@@ -90,7 +90,7 @@ pub async fn handle_source_add(
                 ));
             }
         };
-        if let Err(e) = init_plugin_repo(&plugin, url, &mut logger).await {
+        if let Err(e) = init_plugin_repo(&plugin, url, true, &mut logger).await {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
             return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
         }
@@ -194,6 +194,77 @@ pub async fn handle_source_remove(
     logger
         .log(&format!("removed source {del_source}"), LogLevel::INFO)
         .await?;
+
+    let response = SourcesResponse::new(sources, logger);
+
+    Ok(json!(response))
+}
+
+pub async fn handle_source_refresh(
+    plugin: Plugin<PluginState>,
+    target: Option<String>,
+    verbose: bool,
+) -> Result<serde_json::Value, anyhow::Error> {
+    let mut logger = RecklessLogger::new(&plugin, RecklessLogCommand::Source, verbose);
+
+    let (sources, _source_file) = match read_sources_file(&plugin).await {
+        Ok(res) => res,
+        Err(e) => {
+            logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+        }
+    };
+
+    let targets: Vec<PluginOrigin> = if let Some(target_str) = target {
+        let requested = match PluginOrigin::new(&target_str) {
+            Ok(s) => s,
+            Err(e) => {
+                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+            }
+        };
+        let Some(matched) = sources.iter().find(|s| *s == &requested) else {
+            let line = format!("source {target_str} not found");
+            logger.log(&line, LogLevel::UNUSUAL).await?;
+            return Err(rpc_error(RecklessErrorCode::SourceError, line, logger));
+        };
+        vec![matched.clone()]
+    } else {
+        sources.clone()
+    };
+
+    for source in &targets {
+        match source {
+            PluginOrigin::Url(url_str) => {
+                let url = match Url::from_str(url_str) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                        return Err(to_rpc_error(
+                            anyhow!(e),
+                            RecklessErrorCode::SourceError,
+                            logger,
+                        ));
+                    }
+                };
+                if let Err(e) = init_plugin_repo(&plugin, url, true, &mut logger).await {
+                    logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                    return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+                }
+                logger
+                    .log(&format!("refreshed source {source}"), LogLevel::INFO)
+                    .await?;
+            }
+            PluginOrigin::LocalPath(_) => {
+                logger
+                    .log(
+                        &format!("local source {source} does not require refreshing"),
+                        LogLevel::DEBUG,
+                    )
+                    .await?;
+            }
+        }
+    }
 
     let response = SourcesResponse::new(sources, logger);
 
