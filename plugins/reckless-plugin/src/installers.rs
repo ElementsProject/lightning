@@ -72,6 +72,7 @@ pub async fn install_custom_plugin(
 pub async fn install_nodejs_plugin(
     rl_plugin: &RecklessPlugin,
     logger: &mut RecklessLogger<'_>,
+    developer: bool,
 ) -> Result<PathBuf, anyhow::Error> {
     let line = "using installer nodejs";
     logger.log(line, LogLevel::INFO).await?;
@@ -80,9 +81,11 @@ pub async fn install_nodejs_plugin(
     logger.log(line, LogLevel::INFO).await?;
 
     let mut npm_install = Command::new("npm");
-    npm_install
-        .arg("install")
-        .current_dir(rl_plugin.source_path());
+    npm_install.arg("install");
+    if !developer {
+        npm_install.arg("--omit=dev");
+    }
+    npm_install.current_dir(rl_plugin.source_path());
     run_logged_command(npm_install, logger).await?;
 
     let line = "dependencies installed successfully";
@@ -326,6 +329,7 @@ async fn find_go_main_packages(root: PathBuf) -> Result<Vec<PathBuf>, anyhow::Er
 pub async fn install_poetry_plugin(
     rl_plugin: &RecklessPlugin,
     logger: &mut RecklessLogger<'_>,
+    developer: bool,
 ) -> Result<PathBuf, anyhow::Error> {
     let line = "using installer poetryvenv";
     logger.log(line, LogLevel::INFO).await?;
@@ -354,7 +358,11 @@ pub async fn install_poetry_plugin(
     command
         .arg("install")
         .arg("--no-root")
-        .arg("--no-interaction")
+        .arg("--no-interaction");
+    if !developer {
+        command.args(["--only", "main"]);
+    }
+    command
         .current_dir(rl_plugin.source_path())
         .env_clear()
         .envs(&env);
@@ -380,12 +388,17 @@ pub async fn install_poetry_plugin(
 pub async fn install_uv_plugin(
     rl_plugin: &RecklessPlugin,
     logger: &mut RecklessLogger<'_>,
+    developer: bool,
 ) -> Result<PathBuf, anyhow::Error> {
     let line = "using installer pythonuv";
     logger.log(line, LogLevel::INFO).await?;
 
     let mut command = Command::new("uv");
-    command.arg("sync").current_dir(rl_plugin.source_path());
+    command.arg("sync");
+    if !developer {
+        command.arg("--no-dev");
+    }
+    command.current_dir(rl_plugin.source_path());
     run_logged_command(command, logger).await?;
 
     let line = "dependencies installed successfully";

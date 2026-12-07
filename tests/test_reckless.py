@@ -296,6 +296,7 @@ def test_poetry_install(node_factory):
     """test search, git clone, and installation to folder."""
     n = node_factory.get_node(options={})
     r = n.rpc.call("reckless", ["install", "-v", "testplugpyproj"])
+    assert any("poetry install --no-root --no-interaction --only main" in line for line in r["log"])
     assert any("dependencies installed successfully" in line for line in r["log"])
     assert any("plugin installed:" in line for line in r["log"])
     # time.sleep(120)
@@ -393,7 +394,12 @@ def test_nodejs_plugin_without_shebang(node_factory, tmp_path):
     n = node_factory.get_node(options={})
     n.rpc.call("reckless", ["source", "-v", "add", str(repo)])
     r = n.rpc.call("reckless", ["install", "-v", "testplugjs"])
+    assert any("npm install --omit=dev" in line for line in r["log"])
     assert any("testplugjs enabled" in line for line in r["log"])
+    n.rpc.call("reckless", ["uninstall", "testplugjs"])
+    r_dev = n.rpc.call("reckless", {"command": "install", "target": "testplugjs", "developer": True})
+    assert any("running command: `npm install`" in line for line in r_dev["log"])
+    assert not any("--omit=dev" in line for line in r_dev["log"])
 
 
 def test_python_plugin_quoted_paths(node_factory, tmp_path):
@@ -649,6 +655,7 @@ def test_reckless_uv_install(node_factory):
     assert version == "v1"
 
     assert any("using installer pythonuv" in line for line in r["log"])
+    assert any("uv sync --no-dev" in line for line in r["log"])
 
 
 @unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")

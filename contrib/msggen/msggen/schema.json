@@ -34256,7 +34256,7 @@
             "type": "boolean",
             "added": "v27.03",
             "description": [
-              "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (keyword: `developer=true`; positional flag after `--`: `--developer`)."
+              "Build plugins in debug mode, keep intermediate build files, and include development dependencies where applicable when using **install** or **update** (keyword: `developer=true`; positional flag after `--`: `--developer`)."
             ]
           },
           "check": {

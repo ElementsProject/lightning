@@ -239,7 +239,10 @@ pub struct InstallArgs {
     #[arg(help = "name of plugin to install")]
     pub target: String,
 
-    #[arg(long, help = "build plugins in debug mode and keep build files")]
+    #[arg(
+        long,
+        help = "build plugins in debug mode, keep build files, and include dev dependencies"
+    )]
     pub developer: bool,
 
     #[arg(value_parser = parse_key_val, help = "plugin config options in key=value format")]
@@ -251,7 +254,10 @@ pub struct UpdateArgs {
     #[arg(help = "name of plugin to update, leave empty to update all installed plugins")]
     pub target: Option<String>,
 
-    #[arg(long, help = "build plugins in debug mode and keep build files")]
+    #[arg(
+        long,
+        help = "build plugins in debug mode, keep build files, and include dev dependencies"
+    )]
     pub developer: bool,
 
     #[arg(long, help = "check for updates without installing or restarting")]

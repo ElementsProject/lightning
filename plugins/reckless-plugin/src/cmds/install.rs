@@ -283,14 +283,14 @@ async fn install(
     .await?;
 
     let entrypoint = match rl_plugin.installer() {
-        Installer::PythonUv => install_uv_plugin(rl_plugin, logger).await?,
+        Installer::PythonUv => install_uv_plugin(rl_plugin, logger, developer).await?,
         Installer::PythonUvShebang => install_uv_shebang_plugin(rl_plugin, logger).await?,
         Installer::PythonUvLegacy => install_uv_legacy_plugin(rl_plugin, logger).await?,
-        Installer::PoetryVenv => install_poetry_plugin(rl_plugin, logger).await?,
+        Installer::PoetryVenv => install_poetry_plugin(rl_plugin, logger, developer).await?,
         Installer::PyprojectViaPip | Installer::Python => {
             install_python_plugin(rl_plugin, logger).await?
         }
-        Installer::Nodejs => install_nodejs_plugin(rl_plugin, logger).await?,
+        Installer::Nodejs => install_nodejs_plugin(rl_plugin, logger, developer).await?,
         Installer::Rust => install_rust_plugin(rl_plugin, logger, developer).await?,
         Installer::Go => install_go_plugin(rl_plugin, logger).await?,
         Installer::Custom => install_custom_plugin(rl_plugin, logger).await?,
