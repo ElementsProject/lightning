@@ -127,6 +127,7 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
  - cln-plugin: fix missed-wakeup deadlock in `Plugin::join()` and make `Plugin::shutdown()` cleanly stop the driver loop after draining queued outgoing messages. ([#9757])
  - clnrest: `clnrest-host` now accepts IPv6 addresses (with or without brackets), and the generated certificate includes the address. ([#9799])
  - connectd: fix peer read stall and repeated disconnects after dropping oversized gossip or overflowing the gossipd queue. ([#9800])
+ - bip353: `fetchbip353` no longer fails with "DNSSEC signatures were invalid" for domains in the middle of a DNSSEC key rollover. ([#9811])
 
 ### EXPERIMENTAL
 
@@ -208,6 +209,7 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
 [#9785]: https://github.com/ElementsProject/lightning/pull/9785
 [#9799]: https://github.com/ElementsProject/lightning/pull/9799
 [#9800]: https://github.com/ElementsProject/lightning/pull/9800
+[#9811]: https://github.com/ElementsProject/lightning/pull/9811
 [26.12rc4]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc4
 
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
