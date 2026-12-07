@@ -3602,12 +3602,16 @@ def graceful2py(m):
 def reckless_disable2py(m):
     return remove_default({
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite
+        "running": m.running,  # PrimitiveField in generate_composite
     })
 
 
 def reckless_enable2py(m):
     return remove_default({
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite
+        "running": m.running,  # PrimitiveField in generate_composite
     })
 
 
@@ -3616,6 +3620,8 @@ def reckless_install2py(m):
         "enabled": m.enabled,  # PrimitiveField in generate_composite
         "installed_commit": m.installed_commit,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite
+        "running": m.running,  # PrimitiveField in generate_composite
     })
 
 
@@ -3676,6 +3682,7 @@ def reckless_tip2py(m):
 def reckless_uninstall2py(m):
     return remove_default({
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite
     })
 
 
@@ -3687,6 +3694,8 @@ def reckless_update2py(m):
         "new_commit": m.new_commit,  # PrimitiveField in generate_composite
         "old_commit": m.old_commit,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
+        "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite
+        "running": m.running,  # PrimitiveField in generate_composite
     })
 
 

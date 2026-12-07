@@ -13821,11 +13821,15 @@ pub mod responses {
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessDisable {
 	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessEnable {
 	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
@@ -13834,6 +13838,8 @@ pub mod responses {
 	    pub installed_commit: Option<String>,
 	    pub enabled: bool,
 	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
@@ -13848,6 +13854,7 @@ pub mod responses {
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessUninstall {
 	    pub plugin_name: String,
+	    pub requires_restart: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
@@ -13957,6 +13964,8 @@ pub mod responses {
 	    pub status: RecklessUpdateStatus,
 	    pub enabled: bool,
 	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]

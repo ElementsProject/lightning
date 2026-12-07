@@ -801,6 +801,8 @@ impl InstallResponse {
 pub struct InstallResult {
     pub plugin_name: String,
     pub enabled: bool,
+    pub running: bool,
+    pub requires_restart: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed_commit: Option<String>,
 }
@@ -820,6 +822,8 @@ pub struct UpdateResult {
     pub plugin_name: String,
     pub status: UpdateStatus,
     pub enabled: bool,
+    pub running: bool,
+    pub requires_restart: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -847,11 +851,11 @@ impl UpdateResponse {
 #[derive(Debug, Serialize)]
 pub struct UninstallResponse {
     id: String,
-    uninstall: CommonResult,
+    uninstall: UninstallResult,
     log: Vec<String>,
 }
 impl UninstallResponse {
-    pub fn new(result: CommonResult, logger: RecklessLogger) -> UninstallResponse {
+    pub fn new(result: UninstallResult, logger: RecklessLogger) -> UninstallResponse {
         UninstallResponse {
             id: logger.id,
             uninstall: result,
@@ -860,13 +864,18 @@ impl UninstallResponse {
     }
 }
 #[derive(Debug, Serialize)]
+pub struct UninstallResult {
+    pub plugin_name: String,
+    pub requires_restart: bool,
+}
+#[derive(Debug, Serialize)]
 pub struct EnableResponse {
     id: String,
-    enable: CommonResult,
+    enable: EnableResult,
     log: Vec<String>,
 }
 impl EnableResponse {
-    pub fn new(result: CommonResult, logger: RecklessLogger) -> EnableResponse {
+    pub fn new(result: EnableResult, logger: RecklessLogger) -> EnableResponse {
         EnableResponse {
             id: logger.id,
             enable: result,
@@ -875,13 +884,19 @@ impl EnableResponse {
     }
 }
 #[derive(Debug, Serialize)]
+pub struct EnableResult {
+    pub plugin_name: String,
+    pub running: bool,
+    pub requires_restart: bool,
+}
+#[derive(Debug, Serialize)]
 pub struct DisableResponse {
     id: String,
-    disable: CommonResult,
+    disable: DisableResult,
     log: Vec<String>,
 }
 impl DisableResponse {
-    pub fn new(result: CommonResult, logger: RecklessLogger) -> DisableResponse {
+    pub fn new(result: DisableResult, logger: RecklessLogger) -> DisableResponse {
         DisableResponse {
             id: logger.id,
             disable: result,
@@ -890,8 +905,10 @@ impl DisableResponse {
     }
 }
 #[derive(Debug, Serialize)]
-pub struct CommonResult {
+pub struct DisableResult {
     pub plugin_name: String,
+    pub running: bool,
+    pub requires_restart: bool,
 }
 
 #[derive(Debug, Serialize)]

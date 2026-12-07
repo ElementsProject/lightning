@@ -29,9 +29,10 @@ use crate::{
         RecklessPlugin, UpdateArgs, UpdateResponse, UpdateResult, UpdateStatus,
     },
     util::{
-        cln_list_plugins, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
-        is_plugin_enabled_in_config, parse_target, read_metadata, read_plugin_active_options,
-        run_logged_command, search_sources_detailed, write_metadata,
+        cln_list_plugin_entries, cln_list_plugins, cln_stop_plugin, copy_dir_all,
+        get_plugin_manifest, is_plugin_enabled_in_config, matching_running_plugins, parse_target,
+        read_metadata, read_plugin_active_options, run_logged_command, search_sources_detailed,
+        write_metadata,
     },
 };
 
@@ -127,6 +128,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::Failed,
                     enabled: false,
+                    running: false,
+                    requires_restart: false,
                     old_commit: None,
                     new_commit: None,
                     error: Some(e.to_string()),
@@ -140,8 +143,8 @@ pub async fn handle_update(
             .installed_commit()
             .map(ToOwned::to_owned);
 
-        let was_enabled = match is_plugin_active(&plugin, &old_rl_plugin, &mut logger).await {
-            Ok(active) => active,
+        let (was_enabled, was_running) = match plugin_active_state(&plugin, &old_rl_plugin).await {
+            Ok(state) => state,
             Err(e) => {
                 logger.log(&e.to_string(), LogLevel::BROKEN).await?;
                 if explicit_target {
@@ -151,6 +154,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::Failed,
                     enabled: false,
+                    running: false,
+                    requires_restart: false,
                     old_commit,
                     new_commit: None,
                     error: Some(e.to_string()),
@@ -168,6 +173,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::Skipped,
                     enabled: was_enabled,
+                    running: was_running,
+                    requires_restart: false,
                     old_commit,
                     new_commit: None,
                     error: Some(reason),
@@ -188,6 +195,8 @@ pub async fn handle_update(
                         plugin_name,
                         status: UpdateStatus::Failed,
                         enabled: was_enabled,
+                        running: was_running,
+                        requires_restart: false,
                         old_commit,
                         new_commit: None,
                         error: Some(e.to_string()),
@@ -214,6 +223,8 @@ pub async fn handle_update(
                 plugin_name,
                 status: UpdateStatus::Failed,
                 enabled: was_enabled,
+                running: was_running,
+                requires_restart: false,
                 old_commit,
                 new_commit: None,
                 error: Some(err.to_string()),
@@ -231,6 +242,8 @@ pub async fn handle_update(
                 plugin_name,
                 status: UpdateStatus::Failed,
                 enabled: was_enabled,
+                running: was_running,
+                requires_restart: false,
                 old_commit,
                 new_commit: None,
                 error: Some(e.to_string()),
@@ -263,6 +276,8 @@ pub async fn handle_update(
                             plugin_name,
                             status: UpdateStatus::Failed,
                             enabled: was_enabled,
+                            running: was_running,
+                            requires_restart: false,
                             old_commit,
                             new_commit: Some(commit_hash),
                             error: Some(e.to_string()),
@@ -271,9 +286,11 @@ pub async fn handle_update(
                     }
                 }
                 let mut status = UpdateStatus::Unchanged;
+                let mut running = was_running;
+                let mut requires_restart = false;
                 if !install_args.check && wants_option_change {
-                    let opt_res = if was_enabled {
-                        enable_plugin(
+                    if was_enabled {
+                        match enable_plugin(
                             plugin.clone(),
                             &mut old_rl_plugin,
                             install_args.options.clone(),
@@ -281,21 +298,42 @@ pub async fn handle_update(
                             &mut logger,
                         )
                         .await
+                        {
+                            Ok(outcome) => {
+                                if outcome.changed {
+                                    status = UpdateStatus::Updated;
+                                }
+                                running = outcome.running;
+                                requires_restart = outcome.requires_restart;
+                            }
+                            Err(e) => {
+                                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                                return Err(to_rpc_error(
+                                    e,
+                                    RecklessErrorCode::StartFailed,
+                                    logger,
+                                ));
+                            }
+                        }
                     } else {
-                        update_disabled_plugin_options(
+                        match update_disabled_plugin_options(
                             &mut old_rl_plugin,
                             install_args.options.clone(),
                             install_args.reset_options,
                             &mut logger,
                         )
                         .await
-                    };
-                    match opt_res {
-                        Ok(true) => status = UpdateStatus::Updated,
-                        Ok(false) => {}
-                        Err(e) => {
-                            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-                            return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
+                        {
+                            Ok(true) => status = UpdateStatus::Updated,
+                            Ok(false) => {}
+                            Err(e) => {
+                                logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
+                                return Err(to_rpc_error(
+                                    e,
+                                    RecklessErrorCode::StartFailed,
+                                    logger,
+                                ));
+                            }
                         }
                     }
                 }
@@ -303,6 +341,8 @@ pub async fn handle_update(
                     plugin_name,
                     status,
                     enabled: was_enabled,
+                    running,
+                    requires_restart,
                     old_commit,
                     new_commit: Some(commit_hash),
                     error: None,
@@ -313,6 +353,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::UpdateAvailable,
                     enabled: was_enabled,
+                    running: was_running,
+                    requires_restart: false,
                     old_commit,
                     new_commit: Some(commit_hash),
                     error: None,
@@ -323,6 +365,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::Skipped,
                     enabled: was_enabled,
+                    running: was_running,
+                    requires_restart: false,
                     old_commit,
                     new_commit: None,
                     error: Some(reason),
@@ -336,17 +380,20 @@ pub async fn handle_update(
                     new_rl_plugin,
                     staged,
                     was_enabled,
+                    was_running,
                     &install_args.options,
                     install_args.reset_options,
                     &mut logger,
                 )
                 .await
                 {
-                    Ok(enabled) => {
+                    Ok(outcome) => {
                         update_results.push(UpdateResult {
                             plugin_name,
                             status: UpdateStatus::Updated,
-                            enabled,
+                            enabled: outcome.enabled,
+                            running: outcome.running,
+                            requires_restart: outcome.requires_restart,
                             old_commit,
                             new_commit,
                             error: None,
@@ -361,6 +408,8 @@ pub async fn handle_update(
                             plugin_name,
                             status: UpdateStatus::Failed,
                             enabled: was_enabled,
+                            running: was_running,
+                            requires_restart: false,
                             old_commit,
                             new_commit,
                             error: Some(e.to_string()),
@@ -384,6 +433,8 @@ pub async fn handle_update(
                     plugin_name,
                     status: UpdateStatus::Failed,
                     enabled: was_enabled,
+                    running: was_running,
+                    requires_restart: false,
                     old_commit,
                     new_commit: None,
                     error: Some(e.to_string()),
@@ -401,20 +452,18 @@ pub async fn handle_update(
     Ok(json!(response))
 }
 
-async fn is_plugin_active(
+async fn plugin_active_state(
     plugin: &Plugin<PluginState>,
     rl_plugin: &RecklessPlugin,
-    logger: &mut RecklessLogger<'_>,
-) -> Result<bool, anyhow::Error> {
-    let entry_file = rl_plugin.manifest().entry_filename_str()?;
+) -> Result<(bool, bool), anyhow::Error> {
     let entry_path = rl_plugin.get_entrypath()?;
-
-    let running_plugins = cln_list_plugins(plugin.clone(), logger).await?;
-    if running_plugins.contains(&entry_file) {
-        return Ok(true);
-    }
-
-    is_plugin_enabled_in_config(plugin, &entry_path).await
+    let running_entries = cln_list_plugin_entries(plugin.clone()).await?;
+    let is_running =
+        matching_running_plugins(&running_entries, rl_plugin.path(), Some(&entry_path))
+            .iter()
+            .any(|p| p.active);
+    let is_enabled = is_plugin_enabled_in_config(plugin, &entry_path).await?;
+    Ok((is_enabled, is_running))
 }
 
 fn check_upgradeable(
@@ -705,6 +754,12 @@ async fn build_staged_update(
     Ok((staged_entry_path, staged_manifest))
 }
 
+struct ActivateOutcome {
+    enabled: bool,
+    running: bool,
+    requires_restart: bool,
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn activate_staged_update(
     plugin: Plugin<PluginState>,
@@ -712,10 +767,11 @@ async fn activate_staged_update(
     new_rl_plugin: &mut RecklessPlugin,
     staged: StagedUpdate,
     was_enabled: bool,
+    was_running: bool,
     option_overrides: &[(String, Option<String>)],
     reset_options: bool,
     logger: &mut RecklessLogger<'_>,
-) -> Result<bool, anyhow::Error> {
+) -> Result<ActivateOutcome, anyhow::Error> {
     let plugin_dir = old_rl_plugin.path().clone();
     let old_entry_path = old_rl_plugin.get_entrypath()?;
     let old_entry_filename = old_rl_plugin.manifest().entry_filename()?.to_owned();
@@ -760,9 +816,9 @@ async fn activate_staged_update(
         }
     };
 
-    let old_options = if was_enabled {
+    let (old_options, disable_requires_restart) = if was_enabled {
         match disable_plugin(plugin.clone(), old_rl_plugin, logger).await {
-            Ok(o) => o,
+            Ok(outcome) => (outcome.old_options, outcome.requires_restart),
             Err(e) => {
                 remove_dir_if_exists(&staged.staged_entry_dir, logger).await;
                 remove_dir_if_exists(&staged.staged_source_parent, logger).await;
@@ -773,7 +829,7 @@ async fn activate_staged_update(
             }
         }
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
 
     let backup_dir = plugin_dir.join(format!(".backup-{}", next_update_id()));
@@ -783,7 +839,7 @@ async fn activate_staged_update(
     let mut new_entry_installed = false;
     let mut metadata_written = false;
 
-    let activate_res: Result<(), anyhow::Error> = async {
+    let activate_res: Result<ActivateOutcome, anyhow::Error> = async {
         fs::create_dir_all(&backup_dir).await?;
         if fs::symlink_metadata(&old_entry_path).await.is_ok() {
             fs::rename(&old_entry_path, &backup_entry_path).await?;
@@ -805,7 +861,7 @@ async fn activate_staged_update(
         metadata_written = true;
 
         if was_enabled {
-            enable_plugin(
+            let enable_outcome = enable_plugin(
                 plugin.clone(),
                 new_rl_plugin,
                 option_overrides.to_vec(),
@@ -813,14 +869,23 @@ async fn activate_staged_update(
                 logger,
             )
             .await?;
+            Ok(ActivateOutcome {
+                enabled: true,
+                running: enable_outcome.running,
+                requires_restart: disable_requires_restart || enable_outcome.requires_restart,
+            })
+        } else {
+            Ok(ActivateOutcome {
+                enabled: false,
+                running: was_running,
+                requires_restart: false,
+            })
         }
-
-        Ok(())
     }
     .await;
 
     match activate_res {
-        Ok(()) => {
+        Ok(outcome) => {
             remove_dir_if_exists(&staged.staged_entry_dir, logger).await;
             remove_dir_if_exists(&backup_dir, logger).await;
             cleanup_old_managed_source(
@@ -834,7 +899,7 @@ async fn activate_staged_update(
             let line = format!("plugin updated: {}", new_entry_path.display());
             logger.log(&line, LogLevel::INFO).await?;
 
-            Ok(was_enabled)
+            Ok(outcome)
         }
         Err(err) => {
             let line = format!(

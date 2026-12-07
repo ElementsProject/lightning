@@ -4901,16 +4901,22 @@ message RecklessResponse {
 
 message RecklessDisable {
 	string plugin_name = 1;
+	bool requires_restart = 2;
+	bool running = 3;
 }
 
 message RecklessEnable {
 	string plugin_name = 1;
+	bool requires_restart = 2;
+	bool running = 3;
 }
 
 message RecklessInstall {
 	bool enabled = 1;
 	optional string installed_commit = 2;
 	string plugin_name = 3;
+	bool requires_restart = 4;
+	bool running = 5;
 }
 
 message RecklessListavailable {
@@ -4960,6 +4966,7 @@ message RecklessTip {
 
 message RecklessUninstall {
 	string plugin_name = 1;
+	bool requires_restart = 2;
 }
 
 message RecklessUpdate {
@@ -4977,6 +4984,8 @@ message RecklessUpdate {
 	optional string old_commit = 4;
 	string plugin_name = 5;
 	RecklessUpdateStatus status = 6;
+	bool requires_restart = 7;
+	bool running = 8;
 }
 
 message StreamBalanceSnapshotRequest {

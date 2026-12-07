@@ -164,7 +164,19 @@
           "enabled": {
             "type": "boolean",
             "description": [
-              "Whether the plugin was enabled or not."
+              "Whether the plugin is enabled in configuration."
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": [
+              "Whether the plugin is currently running."
+            ]
+          },
+          "requires_restart": {
+            "type": "boolean",
+            "description": [
+              "Whether a node restart is required for the plugin to start (true for non-dynamic plugins that cannot be started while the node is running)."
             ]
           },
           "installed_commit": {
@@ -176,7 +188,9 @@
         },
         "required": [
           "plugin_name",
-          "enabled"
+          "enabled",
+          "running",
+          "requires_restart"
         ],
         "additionalProperties": false
       },
@@ -208,7 +222,19 @@
             "enabled": {
               "type": "boolean",
               "description": [
-                "Whether the plugin is currently enabled."
+                "Whether the plugin is currently enabled in configuration."
+              ]
+            },
+            "running": {
+              "type": "boolean",
+              "description": [
+                "Whether the plugin is currently running."
+              ]
+            },
+            "requires_restart": {
+              "type": "boolean",
+              "description": [
+                "Whether a node restart is required for the updated plugin or options to take effect (true for non-dynamic plugins)."
               ]
             },
             "old_commit": {
@@ -233,7 +259,9 @@
           "required": [
             "plugin_name",
             "status",
-            "enabled"
+            "enabled",
+            "running",
+            "requires_restart"
           ],
           "additionalProperties": false
         }
@@ -247,10 +275,17 @@
             "description": [
               "The name of the plugin that was uninstalled."
             ]
+          },
+          "requires_restart": {
+            "type": "boolean",
+            "description": [
+              "Whether a node restart is required to stop a non-dynamic plugin that is still running."
+            ]
           }
         },
         "required": [
-          "plugin_name"
+          "plugin_name",
+          "requires_restart"
         ],
         "additionalProperties": false
       },
@@ -263,10 +298,24 @@
             "description": [
               "The name of the plugin that was enabled."
             ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": [
+              "Whether the plugin is currently running."
+            ]
+          },
+          "requires_restart": {
+            "type": "boolean",
+            "description": [
+              "Whether a node restart is required for the plugin or updated options to take effect (true for non-dynamic plugins)."
+            ]
           }
         },
         "required": [
-          "plugin_name"
+          "plugin_name",
+          "running",
+          "requires_restart"
         ],
         "additionalProperties": false
       },
@@ -279,10 +328,24 @@
             "description": [
               "The name of the plugin that was disabled."
             ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": [
+              "Whether the plugin is still running (true for non-dynamic plugins until the node restarts)."
+            ]
+          },
+          "requires_restart": {
+            "type": "boolean",
+            "description": [
+              "Whether a node restart is required to stop the plugin (true for running non-dynamic plugins)."
+            ]
           }
         },
         "required": [
-          "plugin_name"
+          "plugin_name",
+          "running",
+          "requires_restart"
         ],
         "additionalProperties": false
       },
@@ -603,6 +666,8 @@
         "id": "1735689600000-1",
         "install": {
           "enabled": false,
+          "running": false,
+          "requires_restart": false,
           "installed_commit": "002761088174c151237e8a847c50603db20d5abf",
           "plugin_name": "summary"
         },

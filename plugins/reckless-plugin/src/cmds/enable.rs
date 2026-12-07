@@ -7,8 +7,8 @@ use serde_json::json;
 use crate::{
     error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
     structs::{
-        CommonResult, DisableResponse, EnableArgs, EnableResponse, GetManifestResponse,
-        PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin,
+        DisableResponse, DisableResult, EnableArgs, EnableResponse, EnableResult,
+        GetManifestResponse, PluginState, RecklessLogCommand, RecklessLogger, RecklessPlugin,
     },
     util::{
         add_plugin_to_config, cln_list_plugin_entries, cln_start_plugin, cln_stop_plugin,
@@ -17,6 +17,20 @@ use crate::{
         read_metadata, read_plugin_active_options, remove_plugin_from_config, write_metadata,
     },
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableOutcome {
+    pub changed: bool,
+    pub running: bool,
+    pub requires_restart: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DisableOutcome {
+    pub old_options: Vec<(String, Option<String>)>,
+    pub running: bool,
+    pub requires_restart: bool,
+}
 
 pub async fn handle_enable(
     plugin: Plugin<PluginState>,
@@ -49,7 +63,7 @@ pub async fn handle_enable(
         }
     };
 
-    let common_result = match enable_plugin(
+    let enable_result = match enable_plugin(
         plugin.clone(),
         &mut rl_plugin,
         enable_args.options,
@@ -58,14 +72,18 @@ pub async fn handle_enable(
     )
     .await
     {
-        Ok(_) => CommonResult { plugin_name },
+        Ok(outcome) => EnableResult {
+            plugin_name,
+            running: outcome.running,
+            requires_restart: outcome.requires_restart,
+        },
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
             return Err(to_rpc_error(e, RecklessErrorCode::StartFailed, logger));
         }
     };
 
-    let response = EnableResponse::new(common_result, logger);
+    let response = EnableResponse::new(enable_result, logger);
 
     Ok(json!(response))
 }
@@ -138,7 +156,7 @@ pub async fn enable_plugin(
     options: Vec<(String, Option<String>)>,
     reset_options: bool,
     logger: &mut RecklessLogger<'_>,
-) -> Result<bool, anyhow::Error> {
+) -> Result<EnableOutcome, anyhow::Error> {
     let entry_path = rl_plugin.get_entrypath()?;
 
     let plugin_manifest = get_plugin_manifest(&entry_path, logger).await?;
@@ -183,7 +201,7 @@ pub async fn enable_plugin(
     )
     .await?;
 
-    if is_running {
+    let (running, requires_restart) = if is_running {
         if is_enabled_in_config && options_match(&current_canonical, &canonical_options) {
             if !options_match(rl_plugin.saved_options(), &canonical_options) {
                 rl_plugin.set_saved_options(canonical_options);
@@ -198,7 +216,11 @@ pub async fn enable_plugin(
                 )
             };
             logger.log(&line, LogLevel::INFO).await?;
-            return Ok(false);
+            return Ok(EnableOutcome {
+                changed: false,
+                running: true,
+                requires_restart: false,
+            });
         }
 
         if plugin_manifest.is_dynamic() && running_matches.iter().all(|p| p.dynamic) {
@@ -242,19 +264,21 @@ pub async fn enable_plugin(
                 }
                 return Err(start_err);
             }
-        } else {
-            let line = if options_match(&current_canonical, &canonical_options) {
-                format!(
-                    "{} is not dynamic and is already running; re-enabling in config",
-                    rl_plugin.name()
-                )
-            } else {
-                format!(
-                    "{} is not dynamic; updated options will take effect the next time the node starts",
-                    rl_plugin.name()
-                )
-            };
+            (true, false)
+        } else if options_match(&current_canonical, &canonical_options) {
+            let line = format!(
+                "{} is not dynamic and is already running; re-enabling in config",
+                rl_plugin.name()
+            );
             logger.log(&line, LogLevel::INFO).await?;
+            (true, false)
+        } else {
+            let line = format!(
+                "{} is not dynamic; updated options will take effect the next time the node starts",
+                rl_plugin.name()
+            );
+            logger.log(&line, LogLevel::INFO).await?;
+            (true, true)
         }
     } else if is_enabled_in_config
         && !plugin_manifest.is_dynamic()
@@ -273,7 +297,11 @@ pub async fn enable_plugin(
             )
         };
         logger.log(&line, LogLevel::INFO).await?;
-        return Ok(false);
+        return Ok(EnableOutcome {
+            changed: false,
+            running: false,
+            requires_restart: true,
+        });
     } else if plugin_manifest.is_dynamic() {
         cln_start_plugin(
             plugin.clone(),
@@ -283,13 +311,15 @@ pub async fn enable_plugin(
             logger,
         )
         .await?;
+        (true, false)
     } else {
         let line = format!(
             "{} is not dynamic and will be started the next time the node starts",
             rl_plugin.name()
         );
         logger.log(&line, LogLevel::INFO).await?;
-    }
+        (false, true)
+    };
 
     match add_plugin_to_config(plugin.clone(), entry_path, parsed_options, plugin_manifest).await {
         Ok(()) => {
@@ -309,7 +339,11 @@ pub async fn enable_plugin(
         }
     }
 
-    Ok(true)
+    Ok(EnableOutcome {
+        changed: true,
+        running,
+        requires_restart,
+    })
 }
 
 pub async fn update_disabled_plugin_options(
@@ -384,15 +418,19 @@ pub async fn handle_disable(
         }
     };
 
-    let common_result = match disable_plugin(plugin.clone(), &mut rl_plugin, &mut logger).await {
-        Ok(_) => CommonResult { plugin_name },
+    let disable_result = match disable_plugin(plugin.clone(), &mut rl_plugin, &mut logger).await {
+        Ok(outcome) => DisableResult {
+            plugin_name,
+            running: outcome.running,
+            requires_restart: outcome.requires_restart,
+        },
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::BROKEN).await?;
             return Err(to_rpc_error(e, RecklessErrorCode::Internal, logger));
         }
     };
 
-    let response = DisableResponse::new(common_result, logger);
+    let response = DisableResponse::new(disable_result, logger);
 
     Ok(json!(response))
 }
@@ -401,7 +439,7 @@ pub async fn disable_plugin(
     plugin: Plugin<PluginState>,
     rl_plugin: &mut RecklessPlugin,
     logger: &mut RecklessLogger<'_>,
-) -> Result<Vec<(String, Option<String>)>, anyhow::Error> {
+) -> Result<DisableOutcome, anyhow::Error> {
     let entry_path = rl_plugin.get_entrypath()?;
 
     let mut option_names: HashSet<String> = rl_plugin.known_options().iter().cloned().collect();
@@ -424,6 +462,7 @@ pub async fn disable_plugin(
 
     let running_plugins = cln_list_plugin_entries(plugin.clone()).await?;
     let matches = matching_running_plugins(&running_plugins, rl_plugin.path(), Some(&entry_path));
+    let mut still_running = false;
     if matches.is_empty() {
         let line = format!("{} already stopped", rl_plugin.name());
         logger.log(&line, LogLevel::INFO).await?;
@@ -438,6 +477,7 @@ pub async fn disable_plugin(
                 )
                 .await?;
             } else {
+                still_running = true;
                 let line = format!(
                     "{} is not dynamic and will be stopped the next time the node restarts",
                     rl_plugin.name()
@@ -459,5 +499,9 @@ pub async fn disable_plugin(
     let line = format!("{} disabled", rl_plugin.name());
     logger.log(&line, LogLevel::INFO).await?;
 
-    Ok(old_options)
+    Ok(DisableOutcome {
+        old_options,
+        running: still_running,
+        requires_restart: still_running,
+    })
 }

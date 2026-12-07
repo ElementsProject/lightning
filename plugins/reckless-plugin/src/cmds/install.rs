@@ -17,8 +17,8 @@ use crate::{
         install_uv_shebang_plugin,
     },
     structs::{
-        CommonResult, InstallArgs, InstallResponse, InstallResult, Installer, PluginState,
-        RecklessLogCommand, RecklessLogger, RecklessPlugin, UninstallResponse,
+        InstallArgs, InstallResponse, InstallResult, Installer, PluginState, RecklessLogCommand,
+        RecklessLogger, RecklessPlugin, UninstallResponse, UninstallResult,
     },
     util::{
         cln_list_plugin_entries, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
@@ -128,6 +128,8 @@ pub async fn handle_install(
     let mut install_result = InstallResult {
         plugin_name: plugin_name.clone(),
         enabled: false,
+        running: false,
+        requires_restart: false,
         installed_commit: rl_plugin
             .metadata()
             .installed_commit()
@@ -143,7 +145,11 @@ pub async fn handle_install(
     )
     .await
     {
-        Ok(_) => install_result.enabled = true,
+        Ok(outcome) => {
+            install_result.enabled = true;
+            install_result.running = outcome.running;
+            install_result.requires_restart = outcome.requires_restart;
+        }
         Err(e) => {
             logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
             let line =
@@ -308,8 +314,11 @@ pub async fn handle_uninstall(
         return Err(rpc_error(RecklessErrorCode::InvalidParams, line, logger));
     }
 
-    let common_result = match uninstall(plugin.clone(), plugin_name.clone(), &mut logger).await {
-        Ok(()) => CommonResult { plugin_name },
+    let uninstall_result = match uninstall(plugin.clone(), plugin_name.clone(), &mut logger).await {
+        Ok(requires_restart) => UninstallResult {
+            plugin_name,
+            requires_restart,
+        },
         Err(e) => {
             let line = format!("{plugin_name} NOT uninstalled: {e}");
             logger.log(&line, LogLevel::BROKEN).await?;
@@ -319,7 +328,7 @@ pub async fn handle_uninstall(
         }
     };
 
-    let response = UninstallResponse::new(common_result, logger);
+    let response = UninstallResponse::new(uninstall_result, logger);
 
     Ok(json!(response))
 }
@@ -328,7 +337,7 @@ async fn uninstall(
     plugin: Plugin<PluginState>,
     plugin_name: String,
     logger: &mut RecklessLogger<'_>,
-) -> Result<(), anyhow::Error> {
+) -> Result<bool, anyhow::Error> {
     let plugin_dir = plugin.state().reckless_dir.join(&plugin_name);
     let dir_exists = fs::symlink_metadata(&plugin_dir).await.is_ok();
 
@@ -379,6 +388,7 @@ async fn uninstall(
     }
 
     let mut errors: Vec<String> = Vec::new();
+    let mut requires_restart = false;
 
     for running in &running_matches {
         if running.dynamic {
@@ -393,6 +403,7 @@ async fn uninstall(
                 errors.push(e.to_string());
             }
         } else {
+            requires_restart = true;
             let line = format!(
                 "{plugin_name} is not dynamic and will be stopped the next time the node restarts"
             );
@@ -439,5 +450,5 @@ async fn uninstall(
     let line = format!("{plugin_name} uninstalled");
     logger.log(&line, LogLevel::INFO).await?;
 
-    Ok(())
+    Ok(requires_restart)
 }

@@ -5152,6 +5152,8 @@ impl From<responses::RecklessDisable> for pb::RecklessDisable {
     fn from(c: responses::RecklessDisable) -> Self {
         Self {
             plugin_name: c.plugin_name, // Rule #2 for type string
+            requires_restart: c.requires_restart, // Rule #2 for type boolean
+            running: c.running, // Rule #2 for type boolean
         }
     }
 }
@@ -5161,6 +5163,8 @@ impl From<responses::RecklessEnable> for pb::RecklessEnable {
     fn from(c: responses::RecklessEnable) -> Self {
         Self {
             plugin_name: c.plugin_name, // Rule #2 for type string
+            requires_restart: c.requires_restart, // Rule #2 for type boolean
+            running: c.running, // Rule #2 for type boolean
         }
     }
 }
@@ -5172,6 +5176,8 @@ impl From<responses::RecklessInstall> for pb::RecklessInstall {
             enabled: c.enabled, // Rule #2 for type boolean
             installed_commit: c.installed_commit, // Rule #2 for type string?
             plugin_name: c.plugin_name, // Rule #2 for type string
+            requires_restart: c.requires_restart, // Rule #2 for type boolean
+            running: c.running, // Rule #2 for type boolean
         }
     }
 }
@@ -5255,6 +5261,7 @@ impl From<responses::RecklessUninstall> for pb::RecklessUninstall {
     fn from(c: responses::RecklessUninstall) -> Self {
         Self {
             plugin_name: c.plugin_name, // Rule #2 for type string
+            requires_restart: c.requires_restart, // Rule #2 for type boolean
         }
     }
 }
@@ -5268,6 +5275,8 @@ impl From<responses::RecklessUpdate> for pb::RecklessUpdate {
             new_commit: c.new_commit, // Rule #2 for type string?
             old_commit: c.old_commit, // Rule #2 for type string?
             plugin_name: c.plugin_name, // Rule #2 for type string
+            requires_restart: c.requires_restart, // Rule #2 for type boolean
+            running: c.running, // Rule #2 for type boolean
             status: c.status as i32,
         }
     }

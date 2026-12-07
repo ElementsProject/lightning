@@ -1480,6 +1480,8 @@ def test_typed_client_formats(node_factory):
         )
     )
     assert grpc_res.install.enabled
+    assert grpc_res.install.running
+    assert not grpc_res.install.requires_restart
     assert grpc_res.install.plugin_name == "testplugreqopts"
 
 
@@ -1887,3 +1889,160 @@ def test_enable_disable_idempotent(node_factory, tmp_path):
     assert li["testplugstatic"]["enabled"] is True
     assert li["testplugstatic"]["running"] is True
     assert li["testplugstatic"]["options"] == [{"name": "opt-a", "value": "hello"}]
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_requires_restart_and_running_fields(node_factory, tmp_path):
+    """install, enable, disable, update, and uninstall report running and
+    requires_restart accurately for both dynamic and non-dynamic plugins (over
+    both JSON-RPC and gRPC)."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "restart_repo"
+    static_plug = repo / "testplugstatic"
+    static_plug.mkdir(parents=True)
+
+    def static_code(version: str) -> str:
+        return (
+            "#!/usr/bin/env python3\n"
+            "from pyln.client import Plugin\n"
+            "plugin = Plugin(dynamic=False)\n"
+            "@plugin.init()\n"
+            "def init(options, configuration, plugin, **kwargs):\n"
+            "    plugin.opt_a = options.get('opt-a')\n"
+            "@plugin.method('static_info')\n"
+            "def static_info(plugin):\n"
+            f"    return {{'version': '{version}', 'opt-a': plugin.opt_a}}\n"
+            "plugin.add_option('opt-a', None, 'string opt')\n"
+            "plugin.run()\n"
+        )
+
+    (static_plug / "testplugstatic.py").write_text(static_code("v1"))
+    (static_plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node()
+    if RUST:
+        wait_for(lambda: node.daemon.is_in_log(r"serving grpc"))
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+
+    # 1. Dynamic plugin: install, enable, disable, uninstall all need no restart.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"] is True
+    assert r["install"]["running"] is True
+    assert r["install"]["requires_restart"] is False
+
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugpass"])
+    assert r["enable"]["running"] is True
+    assert r["enable"]["requires_restart"] is False
+
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    assert r["disable"]["running"] is False
+    assert r["disable"]["requires_restart"] is False
+
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugpass"])
+    assert r["uninstall"]["requires_restart"] is False
+
+    # 2. Dynamic plugin that fails to start: enabled=False, running=False, requires_restart=False.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugreqopts"])
+    assert r["install"]["enabled"] is False
+    assert r["install"]["running"] is False
+    assert r["install"]["requires_restart"] is False
+
+    # 3. Non-dynamic plugin over gRPC: install reports enabled=True, running=False, requires_restart=True.
+    if RUST:
+        grpc_res = node.grpc.Reckless(
+            clnpb.RecklessRequest(
+                command=clnpb.RecklessRequest.RecklessCommand.INSTALL,
+                target="testplugstatic",
+                options={"opt-a": "v1opt"},
+            )
+        )
+        assert grpc_res.install.plugin_name == "testplugstatic"
+        assert grpc_res.install.enabled is True
+        assert grpc_res.install.running is False
+        assert grpc_res.install.requires_restart is True
+    else:
+        r = node.rpc.call(
+            "reckless", ["install", "-v", "testplugstatic", "opt-a=v1opt"]
+        )
+        assert r["install"]["enabled"] is True
+        assert r["install"]["running"] is False
+        assert r["install"]["requires_restart"] is True
+
+    # Idempotent enable before restart still reports running=False, requires_restart=True.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["running"] is False
+    assert r["enable"]["requires_restart"] is True
+
+    # Disable before restart needs no restart because it is not running yet.
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugstatic"])
+    assert r["disable"]["running"] is False
+    assert r["disable"]["requires_restart"] is False
+
+    # Re-enable before restart needs a restart.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["running"] is False
+    assert r["enable"]["requires_restart"] is True
+
+    # Update to v2 while enabled and not yet running needs a restart.
+    (static_plug / "testplugstatic.py").write_text(static_code("v2"))
+    r = node.rpc.call("reckless", ["update", "-v", "testplugstatic"])
+    assert r["update"][0]["status"] == "updated"
+    assert r["update"][0]["enabled"] is True
+    assert r["update"][0]["running"] is False
+    assert r["update"][0]["requires_restart"] is True
+
+    # Restart node: v2 is now running.
+    node.restart()
+    assert node.rpc.call("static_info") == {"version": "v2", "opt-a": "v1opt"}
+
+    # No-op enable while running needs no restart.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["running"] is True
+    assert r["enable"]["requires_restart"] is False
+
+    # Changing options on a running non-dynamic plugin requires a restart.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic", "opt-a=newopt"])
+    assert r["enable"]["running"] is True
+    assert r["enable"]["requires_restart"] is True
+
+    # Updating options via update (no new code) on a running non-dynamic plugin requires a restart.
+    r = node.rpc.call("reckless", ["update", "-v", "testplugstatic", "opt-a=updopt"])
+    assert r["update"][0]["status"] == "updated"
+    assert r["update"][0]["enabled"] is True
+    assert r["update"][0]["running"] is True
+    assert r["update"][0]["requires_restart"] is True
+
+    # Updating code to v3 while v2 is still running requires a restart.
+    (static_plug / "testplugstatic.py").write_text(static_code("v3"))
+    r = node.rpc.call("reckless", ["update", "-v", "testplugstatic"])
+    assert r["update"][0]["status"] == "updated"
+    assert r["update"][0]["enabled"] is True
+    assert r["update"][0]["running"] is True
+    assert r["update"][0]["requires_restart"] is True
+
+    # Disabling a running non-dynamic plugin reports running=True, requires_restart=True.
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugstatic"])
+    assert r["disable"]["running"] is True
+    assert r["disable"]["requires_restart"] is True
+
+    # Re-enabling it while still running with unchanged options needs no new restart.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["running"] is True
+    assert r["enable"]["requires_restart"] is False
+
+    # Uninstalling a running non-dynamic plugin requires a restart to stop it.
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugstatic"])
+    assert r["uninstall"]["requires_restart"] is True
+
+    # After restart, install + uninstall without restarting needs no restart.
+    node.restart()
+    r = node.rpc.call("reckless", ["install", "-v", "testplugstatic"])
+    assert r["install"]["enabled"] is True
+    assert r["install"]["running"] is False
+    assert r["install"]["requires_restart"] is True
+    r = node.rpc.call("reckless", ["uninstall", "-v", "testplugstatic"])
+    assert r["uninstall"]["requires_restart"] is False
