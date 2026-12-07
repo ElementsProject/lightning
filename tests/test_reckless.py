@@ -2433,3 +2433,63 @@ def test_source_url_normalization_and_dedup(node_factory):
     assert node.rpc.call("reckless", ["source", "remove", canonical])["sources"] == []
     assert not repo_dir.exists()
     assert sources_file.read_text().strip() == ""
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_named_fields_not_parsed_as_flags(node_factory):
+    """Named JSON-RPC fields are parsed directly as values, never re-tokenized
+    as CLI flags or shifted across positional slots."""
+    node = node_factory.get_node(options={})
+
+    # 1. Dash-prefixed payer_note must not fail with a CLI flag parse error;
+    #    it reaches tip handling and fails cleanly with 2111 (no offer).
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call(
+            "reckless",
+            {
+                "command": "tip",
+                "target": "testplugpass",
+                "amount_msat": 1000,
+                "payer_note": "-thanks for the plugin",
+            },
+        )
+    assert exc_info.value.error["code"] == 2111
+    assert "no offer found" in exc_info.value.error["message"]
+
+    # 2. Missing amount_msat must report missing amount_msat, not put payer_note into amount_msat.
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call(
+            "reckless",
+            {
+                "command": "tip",
+                "target": "testplugpass",
+                "payer_note": "thanks",
+            },
+        )
+    assert exc_info.value.error["code"] == -32602
+    assert "amount_msat" in exc_info.value.error["message"]
+    assert "thanks" not in exc_info.value.error["message"]
+
+    # 3. `--developer` inside `options` must be treated as a plugin option
+    #    (rejected as unknown by the plugin manifest), not as the CLI --developer flag.
+    r = node.rpc.call(
+        "reckless",
+        {
+            "command": "install",
+            "target": "testplugreqopts",
+            "options": ["--developer", "required-opt=foo"],
+        },
+    )
+    assert r["install"]["enabled"] is False
+    assert r["install"]["status"] == "start_failed"
+    assert "option --developer not found in manifest" in r["install"]["error"]
+    assert any(
+        "option --developer not found in manifest" in line for line in r["log"]
+    )
+
+    # 4. Dash-prefixed target in listavailable is treated as a literal filter.
+    r = node.rpc.call(
+        "reckless",
+        {"command": "listavailable", "target": "-v"},
+    )
+    assert r["listavailable"] == []

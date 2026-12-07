@@ -1,6 +1,5 @@
 use std::{path::PathBuf, sync::Arc};
 
-use clap::Parser;
 use cln_plugin::{
     Builder, Plugin, RpcMethodBuilder,
     messages::NotificationTopic,
@@ -9,7 +8,7 @@ use cln_plugin::{
 use cln_rpc::{ClnRpc, model::requests::ListconfigsRequest};
 use tokio::sync::Mutex;
 
-use crate::structs::{RecklessArgs, RecklessCmd, SourceCmd};
+use crate::structs::{RecklessCmd, SourceCmd};
 use crate::{
     cmds::{
         enable::{handle_disable, handle_enable},
@@ -21,7 +20,7 @@ use crate::{
         tip::handle_tip,
         update::handle_update,
     },
-    error::{RecklessErrorCode, rpc_error_no_log, to_rpc_error_with_log},
+    error::{RecklessErrorCode, to_rpc_error_with_log},
     structs::PluginState,
 };
 
@@ -182,19 +181,9 @@ async fn reckless(
     plugin: Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let gather_args = structs::json_to_argv(&args).map_err(|e| {
+    let parsed = structs::parse_reckless_args(&args).map_err(|e| {
         to_rpc_error_with_log(e, RecklessErrorCode::InvalidParams, Vec::new(), None)
     })?;
-
-    let parsed = match RecklessArgs::try_parse_from(gather_args) {
-        Ok(p) => p,
-        Err(e) => {
-            return Err(rpc_error_no_log(
-                RecklessErrorCode::InvalidParams,
-                e.render().to_string().replace('\n', " "),
-            ));
-        }
-    };
 
     match parsed.command {
         RecklessCmd::Install(args) => handle_install(plugin.clone(), args, parsed.verbose).await,

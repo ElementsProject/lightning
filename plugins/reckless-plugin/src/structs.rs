@@ -302,6 +302,21 @@ pub struct TipArgs {
     pub payer_note: Option<String>,
 }
 
+fn parse_amount_msat_value(val: &serde_json::Value) -> Result<u64, Error> {
+    match val {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .ok_or_else(|| anyhow!("`amount_msat` must be a non-negative integer")),
+        serde_json::Value::String(s) => s
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| anyhow!("`amount_msat` must be a non-negative integer, got: `{s}`")),
+        other => Err(anyhow!(
+            "`amount_msat` must be a non-negative integer, got: {other}"
+        )),
+    }
+}
+
 #[derive(Subcommand, Debug, Deserialize, PartialEq)]
 pub enum SourceCmd {
     /// List available plugin sources
@@ -318,153 +333,344 @@ pub enum SourceCmd {
     Refresh(ListArgs),
 }
 
-pub fn json_to_argv(value: &serde_json::Value) -> Result<Vec<String>, Error> {
+#[allow(clippy::too_many_lines)]
+pub fn parse_reckless_args(value: &serde_json::Value) -> Result<RecklessArgs, Error> {
     match value {
-        serde_json::Value::Array(arr) => arr
-            .iter()
-            .map(|v| match v {
-                serde_json::Value::String(s) => Ok(s.clone()),
-                other => Ok(other.to_string()),
-            })
-            .collect(),
-        serde_json::Value::Object(obj) => {
-            fn get_flag<'a>(
-                key: &'a str,
-                obj: &serde_json::Map<String, serde_json::Value>,
-                remaining: &mut std::collections::HashSet<&'a str>,
-            ) -> Result<bool, Error> {
-                remaining.remove(key);
-                match obj.get(key) {
-                    None => Ok(false),
-                    Some(serde_json::Value::Bool(b)) => Ok(*b),
-                    Some(other) => Err(anyhow!("\"{key}\" must be a boolean, got: {other}")),
-                }
-            }
-
-            let mut argv: Vec<String> = Vec::new();
-            let mut remaining: HashSet<&str> = obj.keys().map(String::as_str).collect();
-
-            if get_flag("verbose", obj, &mut remaining)? {
-                argv.push("-v".to_owned());
-            }
-
-            remaining.remove("command");
-            let command = obj
-                .get("command")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow!("object form requires a `command` field"))?;
-            if command.eq_ignore_ascii_case("unspecified") {
-                return Err(anyhow!("`command` must be specified"));
-            }
-            argv.push(command.to_owned());
-
-            if let Some(sc) = obj.get("subcommand") {
-                if !command.eq_ignore_ascii_case("source") {
-                    return Err(anyhow!("`subcommand` only valid if `command` is `source`"));
-                }
-                remaining.remove("subcommand");
-                argv.push(
-                    sc.as_str()
-                        .ok_or_else(|| anyhow!("`subcommand` must be a string"))?
-                        .to_owned(),
-                );
-            }
-
-            if get_flag("developer", obj, &mut remaining)? {
-                argv.push("--developer".to_owned());
-            }
-
-            if get_flag("check", obj, &mut remaining)? {
-                argv.push("--check".to_owned());
-            }
-
-            let reset_options = get_flag("reset_options", obj, &mut remaining)?;
-            if reset_options {
-                argv.push("--reset-options".to_owned());
-            }
-
-            let has_target = obj.contains_key("target");
-            let has_options = match obj.get("options") {
-                Some(serde_json::Value::Array(arr)) => !arr.is_empty(),
-                Some(serde_json::Value::Object(map)) => !map.is_empty(),
-                Some(_) => true,
-                None => false,
-            };
-            if (has_options || reset_options) && !has_target {
-                return Err(anyhow!("`options` and `reset_options` require `target`"));
-            }
-
-            for key in ["target", "amount_msat", "payer_note"] {
-                remaining.remove(key);
-                match obj.get(key) {
-                    Some(serde_json::Value::String(s)) => argv.push(s.clone()),
-                    Some(other) => argv.push(other.to_string()),
-                    None => {}
-                }
-            }
-
-            if let Some(options_val) = obj.get("options") {
-                remaining.remove("options");
-                match options_val {
-                    serde_json::Value::Array(opts) => {
-                        for opt in opts {
-                            match opt {
-                                serde_json::Value::String(s) => argv.push(s.clone()),
-                                _ => return Err(anyhow!("{opt} must be a string")),
-                            }
-                        }
-                    }
-                    serde_json::Value::Object(opts_map) => {
-                        let mut keys: Vec<&String> = opts_map.keys().collect();
-                        keys.sort_unstable();
-                        for key in keys {
-                            match &opts_map[key] {
-                                serde_json::Value::Null => argv.push(key.clone()),
-                                serde_json::Value::String(s) => argv.push(format!("{key}={s}")),
-                                serde_json::Value::Number(n) => argv.push(format!("{key}={n}")),
-                                serde_json::Value::Bool(b) => argv.push(format!("{key}={b}")),
-                                serde_json::Value::Array(items) => {
-                                    for item in items {
-                                        match item {
-                                            serde_json::Value::String(s) => {
-                                                argv.push(format!("{key}={s}"));
-                                            }
-                                            serde_json::Value::Number(n) => {
-                                                argv.push(format!("{key}={n}"));
-                                            }
-                                            serde_json::Value::Bool(b) => {
-                                                argv.push(format!("{key}={b}"));
-                                            }
-                                            _ => {
-                                                return Err(anyhow!(
-                                                    "option `{key}` array entries must be scalar values"
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                serde_json::Value::Object(_) => {
-                                    return Err(anyhow!(
-                                        "option `{key}` value cannot be an object"
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    _ => return Err(anyhow!("`options` must be an object or array of strings")),
-                }
-            }
-
-            if !remaining.is_empty() {
-                let mut unknown: Vec<&str> = remaining.into_iter().collect();
-                unknown.sort_unstable();
-                return Err(anyhow!("unknown fields: {}", unknown.join(", ")));
-            }
-
-            Ok(argv)
+        serde_json::Value::Array(arr) => {
+            let argv: Vec<String> = arr
+                .iter()
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .collect();
+            RecklessArgs::try_parse_from(argv)
+                .map_err(|e| anyhow!("{}", e.render().to_string().replace('\n', " ")))
         }
+        serde_json::Value::Object(obj) => parse_reckless_object(obj),
         _ => Err(anyhow!("expected array or object")),
     }
+}
+
+#[allow(clippy::too_many_lines)]
+fn parse_reckless_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Result<RecklessArgs, Error> {
+    fn take_flag(
+        key: &str,
+        obj: &serde_json::Map<String, serde_json::Value>,
+        remaining: &mut HashSet<&str>,
+    ) -> Result<bool, Error> {
+        remaining.remove(key);
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(false),
+            Some(serde_json::Value::Bool(b)) => Ok(*b),
+            Some(other) => Err(anyhow!("\"{key}\" must be a boolean, got: {other}")),
+        }
+    }
+
+    fn take_opt_string(
+        key: &str,
+        obj: &serde_json::Map<String, serde_json::Value>,
+        remaining: &mut HashSet<&str>,
+    ) -> Result<Option<String>, Error> {
+        remaining.remove(key);
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+            Some(other) => Err(anyhow!("`{key}` must be a string, got: {other}")),
+        }
+    }
+
+    fn take_options(
+        obj: &serde_json::Map<String, serde_json::Value>,
+        remaining: &mut HashSet<&str>,
+    ) -> Result<Vec<(String, Option<String>)>, Error> {
+        remaining.remove("options");
+        let Some(options_val) = obj.get("options") else {
+            return Ok(Vec::new());
+        };
+        match options_val {
+            serde_json::Value::Null => Ok(Vec::new()),
+            serde_json::Value::Array(opts) => {
+                let mut parsed = Vec::with_capacity(opts.len());
+                for opt in opts {
+                    match opt {
+                        serde_json::Value::String(s) => {
+                            let kv = parse_key_val(s).map_err(|e| anyhow!(e))?;
+                            parsed.push(kv);
+                        }
+                        _ => return Err(anyhow!("{opt} must be a string")),
+                    }
+                }
+                Ok(parsed)
+            }
+            serde_json::Value::Object(opts_map) => {
+                let mut keys: Vec<&String> = opts_map.keys().collect();
+                keys.sort_unstable();
+                let mut parsed = Vec::new();
+                for key in keys {
+                    match &opts_map[key] {
+                        serde_json::Value::Null => parsed.push((key.clone(), None)),
+                        serde_json::Value::String(s) => {
+                            parsed.push((key.clone(), Some(s.clone())));
+                        }
+                        serde_json::Value::Number(n) => {
+                            parsed.push((key.clone(), Some(n.to_string())));
+                        }
+                        serde_json::Value::Bool(b) => {
+                            parsed.push((key.clone(), Some(b.to_string())));
+                        }
+                        serde_json::Value::Array(items) => {
+                            for item in items {
+                                match item {
+                                    serde_json::Value::String(s) => {
+                                        parsed.push((key.clone(), Some(s.clone())));
+                                    }
+                                    serde_json::Value::Number(n) => {
+                                        parsed.push((key.clone(), Some(n.to_string())));
+                                    }
+                                    serde_json::Value::Bool(b) => {
+                                        parsed.push((key.clone(), Some(b.to_string())));
+                                    }
+                                    _ => {
+                                        return Err(anyhow!(
+                                            "option `{key}` array entries must be scalar values"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        serde_json::Value::Object(_) => {
+                            return Err(anyhow!("option `{key}` value cannot be an object"));
+                        }
+                    }
+                }
+                Ok(parsed)
+            }
+            _ => Err(anyhow!("`options` must be an object or array of strings")),
+        }
+    }
+
+    let mut remaining: HashSet<&str> = obj.keys().map(String::as_str).collect();
+
+    let verbose = take_flag("verbose", obj, &mut remaining)?;
+    let command = take_opt_string("command", obj, &mut remaining)?
+        .ok_or_else(|| anyhow!("object form requires a `command` field"))?;
+    let command_lower = command.to_ascii_lowercase();
+    if command_lower == "unspecified" {
+        return Err(anyhow!("`command` must be specified"));
+    }
+
+    let subcommand = take_opt_string("subcommand", obj, &mut remaining)?;
+    let target = take_opt_string("target", obj, &mut remaining)?;
+    let developer = take_flag("developer", obj, &mut remaining)?;
+    let check = take_flag("check", obj, &mut remaining)?;
+    let reset_options = take_flag("reset_options", obj, &mut remaining)?;
+    let options = take_options(obj, &mut remaining)?;
+    let amount_msat_raw = {
+        remaining.remove("amount_msat");
+        obj.get("amount_msat").filter(|v| !v.is_null())
+    };
+    let payer_note = take_opt_string("payer_note", obj, &mut remaining)?;
+
+    if !remaining.is_empty() {
+        let mut unknown: Vec<&str> = remaining.into_iter().collect();
+        unknown.sort_unstable();
+        return Err(anyhow!("unknown fields: {}", unknown.join(", ")));
+    }
+
+    if subcommand.is_some() && command_lower != "source" {
+        return Err(anyhow!("`subcommand` only valid if `command` is `source`"));
+    }
+
+    let reject_if = |cond: bool, msg: &str| -> Result<(), Error> {
+        if cond { Err(anyhow!("{msg}")) } else { Ok(()) }
+    };
+
+    if command_lower != "tip" {
+        reject_if(
+            amount_msat_raw.is_some(),
+            "`amount_msat` is only valid for `tip`",
+        )?;
+        reject_if(payer_note.is_some(), "`payer_note` is only valid for `tip`")?;
+    }
+
+    let cmd = match command_lower.as_str() {
+        "install" => {
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            let target = target.ok_or_else(|| anyhow!("`install` requires `target`"))?;
+            RecklessCmd::Install(InstallArgs {
+                target,
+                developer,
+                options,
+            })
+        }
+        "uninstall" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            let target = target.ok_or_else(|| anyhow!("`uninstall` requires `target`"))?;
+            RecklessCmd::Uninstall(TargetArgs { target })
+        }
+        "listavailable" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            RecklessCmd::Listavailable(ListArgs { target })
+        }
+        "listinstalled" => {
+            reject_if(target.is_some(), "`listinstalled` does not accept `target`")?;
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            RecklessCmd::Listinstalled
+        }
+        "enable" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            let target = target.ok_or_else(|| anyhow!("`enable` requires `target`"))?;
+            RecklessCmd::Enable(EnableArgs {
+                target,
+                reset_options,
+                options,
+            })
+        }
+        "disable" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            let target = target.ok_or_else(|| anyhow!("`disable` requires `target`"))?;
+            RecklessCmd::Disable(TargetArgs { target })
+        }
+        "update" => {
+            if (!options.is_empty() || reset_options) && target.is_none() {
+                return Err(anyhow!("`options` and `reset_options` require `target`"));
+            }
+            RecklessCmd::Update(UpdateArgs {
+                target,
+                developer,
+                check,
+                reset_options,
+                options,
+            })
+        }
+        "source" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            let sub = subcommand
+                .ok_or_else(|| anyhow!("`source` requires `subcommand`"))?
+                .to_ascii_lowercase();
+            let source_cmd = match sub.as_str() {
+                "list" => {
+                    reject_if(target.is_some(), "`source list` does not accept `target`")?;
+                    SourceCmd::List
+                }
+                "add" => {
+                    let target = target.ok_or_else(|| anyhow!("`source add` requires `target`"))?;
+                    SourceCmd::Add(TargetArgs { target })
+                }
+                "remove" | "rem" | "rm" => {
+                    let target =
+                        target.ok_or_else(|| anyhow!("`source remove` requires `target`"))?;
+                    SourceCmd::Remove(TargetArgs { target })
+                }
+                "refresh" => SourceCmd::Refresh(ListArgs { target }),
+                _ => return Err(anyhow!("unknown source subcommand `{sub}`")),
+            };
+            RecklessCmd::Source(SourceArgs {
+                subcommand: source_cmd,
+            })
+        }
+        "tip" => {
+            reject_if(
+                developer,
+                "`developer` is only valid for `install` and `update`",
+            )?;
+            reject_if(check, "`check` is only valid for `update`")?;
+            reject_if(
+                reset_options,
+                "`reset_options` is only valid for `enable` and `update`",
+            )?;
+            reject_if(
+                !options.is_empty(),
+                "`options` is only valid for `install`, `enable`, and `update`",
+            )?;
+            let target = target.ok_or_else(|| anyhow!("`tip` requires `target`"))?;
+            let amount_val =
+                amount_msat_raw.ok_or_else(|| anyhow!("`tip` requires `amount_msat`"))?;
+            let amount_msat = parse_amount_msat_value(amount_val)?;
+            RecklessCmd::Tip(TipArgs {
+                target,
+                amount_msat,
+                payer_note,
+            })
+        }
+        _ => return Err(anyhow!("unknown command `{command}`")),
+    };
+
+    Ok(RecklessArgs {
+        verbose,
+        command: cmd,
+    })
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -1106,12 +1312,11 @@ impl TipResponse {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
     use serde_json::json;
 
     use crate::structs::{
-        EnableArgs, InstallArgs, RecklessArgs, RecklessCmd, SourceArgs, SourceCmd, TargetArgs,
-        TipArgs, UpdateArgs, json_to_argv,
+        EnableArgs, InstallArgs, ListArgs, RecklessArgs, RecklessCmd, SourceArgs, SourceCmd,
+        TargetArgs, TipArgs, UpdateArgs, parse_reckless_args,
     };
 
     #[test]
@@ -1121,8 +1326,7 @@ mod tests {
             "target": "plugin_name",
             "verbose": true
         });
-        let argv = json_to_argv(&enable).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&enable).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1141,8 +1345,7 @@ mod tests {
             "reset_options": true,
             "options": ["test-option=value"]
         });
-        let argv = json_to_argv(&enable_opts).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&enable_opts).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1161,8 +1364,7 @@ mod tests {
             "reset_options": true,
             "options": {"int-opt": 9}
         });
-        let argv = json_to_argv(&update_reset).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&update_reset).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1181,14 +1383,13 @@ mod tests {
             "command": "source",
             "subcommand": "refresh"
         });
-        let argv = json_to_argv(&src_refresh_all).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&src_refresh_all).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
                 verbose: false,
                 command: RecklessCmd::Source(SourceArgs {
-                    subcommand: SourceCmd::Refresh(crate::structs::ListArgs { target: None })
+                    subcommand: SourceCmd::Refresh(ListArgs { target: None })
                 })
             }
         );
@@ -1198,14 +1399,13 @@ mod tests {
             "subcommand": "refresh",
             "target": "https://github.com/lightningd/plugins"
         });
-        let argv = json_to_argv(&src_refresh_one).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&src_refresh_one).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
                 verbose: false,
                 command: RecklessCmd::Source(SourceArgs {
-                    subcommand: SourceCmd::Refresh(crate::structs::ListArgs {
+                    subcommand: SourceCmd::Refresh(ListArgs {
                         target: Some("https://github.com/lightningd/plugins".to_owned())
                     })
                 })
@@ -1219,8 +1419,7 @@ mod tests {
             "verbose": true,
             "developer": true
         });
-        let argv = json_to_argv(&install).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&install).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1239,8 +1438,7 @@ mod tests {
             "target": "plugin_name",
             "verbose": true
         });
-        let argv = json_to_argv(&source).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&source).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1260,8 +1458,7 @@ mod tests {
             "payer_note": "test note",
             "verbose": true
         });
-        let argv = json_to_argv(&tip).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&tip).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {
@@ -1276,13 +1473,81 @@ mod tests {
     }
 
     #[test]
+    fn test_object_named_fields_not_parsed_as_flags() {
+        // Dash-prefixed payer_note must be preserved verbatim, not parsed as a flag.
+        let dash_note = json!({
+            "command": "tip",
+            "target": "testplugpass",
+            "amount_msat": 1000,
+            "payer_note": "-thanks for the plugin"
+        });
+        assert_eq!(
+            parse_reckless_args(&dash_note).unwrap(),
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Tip(TipArgs {
+                    target: "testplugpass".to_owned(),
+                    amount_msat: 1000,
+                    payer_note: Some("-thanks for the plugin".to_owned()),
+                }),
+            }
+        );
+
+        // Missing amount_msat must report missing amount_msat, not put payer_note into amount_msat.
+        let missing_amt = json!({
+            "command": "tip",
+            "target": "testplugpass",
+            "payer_note": "thanks"
+        });
+        let err = parse_reckless_args(&missing_amt).unwrap_err().to_string();
+        assert!(err.contains("amount_msat"), "unexpected error: {err}");
+        assert!(!err.contains("thanks"), "unexpected error: {err}");
+
+        // `--developer` in options must remain a literal option entry, not flip developer=true.
+        let dev_opt = json!({
+            "command": "install",
+            "target": "testplugreqopts",
+            "options": ["--developer", "required-opt=foo"]
+        });
+        assert_eq!(
+            parse_reckless_args(&dev_opt).unwrap(),
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Install(InstallArgs {
+                    target: "testplugreqopts".to_owned(),
+                    developer: false,
+                    options: vec![
+                        ("--developer".to_owned(), None),
+                        ("required-opt".to_owned(), Some("foo".to_owned())),
+                    ],
+                }),
+            }
+        );
+
+        // Dash-prefixed target must stay a literal target value, not flip verbose=true.
+        let dash_target = json!({
+            "command": "listavailable",
+            "target": "-v"
+        });
+        assert_eq!(
+            parse_reckless_args(&dash_target).unwrap(),
+            RecklessArgs {
+                verbose: false,
+                command: RecklessCmd::Listavailable(ListArgs {
+                    target: Some("-v".to_owned()),
+                }),
+            }
+        );
+    }
+
+    #[test]
     fn test_object_invalid() {
         let typo = json!({
             "commnd": "enable",
             "target": "plugin_name",
             "verbose": true
         });
-        assert!(json_to_argv(&typo).is_err());
+        assert!(parse_reckless_args(&typo).is_err());
 
         let extra = json!({
             "command": "enable",
@@ -1290,34 +1555,33 @@ mod tests {
             "verbose": true,
             "invalid": "none",
         });
-        assert!(json_to_argv(&extra).is_err());
+        assert!(parse_reckless_args(&extra).is_err());
 
         let unspecified = json!({
             "command": "unspecified",
             "target": "plugin_name",
         });
-        assert!(json_to_argv(&unspecified).is_err());
+        assert!(parse_reckless_args(&unspecified).is_err());
 
         let bad_options = json!({
             "command": "install",
             "target": "plugin_name",
             "options": 42,
         });
-        assert!(json_to_argv(&bad_options).is_err());
+        assert!(parse_reckless_args(&bad_options).is_err());
 
         let options_without_target = json!({
             "command": "update",
             "options": {"int-opt": 5},
         });
-        assert!(json_to_argv(&options_without_target).is_err());
+        assert!(parse_reckless_args(&options_without_target).is_err());
 
         let empty_options_without_target = json!({
             "command": "listinstalled",
             "options": {},
         });
         assert_eq!(
-            RecklessArgs::try_parse_from(json_to_argv(&empty_options_without_target).unwrap())
-                .unwrap(),
+            parse_reckless_args(&empty_options_without_target).unwrap(),
             RecklessArgs {
                 verbose: false,
                 command: RecklessCmd::Listinstalled,
@@ -1340,8 +1604,7 @@ mod tests {
                 "multi-opt": ["a", "b"]
             }
         });
-        let argv = json_to_argv(&install).unwrap();
-        let rl_args = RecklessArgs::try_parse_from(argv).unwrap();
+        let rl_args = parse_reckless_args(&install).unwrap();
         assert_eq!(
             rl_args,
             RecklessArgs {

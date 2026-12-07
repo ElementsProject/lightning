@@ -171,15 +171,6 @@ pub fn rpc_error(
     to_rpc_error(RecklessError::new(kind, message).into(), kind, logger)
 }
 
-pub fn rpc_error_no_log(kind: RecklessErrorCode, message: impl Into<String>) -> anyhow::Error {
-    to_rpc_error_with_log(
-        RecklessError::new(kind, message).into(),
-        kind,
-        Vec::new(),
-        None,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
