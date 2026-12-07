@@ -797,14 +797,28 @@ impl InstallResponse {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStatus {
+    Enabled,
+    RequiresRestart,
+    MissingOptions,
+    StartFailed,
+}
+
 #[derive(Debug, Serialize)]
 pub struct InstallResult {
     pub plugin_name: String,
+    pub status: InstallStatus,
     pub enabled: bool,
     pub running: bool,
     pub requires_restart: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_options: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

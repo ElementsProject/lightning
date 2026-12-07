@@ -138,8 +138,9 @@ pub async fn get_plugin_manifest(
     logger.log(&line, LogLevel::DEBUG).await?;
 
     let mut child = Command::new(entrypoint)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| RecklessError::new(RecklessErrorCode::StartFailed, e.to_string()))?;
 
@@ -154,6 +155,22 @@ pub async fn get_plugin_manifest(
         .stdout
         .take()
         .ok_or_else(|| anyhow!("could not take stdout handle"))?;
+    let stderr_task = child.stderr.take().map(|mut stderr| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 512];
+            while let Ok(n) = stderr.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                if buf.len() < 4096 {
+                    let take = (4096 - buf.len()).min(n);
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+            }
+            String::from_utf8_lossy(&buf).trim().to_owned()
+        })
+    });
 
     logger.log("took stdin/stdout", LogLevel::DEBUG).await?;
 
@@ -167,72 +184,81 @@ pub async fn get_plugin_manifest(
         "params": {}
     });
 
-    stdin.write_all(getmanifest.to_string().as_bytes()).await?;
-    stdin.write_all(b"\n\n").await?;
-    stdin.flush().await?;
+    let write_res: Result<(), anyhow::Error> = async {
+        stdin.write_all(getmanifest.to_string().as_bytes()).await?;
+        stdin.write_all(b"\n\n").await?;
+        stdin.flush().await?;
+        Ok(())
+    }
+    .await;
 
-    logger.log("requested manifest", LogLevel::DEBUG).await?;
-
-    let result = timeout(Duration::from_secs(10), async {
-        let mut message_count = 0;
-
-        loop {
-            let message = reader.next().await.ok_or_else(|| {
-                RecklessError::new(
-                    RecklessErrorCode::StartFailed,
-                    "plugin exited before sending getmanifest response",
-                )
-            })??;
-
-            message_count += 1;
-
-            if message_count > 100 {
-                return Err(anyhow::Error::new(RecklessError::new(
-                    RecklessErrorCode::StartFailed,
-                    "plugin send alot, but no manifest found",
-                )));
-            }
-
-            let line = format!("got message: `{message}`");
-            logger.log(&line, LogLevel::TRACE).await?;
-
-            let mut json = match serde_json::from_str::<serde_json::Value>(&message) {
-                Ok(v) => v,
-                Err(e) => {
-                    logger.log(&e.to_string(), LogLevel::TRACE).await?;
-                    continue;
-                }
-            };
-
-            let line = format!("got json: {json:#?}");
-            logger.log(&line, LogLevel::TRACE).await?;
-
-            if json.get("id") == Some(&serde_json::Value::String("reckless-1".into())) {
-                let result = json
-                    .get_mut("result")
-                    .ok_or_else(|| {
-                        RecklessError::new(
-                            RecklessErrorCode::StartFailed,
-                            "invalid getmanifest response, no `result`",
-                        )
-                    })?
-                    .take();
-
-                return Ok(result);
-            }
-        }
-    })
-    .await
-    .map_err(|_| {
-        RecklessError::new(
+    let result = if let Err(e) = write_res {
+        Err(anyhow::Error::new(RecklessError::new(
             RecklessErrorCode::StartFailed,
-            "timed out reading getmanifest response",
-        )
-    })??;
+            format!("failed to send getmanifest request: {e}"),
+        )))
+    } else {
+        logger.log("requested manifest", LogLevel::DEBUG).await?;
 
-    let parsed: GetManifestResponse = serde_json::from_value(result.clone())?;
-    let line = format!("got manifest: {parsed:#?}");
-    logger.log(&line, LogLevel::DEBUG).await?;
+        let timed = timeout(Duration::from_secs(10), async {
+            let mut message_count = 0;
+
+            loop {
+                let message = reader.next().await.ok_or_else(|| {
+                    RecklessError::new(
+                        RecklessErrorCode::StartFailed,
+                        "plugin exited before sending getmanifest response",
+                    )
+                })??;
+
+                message_count += 1;
+
+                if message_count > 100 {
+                    return Err(anyhow::Error::new(RecklessError::new(
+                        RecklessErrorCode::StartFailed,
+                        "plugin send alot, but no manifest found",
+                    )));
+                }
+
+                let line = format!("got message: `{message}`");
+                logger.log(&line, LogLevel::TRACE).await?;
+
+                let mut json = match serde_json::from_str::<serde_json::Value>(&message) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        logger.log(&e.to_string(), LogLevel::TRACE).await?;
+                        continue;
+                    }
+                };
+
+                let line = format!("got json: {json:#?}");
+                logger.log(&line, LogLevel::TRACE).await?;
+
+                if json.get("id") == Some(&serde_json::Value::String("reckless-1".into())) {
+                    let result = json
+                        .get_mut("result")
+                        .ok_or_else(|| {
+                            RecklessError::new(
+                                RecklessErrorCode::StartFailed,
+                                "invalid getmanifest response, no `result`",
+                            )
+                        })?
+                        .take();
+
+                    return Ok(result);
+                }
+            }
+        })
+        .await;
+
+        match timed {
+            Ok(inner) => inner,
+            Err(_) => Err(anyhow::Error::new(RecklessError::new(
+                RecklessErrorCode::StartFailed,
+                "timed out reading getmanifest response",
+            ))),
+        }
+    };
 
     drop(stdin);
     logger.log("dropped stdin", LogLevel::DEBUG).await?;
@@ -240,8 +266,41 @@ pub async fn get_plugin_manifest(
     let _ = child.start_kill();
     logger.log("child exited", LogLevel::DEBUG).await?;
 
-    let _ = child.wait().await?;
+    let _ = child.wait().await;
     logger.log("waited for child", LogLevel::DEBUG).await?;
+
+    let result = match result {
+        Ok(v) => {
+            if let Some(t) = stderr_task {
+                t.abort();
+            }
+            v
+        }
+        Err(e) => {
+            let stderr_summary = if let Some(t) = stderr_task {
+                match timeout(Duration::from_secs(1), t).await {
+                    Ok(Ok(s)) => s
+                        .lines()
+                        .rev()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .map(ToOwned::to_owned),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(stderr_line) = stderr_summary {
+                let msg = format!("{e}: {stderr_line}");
+                return Err(RecklessError::new(RecklessErrorCode::StartFailed, msg).into());
+            }
+            return Err(e);
+        }
+    };
+
+    let parsed: GetManifestResponse = serde_json::from_value(result.clone())?;
+    let line = format!("got manifest: {parsed:#?}");
+    logger.log(&line, LogLevel::DEBUG).await?;
 
     Ok(parsed)
 }

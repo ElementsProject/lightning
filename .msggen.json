@@ -628,6 +628,12 @@
             "unspecified": 0,
             "update": 2
         },
+        "RecklessInstallStatus": {
+            "enabled": 0,
+            "missing_options": 2,
+            "requires_restart": 1,
+            "start_failed": 3
+        },
         "RecklessLogCommand": {
             "disable": 4,
             "enable": 3,
@@ -4129,10 +4135,13 @@
         },
         "RecklessInstall": {
             "Reckless.install.enabled": 1,
+            "Reckless.install.error": 6,
             "Reckless.install.installed_commit": 2,
+            "Reckless.install.missing_options[]": 7,
             "Reckless.install.plugin_name": 3,
             "Reckless.install.requires_restart": 4,
-            "Reckless.install.running": 5
+            "Reckless.install.running": 5,
+            "Reckless.install.status": 8
         },
         "RecklessListavailable": {
             "Reckless.listavailable[].installer": 1,
@@ -8091,7 +8100,10 @@
             "2": "optional string",
             "3": "plain string",
             "4": "plain bool",
-            "5": "plain bool"
+            "5": "plain bool",
+            "6": "optional string",
+            "7": "repeated string",
+            "8": "plain enum"
         },
         "RecklessListavailable": {
             "1": "plain string",
@@ -18033,7 +18045,15 @@
             "added": "v27.03",
             "deprecated": null
         },
+        "Reckless.install.error": {
+            "added": "v27.03",
+            "deprecated": null
+        },
         "Reckless.install.installed_commit": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.install.missing_options[]": {
             "added": "v27.03",
             "deprecated": null
         },
@@ -18046,6 +18066,10 @@
             "deprecated": null
         },
         "Reckless.install.running": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "Reckless.install.status": {
             "added": "v27.03",
             "deprecated": null
         },

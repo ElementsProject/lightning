@@ -10,15 +10,15 @@ use tokio::{fs, process::Command};
 
 use crate::{
     cmds::enable::enable_plugin,
-    error::{RecklessError, RecklessErrorCode, rpc_error, to_rpc_error},
+    error::{RecklessError, RecklessErrorCode, extract_reckless_error, rpc_error, to_rpc_error},
     installers::{
         install_custom_plugin, install_go_plugin, install_nodejs_plugin, install_poetry_plugin,
         install_python_plugin, install_rust_plugin, install_uv_legacy_plugin, install_uv_plugin,
         install_uv_shebang_plugin,
     },
     structs::{
-        InstallArgs, InstallResponse, InstallResult, Installer, PluginState, RecklessLogCommand,
-        RecklessLogger, RecklessPlugin, UninstallResponse, UninstallResult,
+        InstallArgs, InstallResponse, InstallResult, InstallStatus, Installer, PluginState,
+        RecklessLogCommand, RecklessLogger, RecklessPlugin, UninstallResponse, UninstallResult,
     },
     util::{
         cln_list_plugin_entries, cln_stop_plugin, copy_dir_all, get_plugin_manifest,
@@ -127,6 +127,7 @@ pub async fn handle_install(
 
     let mut install_result = InstallResult {
         plugin_name: plugin_name.clone(),
+        status: InstallStatus::StartFailed,
         enabled: false,
         running: false,
         requires_restart: false,
@@ -134,6 +135,8 @@ pub async fn handle_install(
             .metadata()
             .installed_commit()
             .map(std::borrow::ToOwned::to_owned),
+        error: None,
+        missing_options: None,
     };
 
     match enable_plugin(
@@ -149,12 +152,64 @@ pub async fn handle_install(
             install_result.enabled = true;
             install_result.running = outcome.running;
             install_result.requires_restart = outcome.requires_restart;
+            install_result.status = if outcome.requires_restart {
+                InstallStatus::RequiresRestart
+            } else {
+                InstallStatus::Enabled
+            };
         }
         Err(e) => {
-            logger.log(&e.to_string(), LogLevel::UNUSUAL).await?;
-            let line =
-                format!("{plugin_name} failed to start, it may require options, read the logs!");
-            logger.log(&line, LogLevel::UNUSUAL).await?;
+            let reason = e.to_string();
+            if let Some(re) =
+                extract_reckless_error(&e).filter(|re| re.kind == RecklessErrorCode::MissingOption)
+            {
+                let missing: Vec<String> = re
+                    .details
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                            .collect()
+                    })
+                    .filter(|v: &Vec<String>| !v.is_empty())
+                    .or_else(|| {
+                        re.details
+                            .get("option")
+                            .and_then(|v| v.as_str())
+                            .map(|opt| vec![opt.to_owned()])
+                    })
+                    .unwrap_or_default();
+
+                install_result.status = InstallStatus::MissingOptions;
+                install_result.error = Some(reason.clone());
+                if !missing.is_empty() {
+                    install_result.missing_options = Some(missing.clone());
+                }
+                let line = if missing.len() == 1 {
+                    format!(
+                        "{plugin_name} installed but not started: option `{}` is required",
+                        missing[0]
+                    )
+                } else if !missing.is_empty() {
+                    format!(
+                        "{plugin_name} installed but not started: required options are missing: {}",
+                        missing.join(", ")
+                    )
+                } else {
+                    format!("{plugin_name} installed but not started: {reason}")
+                };
+                logger.log(&line, LogLevel::UNUSUAL).await?;
+            } else {
+                install_result.status = InstallStatus::StartFailed;
+                install_result.error = Some(reason.clone());
+                let line = if reason.starts_with(&plugin_name) {
+                    reason
+                } else {
+                    format!("{plugin_name} failed to start: {reason}")
+                };
+                logger.log(&line, LogLevel::UNUSUAL).await?;
+            }
         }
     }
 
@@ -322,8 +377,8 @@ pub async fn handle_uninstall(
         Err(e) => {
             let line = format!("{plugin_name} NOT uninstalled: {e}");
             logger.log(&line, LogLevel::BROKEN).await?;
-            let kind = crate::error::extract_reckless_error(&e)
-                .map_or(RecklessErrorCode::UninstallFailed, |re| re.kind);
+            let kind =
+                extract_reckless_error(&e).map_or(RecklessErrorCode::UninstallFailed, |re| re.kind);
             return Err(rpc_error(kind, line, logger));
         }
     };

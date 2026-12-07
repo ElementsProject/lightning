@@ -13832,10 +13832,54 @@ pub mod responses {
 	    pub running: bool,
 	}
 
+	/// ['Outcome of the installation: **enabled** (installed, enabled, and running), **requires_restart** (installed and enabled in configuration, waiting for a node restart to start), **missing_options** (installed on disk, not enabled because required manifest options were not provided), or **start_failed** (installed on disk, not enabled because starting the plugin failed).']
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessInstallStatus {
+	    #[serde(rename = "enabled")]
+	    ENABLED = 0,
+	    #[serde(rename = "requires_restart")]
+	    REQUIRES_RESTART = 1,
+	    #[serde(rename = "missing_options")]
+	    MISSING_OPTIONS = 2,
+	    #[serde(rename = "start_failed")]
+	    START_FAILED = 3,
+	}
+
+	impl TryFrom<i32> for RecklessInstallStatus {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessInstallStatus, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessInstallStatus::ENABLED),
+	    1 => Ok(RecklessInstallStatus::REQUIRES_RESTART),
+	    2 => Ok(RecklessInstallStatus::MISSING_OPTIONS),
+	    3 => Ok(RecklessInstallStatus::START_FAILED),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessInstallStatus", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessInstallStatus {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessInstallStatus::ENABLED => "ENABLED",
+	            RecklessInstallStatus::REQUIRES_RESTART => "REQUIRES_RESTART",
+	            RecklessInstallStatus::MISSING_OPTIONS => "MISSING_OPTIONS",
+	            RecklessInstallStatus::START_FAILED => "START_FAILED",
+	        }.to_string()
+	    }
+	}
+
 	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct RecklessInstall {
 	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub error: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub installed_commit: Option<String>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub missing_options: Option<Vec<String>>,
+	    // Path `Reckless.install.status`
+	    pub status: RecklessInstallStatus,
 	    pub enabled: bool,
 	    pub plugin_name: String,
 	    pub requires_restart: bool,

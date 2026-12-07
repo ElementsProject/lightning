@@ -5174,10 +5174,14 @@ impl From<responses::RecklessInstall> for pb::RecklessInstall {
     fn from(c: responses::RecklessInstall) -> Self {
         Self {
             enabled: c.enabled, // Rule #2 for type boolean
+            error: c.error, // Rule #2 for type string?
             installed_commit: c.installed_commit, // Rule #2 for type string?
+            // Field: Reckless.install.missing_options[]
+            missing_options: c.missing_options.map(|arr| arr.into_iter().map(|i| i.into()).collect()).unwrap_or(vec![]), // Rule #3
             plugin_name: c.plugin_name, // Rule #2 for type string
             requires_restart: c.requires_restart, // Rule #2 for type boolean
             running: c.running, // Rule #2 for type boolean
+            status: c.status as i32,
         }
     }
 }

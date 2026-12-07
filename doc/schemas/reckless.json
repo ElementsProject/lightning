@@ -161,6 +161,18 @@
               "The name of the plugin that was installed."
             ]
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "requires_restart",
+              "missing_options",
+              "start_failed"
+            ],
+            "description": [
+              "Outcome of the installation: **enabled** (installed, enabled, and running), **requires_restart** (installed and enabled in configuration, waiting for a node restart to start), **missing_options** (installed on disk, not enabled because required manifest options were not provided), or **start_failed** (installed on disk, not enabled because starting the plugin failed)."
+            ]
+          },
           "enabled": {
             "type": "boolean",
             "description": [
@@ -184,10 +196,26 @@
             "description": [
               "The git commit hash that was installed. Only present if source is a remote git repository."
             ]
+          },
+          "error": {
+            "type": "string",
+            "description": [
+              "Reason the plugin was not enabled or failed to start, if applicable."
+            ]
+          },
+          "missing_options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": [
+              "Names of required options declared in the plugin's manifest that were not provided, when *status* is **missing_options**."
+            ]
           }
         },
         "required": [
           "plugin_name",
+          "status",
           "enabled",
           "running",
           "requires_restart"
@@ -665,9 +693,11 @@
       "response": {
         "id": "1735689600000-1",
         "install": {
+          "status": "start_failed",
           "enabled": false,
           "running": false,
           "requires_restart": false,
+          "error": "plugin exited before sending getmanifest response",
           "installed_commit": "002761088174c151237e8a847c50603db20d5abf",
           "plugin_name": "summary"
         },
@@ -692,8 +722,7 @@
           "INFO: running command: `git rev-parse HEAD` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins/summary)",
           "INFO: 002761088174c151237e8a847c50603db20d5abf",
           "INFO: plugin installed: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/summary/summary.py",
-          "WARNING: plugin exited before sending getmanifest response",
-          "WARNING: summary failed to start, it may require options, read the logs!"
+          "WARNING: summary failed to start: plugin exited before sending getmanifest response"
         ]
       }
     },

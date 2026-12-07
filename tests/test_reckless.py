@@ -526,11 +526,14 @@ def test_install_plugin_requiring_opts(node_factory):
     node = node_factory.get_node(options={})
     r = node.rpc.call("reckless", ["install", "-v", "testplugreqopts"])
     assert not r["install"]["enabled"]
+    assert r["install"]["status"] == "start_failed"
     assert r["install"]["plugin_name"] == "testplugreqopts"
+    assert "exited before replying to init" in r["install"]["error"]
+    assert "missing_options" not in r["install"]
     assert any("plugin installed:" in line for line in r["log"])
     assert any("testplugreqopts failed to start" in line for line in r["log"])
     assert all("testplugreqopts enabled" not in line for line in r["log"])
-    assert any("may require options" in line for line in r["log"])
+    assert all("may require options" not in line for line in r["log"])
     plugin_path = Path(node.lightning_dir) / "reckless/testplugreqopts"
     assert plugin_path.exists()
 
@@ -1558,6 +1561,9 @@ def test_structured_error_codes(node_factory, tmp_path):
     # 2104 missing_option (with data.option)
     r = node.rpc.call("reckless", ["install", "-v", "testplugmanireq"])
     assert not r["install"]["enabled"]
+    assert r["install"]["status"] == "missing_options"
+    assert r["install"]["missing_options"] == ["my-req-opt"]
+    assert "my-req-opt" in r["install"]["error"]
     err = assert_err(["enable", "-v", "testplugmanireq"], 2104, "missing_option")
     assert err["data"]["option"] == "my-req-opt"
 
@@ -2046,3 +2052,125 @@ def test_requires_restart_and_running_fields(node_factory, tmp_path):
     assert r["install"]["requires_restart"] is True
     r = node.rpc.call("reckless", ["uninstall", "-v", "testplugstatic"])
     assert r["uninstall"]["requires_restart"] is False
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_install_start_failure_status_and_reason(node_factory, tmp_path):
+    """install reports a clear status and the real reason when a plugin is
+    installed but cannot start, and only mentions missing options when required
+    options are actually missing (naming them)."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "startfail_repo"
+
+    # 1. Plugin declaring multiple required options in manifest.json
+    multi_req = repo / "testplugmultireq"
+    multi_req.mkdir(parents=True)
+    (multi_req / "testplugmultireq.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin()\n"
+        "plugin.add_option('req-a', None, 'first required opt')\n"
+        "plugin.add_option('req-b', None, 'second required opt')\n"
+        "plugin.run()\n"
+    )
+    (multi_req / "requirements.txt").write_text(req_ok)
+    (multi_req / "manifest.json").write_text(
+        json.dumps({"required_options": ["req-a", "req-b"]})
+    )
+
+    # 2. Plugin that crashes before sending getmanifest with a stderr error
+    crash_plug = repo / "testplugcrash"
+    crash_plug.mkdir(parents=True)
+    (crash_plug / "testplugcrash.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "sys.stderr.write('boom: missing native library libfoo\\n')\n"
+        "sys.exit(1)\n"
+    )
+    (crash_plug / "requirements.txt").write_text(req_ok)
+
+    # 3. Non-dynamic plugin
+    static_plug = repo / "testplugstatic2"
+    static_plug.mkdir(parents=True)
+    (static_plug / "testplugstatic2.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin(dynamic=False)\n"
+        "plugin.run()\n"
+    )
+    (static_plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node()
+    if RUST:
+        wait_for(lambda: node.daemon.is_in_log(r"serving grpc"))
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+
+    # Dynamic plugin that starts cleanly -> status == "enabled"
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["status"] == "enabled"
+    assert r["install"]["enabled"] is True
+    assert r["install"]["running"] is True
+    assert r["install"]["requires_restart"] is False
+    assert "error" not in r["install"]
+    assert "missing_options" not in r["install"]
+
+    # Non-dynamic plugin -> status == "requires_restart"
+    r = node.rpc.call("reckless", ["install", "-v", "testplugstatic2"])
+    assert r["install"]["status"] == "requires_restart"
+    assert r["install"]["enabled"] is True
+    assert r["install"]["running"] is False
+    assert r["install"]["requires_restart"] is True
+    assert "error" not in r["install"]
+    assert "missing_options" not in r["install"]
+
+    # Plugin with missing manifest required_options -> status == "missing_options"
+    if RUST:
+        grpc_res = node.grpc.Reckless(
+            clnpb.RecklessRequest(
+                command=clnpb.RecklessRequest.RecklessCommand.INSTALL,
+                target="testplugmultireq",
+            )
+        )
+        assert (
+            grpc_res.install.status
+            == clnpb.RecklessInstall.RecklessInstallStatus.MISSING_OPTIONS
+        )
+        assert grpc_res.install.enabled is False
+        assert grpc_res.install.running is False
+        assert grpc_res.install.requires_restart is False
+        assert list(grpc_res.install.missing_options) == ["req-a", "req-b"]
+        assert "req-a" in grpc_res.install.error
+        assert "req-b" in grpc_res.install.error
+        assert all("may require options" not in line for line in grpc_res.log)
+    else:
+        r = node.rpc.call("reckless", ["install", "-v", "testplugmultireq"])
+        assert r["install"]["status"] == "missing_options"
+        assert r["install"]["enabled"] is False
+        assert r["install"]["missing_options"] == ["req-a", "req-b"]
+        assert "req-a" in r["install"]["error"]
+        assert "req-b" in r["install"]["error"]
+        assert all("may require options" not in line for line in r["log"])
+
+    # Enabling with both required options succeeds.
+    r = node.rpc.call(
+        "reckless", ["enable", "-v", "testplugmultireq", "req-a=1", "req-b=2"]
+    )
+    assert r["enable"]["running"] is True
+    assert r["enable"]["requires_restart"] is False
+
+    # Plugin that crashes before getmanifest -> status == "start_failed" with real stderr reason
+    r = node.rpc.call("reckless", ["install", "-v", "testplugcrash"])
+    assert r["install"]["status"] == "start_failed"
+    assert r["install"]["enabled"] is False
+    assert r["install"]["running"] is False
+    assert r["install"]["requires_restart"] is False
+    assert "missing_options" not in r["install"]
+    assert "boom: missing native library libfoo" in r["install"]["error"]
+    assert any(
+        "boom: missing native library libfoo" in line for line in r["log"]
+    )
+    assert all("may require options" not in line for line in r["log"])

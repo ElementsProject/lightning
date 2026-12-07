@@ -4912,11 +4912,21 @@ message RecklessEnable {
 }
 
 message RecklessInstall {
+	// Reckless.install.status
+	enum RecklessInstallStatus {
+		ENABLED = 0;
+		REQUIRES_RESTART = 1;
+		MISSING_OPTIONS = 2;
+		START_FAILED = 3;
+	}
 	bool enabled = 1;
 	optional string installed_commit = 2;
 	string plugin_name = 3;
 	bool requires_restart = 4;
 	bool running = 5;
+	optional string error = 6;
+	repeated string missing_options = 7;
+	RecklessInstallStatus status = 8;
 }
 
 message RecklessListavailable {

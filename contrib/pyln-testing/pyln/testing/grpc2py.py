@@ -3617,7 +3617,10 @@ def reckless_enable2py(m):
 
 def reckless_install2py(m):
     return remove_default({
+        "missing_options": [m.missing_options for i in m.missing_options],  # ArrayField[primitive] in generate_composite
+        "status": str(m.status),  # EnumField in generate_composite
         "enabled": m.enabled,  # PrimitiveField in generate_composite
+        "error": m.error,  # PrimitiveField in generate_composite
         "installed_commit": m.installed_commit,  # PrimitiveField in generate_composite
         "plugin_name": m.plugin_name,  # PrimitiveField in generate_composite
         "requires_restart": m.requires_restart,  # PrimitiveField in generate_composite

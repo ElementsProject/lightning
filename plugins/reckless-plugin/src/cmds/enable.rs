@@ -132,15 +132,21 @@ pub async fn resolve_effective_options(
 
     if require_mandatory {
         if let Some(req_opts) = rl_plugin.manifest().required_options.as_ref() {
-            for option in req_opts {
-                if !parsed_options.iter().any(|(o, _)| o == option) {
-                    return Err(RecklessError::new(
-                        RecklessErrorCode::MissingOption,
-                        format!("option `{option}` is required"),
-                    )
-                    .with_detail("option", option.clone())
+            let missing: Vec<String> = req_opts
+                .iter()
+                .filter(|option| !parsed_options.iter().any(|(o, _)| o == *option))
+                .cloned()
+                .collect();
+            if let Some(first) = missing.first() {
+                let msg = if missing.len() == 1 {
+                    format!("option `{first}` is required")
+                } else {
+                    format!("required options are missing: {}", missing.join(", "))
+                };
+                return Err(RecklessError::new(RecklessErrorCode::MissingOption, msg)
+                    .with_detail("option", first.clone())
+                    .with_detail("options", missing)
                     .into());
-                }
             }
         }
     }
