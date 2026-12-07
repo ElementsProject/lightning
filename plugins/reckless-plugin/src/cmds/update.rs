@@ -562,29 +562,6 @@ async fn prepare_staged_update(
         let map_source_err = |e: anyhow::Error| -> anyhow::Error {
             RecklessError::new(RecklessErrorCode::SourceError, e.to_string()).into()
         };
-        let mut command = Command::new("git");
-        command
-            .args(["pull", "--ff-only"])
-            .current_dir(new_rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
-            .args(["submodule", "sync", "--recursive"])
-            .current_dir(new_rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
-            .args(["submodule", "update", "--init", "--recursive"])
-            .current_dir(new_rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
 
         let commit_hash = if check_only {
             let rev_spec = match git_ref.as_deref() {

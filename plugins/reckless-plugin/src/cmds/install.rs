@@ -243,30 +243,6 @@ async fn install(
         };
         let mut command = Command::new("git");
         command
-            .args(["pull", "--ff-only"])
-            .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
-            .args(["submodule", "sync", "--recursive"])
-            .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
-            .args(["submodule", "update", "--init", "--recursive"])
-            .current_dir(rl_plugin.origin_repo_path());
-        run_logged_command(command, logger)
-            .await
-            .map_err(map_source_err)?;
-
-        let mut command = Command::new("git");
-        command
             .args(["checkout", git_ref.as_deref().unwrap_or("HEAD")])
             .current_dir(rl_plugin.origin_plugin_path());
         run_logged_command(command, logger)

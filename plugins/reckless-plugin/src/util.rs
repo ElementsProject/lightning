@@ -536,32 +536,46 @@ pub async fn init_plugin_repo(
         run_logged_command(command, logger)
             .await
             .map_err(map_source_err)?;
+
+        let mut command = Command::new("git");
+        command
+            .args(["submodule", "sync", "--recursive"])
+            .current_dir(&repo_path);
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
+
+        let mut command = Command::new("git");
+        command
+            .args([
+                "submodule",
+                "update",
+                "--init",
+                "--recursive",
+                "--jobs",
+                "8",
+            ])
+            .current_dir(&repo_path);
+        run_logged_command(command, logger)
+            .await
+            .map_err(map_source_err)?;
     } else {
         let repo_path_str = repo_path
             .to_str()
             .ok_or_else(|| RecklessError::new(RecklessErrorCode::SourceError, "path is invalid"))?;
         let mut command = Command::new("git");
-        command.args(["clone", "--recursive", url.as_str(), repo_path_str]);
+        command.args([
+            "clone",
+            "--recursive",
+            "--jobs",
+            "8",
+            url.as_str(),
+            repo_path_str,
+        ]);
         run_logged_command(command, logger)
             .await
             .map_err(map_source_err)?;
     }
-
-    let mut command = Command::new("git");
-    command
-        .args(["submodule", "sync", "--recursive"])
-        .current_dir(&repo_path);
-    run_logged_command(command, logger)
-        .await
-        .map_err(map_source_err)?;
-
-    let mut command = Command::new("git");
-    command
-        .args(["submodule", "update", "--init", "--recursive"])
-        .current_dir(&repo_path);
-    run_logged_command(command, logger)
-        .await
-        .map_err(map_source_err)?;
 
     Ok(repo_path)
 }
