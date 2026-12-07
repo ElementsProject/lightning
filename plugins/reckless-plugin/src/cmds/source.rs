@@ -72,7 +72,7 @@ pub async fn handle_source_add(
 
     for source in &sources {
         if source == &add_source {
-            let line = format!("source {target} already exists");
+            let line = format!("source {add_source} already exists");
             logger.log(&line, LogLevel::UNUSUAL).await?;
             return Err(rpc_error(RecklessErrorCode::SourceError, line, logger));
         }
@@ -141,11 +141,11 @@ pub async fn handle_source_remove(
         }
     };
 
-    let Some(i) = sources.iter().position(|s| s == &del_source) else {
+    if !sources.contains(&del_source) {
         let line = format!("source {target} not found");
         logger.log(&line, LogLevel::UNUSUAL).await?;
         return Err(rpc_error(RecklessErrorCode::SourceError, line, logger));
-    };
+    }
 
     let contents = match fs::read_to_string(&source_file).await {
         Ok(c) => c,
@@ -160,15 +160,12 @@ pub async fn handle_source_remove(
     };
 
     let mut kept = Vec::new();
-    let mut removed = false;
     for line in contents.lines() {
         let trimmed = line.trim();
-        if !removed
-            && !trimmed.is_empty()
+        if !trimmed.is_empty()
             && !trimmed.starts_with('#')
             && PluginOrigin::new(trimmed).is_ok_and(|o| o == del_source)
         {
-            removed = true;
             continue;
         }
         kept.push(line);
@@ -183,12 +180,29 @@ pub async fn handle_source_remove(
         ));
     }
 
-    sources.remove(i);
-    match remove_source(&plugin, &del_source, &mut logger).await {
-        Ok(res) => res,
-        Err(e) => {
-            logger.log(&e.to_string(), LogLevel::BROKEN).await?;
-            return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+    sources.retain(|s| s != &del_source);
+    let still_shares_repo_dir = match &del_source {
+        PluginOrigin::Url(url_str) => Url::from_str(url_str)
+            .ok()
+            .and_then(|u| repo_path_from_url(&u).ok())
+            .is_some_and(|del_repo| {
+                sources.iter().any(|other| match other {
+                    PluginOrigin::Url(other_url) => Url::from_str(other_url)
+                        .ok()
+                        .and_then(|u| repo_path_from_url(&u).ok())
+                        .is_some_and(|other_repo| other_repo == del_repo),
+                    PluginOrigin::LocalPath(_) => false,
+                })
+            }),
+        PluginOrigin::LocalPath(_) => false,
+    };
+    if !still_shares_repo_dir {
+        match remove_source(&plugin, &del_source, &mut logger).await {
+            Ok(res) => res,
+            Err(e) => {
+                logger.log(&e.to_string(), LogLevel::BROKEN).await?;
+                return Err(to_rpc_error(e, RecklessErrorCode::SourceError, logger));
+            }
         }
     }
     logger

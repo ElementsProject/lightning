@@ -426,7 +426,8 @@ pub fn options_match(a: &[(String, Option<String>)], b: &[(String, Option<String
 pub fn repo_path_from_url(url: &Url) -> Result<PathBuf, anyhow::Error> {
     let mut segments = url
         .path_segments()
-        .ok_or_else(|| RecklessError::new(RecklessErrorCode::SourceError, "No paths in git URL"))?;
+        .ok_or_else(|| RecklessError::new(RecklessErrorCode::SourceError, "No paths in git URL"))?
+        .filter(|s| !s.is_empty());
     let last = segments.next_back().ok_or_else(|| {
         RecklessError::new(
             RecklessErrorCode::SourceError,
@@ -434,7 +435,14 @@ pub fn repo_path_from_url(url: &Url) -> Result<PathBuf, anyhow::Error> {
         )
     })?;
 
-    let repo_name = last.trim_end_matches(".git");
+    let repo_name = if last
+        .get(last.len().saturating_sub(4)..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".git"))
+    {
+        &last[..last.len() - 4]
+    } else {
+        last
+    };
 
     if repo_name.is_empty() {
         return Err(RecklessError::new(
@@ -947,7 +955,10 @@ pub async fn read_sources_file(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        sources.push(PluginOrigin::new(line)?);
+        let origin = PluginOrigin::new(line)?;
+        if !sources.contains(&origin) {
+            sources.push(origin);
+        }
     }
 
     Ok((sources, source_file))

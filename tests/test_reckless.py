@@ -2376,3 +2376,60 @@ def test_listavailable_catalogue_and_source_refresh(node_factory, tmp_path, monk
             "reckless", ["source", "refresh", "https://example.com/no-such-source"]
         )
     assert exc_info.value.error["code"] == 2108
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_source_url_normalization_and_dedup(node_factory):
+    """Git URLs with or without `.git`, trailing slashes, or different host
+    casing are treated as the same source on add, list, refresh, and remove."""
+    node = node_factory.get_node(options={})
+    canonical = "https://github.com/lightningd/plugins"
+
+    # Trigger initial clone of the default source.
+    r = node.rpc.call("reckless", ["listavailable", "testplugpass"])
+    assert len(r["listavailable"]) == 1
+    repo_dir = Path(node.lightning_dir) / "reckless" / "lightningd" / "plugins"
+    assert repo_dir.is_dir()
+
+    # Adding alternate spellings of the same repository must be rejected.
+    for variant in [
+        f"{canonical}.git",
+        f"{canonical}/",
+        f"{canonical}.git/",
+        "HTTPS://GitHub.COM/lightningd/plugins.git",
+    ]:
+        with pytest.raises(RpcError) as exc_info:
+            node.rpc.call("reckless", ["source", "add", variant])
+        assert exc_info.value.error["code"] == 2108
+        assert "already exists" in exc_info.value.error["message"]
+        assert ".git" not in exc_info.value.error["message"]
+
+    sources = node.rpc.call("reckless", ["source", "list"])["sources"]
+    assert sources == [canonical]
+
+    # Refreshing using the `.git` spelling matches the configured source.
+    ref = node.rpc.call("reckless", ["source", "refresh", f"{canonical}.git"])
+    assert ref["sources"] == [canonical]
+
+    # Removing using the `.git` spelling removes the source and its clone.
+    rem = node.rpc.call("reckless", ["source", "remove", f"{canonical}.git"])
+    assert rem["sources"] == []
+    assert not repo_dir.exists()
+
+    # Adding with `.git` stores the canonical URL and rejects the bare spelling.
+    added = node.rpc.call("reckless", ["source", "add", f"{canonical}.git"])
+    assert added["sources"] == [canonical]
+    assert repo_dir.is_dir()
+
+    with pytest.raises(RpcError) as exc_info:
+        node.rpc.call("reckless", ["source", "add", canonical])
+    assert exc_info.value.error["code"] == 2108
+
+    # Pre-existing duplicate spellings in `.sources` are deduplicated on list
+    # and all matching lines are cleaned up on remove.
+    sources_file = Path(node.lightning_dir) / "reckless" / ".sources"
+    sources_file.write_text(f"{canonical}\n{canonical}.git\n")
+    assert node.rpc.call("reckless", ["source", "list"])["sources"] == [canonical]
+    assert node.rpc.call("reckless", ["source", "remove", canonical])["sources"] == []
+    assert not repo_dir.exists()
+    assert sources_file.read_text().strip() == ""

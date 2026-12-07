@@ -587,12 +587,32 @@ impl Display for PluginOrigin {
         }
     }
 }
+fn normalize_git_url(mut url: Url) -> String {
+    let trimmed = url.path().trim_end_matches('/');
+    let stripped = if trimmed
+        .get(trimmed.len().saturating_sub(4)..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".git"))
+    {
+        trimmed[..trimmed.len() - 4].trim_end_matches('/')
+    } else {
+        trimmed
+    };
+    let normalized_path = stripped.to_owned();
+    url.set_path(&normalized_path);
+    let mut out = url.to_string();
+    if normalized_path.is_empty() && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
 impl PluginOrigin {
     pub fn new(original_source: &str) -> Result<Self, anyhow::Error> {
-        match Url::parse(original_source) {
+        let trimmed = original_source.trim();
+        match Url::parse(trimmed) {
             Ok(url) => {
                 if matches!(url.scheme(), "http" | "https") {
-                    Ok(PluginOrigin::Url(original_source.to_owned()))
+                    Ok(PluginOrigin::Url(normalize_git_url(url)))
                 } else {
                     Err(RecklessError::new(
                         RecklessErrorCode::SourceError,
@@ -604,11 +624,9 @@ impl PluginOrigin {
                     .into())
                 }
             }
-            _ => Ok(PluginOrigin::LocalPath(
-                validate_path(original_source).map_err(|e| {
-                    RecklessError::new(RecklessErrorCode::SourceError, e.to_string())
-                })?,
-            )),
+            _ => Ok(PluginOrigin::LocalPath(validate_path(trimmed).map_err(
+                |e| RecklessError::new(RecklessErrorCode::SourceError, e.to_string()),
+            )?)),
         }
     }
 }
@@ -1414,5 +1432,32 @@ mod tests {
             }
             other => panic!("expected RecklessLog notification, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_plugin_origin_normalizes_git_urls() {
+        use crate::structs::PluginOrigin;
+
+        let canonical =
+            PluginOrigin::new("https://github.com/Ride-The-Lightning/c-lightning-REST").unwrap();
+        for variant in [
+            "https://github.com/Ride-The-Lightning/c-lightning-REST.git",
+            "https://github.com/Ride-The-Lightning/c-lightning-REST/",
+            "https://github.com/Ride-The-Lightning/c-lightning-REST.git/",
+            "https://github.com/Ride-The-Lightning/c-lightning-REST.GIT",
+            "HTTPS://GitHub.COM/Ride-The-Lightning/c-lightning-REST.git",
+            "https://github.com:443/Ride-The-Lightning/c-lightning-REST.git",
+        ] {
+            let parsed = PluginOrigin::new(variant).unwrap();
+            assert_eq!(parsed, canonical, "variant {variant} should match");
+            assert_eq!(
+                parsed.to_string(),
+                "https://github.com/Ride-The-Lightning/c-lightning-REST"
+            );
+        }
+
+        // A repository name merely ending in "git" (without leading dot) is preserved.
+        let mygit = PluginOrigin::new("https://github.com/owner/mygit").unwrap();
+        assert_eq!(mygit.to_string(), "https://github.com/owner/mygit");
     }
 }
