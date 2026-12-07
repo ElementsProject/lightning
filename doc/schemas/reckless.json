@@ -9,7 +9,7 @@
     "",
     "Plugin repositories, installed plugin directories, metadata, and the reckless config file (`<network>-reckless.conf`) are stored under the directory configured via `--reckless-dir` (default: `<lightning-dir>/reckless`).",
     "",
-    "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`, with `-v`/`--verbose` and `--developer` flags)."
+    "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0 verbose=true developer=true`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`). When passing positional flags starting with `-` (such as `-v`/`--verbose`, `--developer`, `--check`, or `--reset-options`) via `lightning-cli`, place `--` before `reckless` so `lightning-cli` does not interpret the flags itself (e.g. `lightning-cli -- reckless -v install summary --developer`)."
   ],
   "request": {
     "required": [
@@ -112,28 +112,28 @@
         "type": "boolean",
         "added": "v27.03",
         "description": [
-          "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (positional flag: `-v` / `--verbose`)."
+          "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (keyword: `verbose=true`; positional flag after `--`: `-v` / `--verbose`)."
         ]
       },
       "developer": {
         "type": "boolean",
         "added": "v27.03",
         "description": [
-          "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (positional flag: `--developer`)."
+          "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (keyword: `developer=true`; positional flag after `--`: `--developer`)."
         ]
       },
       "check": {
         "type": "boolean",
         "added": "v27.03",
         "description": [
-          "Check whether updates are available without building or restarting plugins when using *command* **update** (positional flag: `--check`)."
+          "Check whether updates are available without building or restarting plugins when using *command* **update** (keyword: `check=true`; positional flag after `--`: `--check`)."
         ]
       },
       "reset_options": {
         "type": "boolean",
         "added": "v27.03",
         "description": [
-          "Ignore previously stored plugin options when using *command* **enable** or **update**, applying only the *options* supplied in this call (or unsetting all options if none are given; positional flag: `--reset-options`)."
+          "Ignore previously stored plugin options when using *command* **enable** or **update**, applying only the *options* supplied in this call (or unsetting all options if none are given; keyword: `reset_options=true`; positional flag after `--`: `--reset-options`)."
         ]
       }
     }

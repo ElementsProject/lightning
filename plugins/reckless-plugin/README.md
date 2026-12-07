@@ -18,6 +18,15 @@ Use Core Lightning's standard `help` command to view the `reckless` manual page:
 lightning-cli help reckless
 ```
 
+### Passing flags via `lightning-cli`
+
+Flags starting with `-` (such as `-v`/`--verbose`, `--developer`, `--check`, or `--reset-options`) are interpreted by `lightning-cli` itself unless `--` is placed before `reckless`. Either insert `--` before `reckless`, or pass them in keyword form with `-k`:
+
+```bash
+lightning-cli -- reckless -v install <name> --developer
+lightning-cli -k reckless command=install target=<name> verbose=true developer=true
+```
+
 ## Sources
 
 By default `reckless` adds `https://github.com/lightningd/plugins` as a plugin source. But you can add other remote git repositories or local paths as a source for `reckless` with
