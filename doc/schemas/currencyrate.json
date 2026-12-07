@@ -86,23 +86,23 @@
         }
       },
       "response": {
-        "rate": 64113.052
+        "rate": 100000000.0
       }
     },
     {
       "description": [
-        "Get the BTC/USD rate from the Binance source only:"
+        "Get the BTC/USD rate from the 'fast' source only:"
       ],
       "request": {
         "id": "example:currencyrate#2",
         "method": "currencyrate",
         "params": {
           "currency": "USD",
-          "source": "binance"
+          "source": "fast"
         }
       },
       "response": {
-        "rate": 64130.09
+        "rate": 100000000.0
       }
     }
   ]

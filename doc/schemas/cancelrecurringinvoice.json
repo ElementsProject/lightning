@@ -50,7 +50,7 @@
       "bip353": {
         "type": "string",
         "description": [
-          "BIP353 string (optionally with \u20bf) indicating where we fetched the offer from"
+          "BIP353 string (optionally with ₿) indicating where we fetched the offer from"
         ]
       }
     }

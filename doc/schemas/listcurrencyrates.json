@@ -76,28 +76,8 @@
       "response": {
         "currencyrates": [
           {
-            "amount": 64130.09,
-            "source": "binance"
-          },
-          {
-            "amount": 64099.33,
-            "source": "blockchain.info"
-          },
-          {
-            "amount": 64117.405,
-            "source": "coinbase"
-          },
-          {
-            "amount": 64117.67,
-            "source": "bitstamp"
-          },
-          {
-            "amount": 64108.7,
-            "source": "kraken"
-          },
-          {
-            "amount": 64103.0,
-            "source": "coingecko"
+            "amount": 100000000.0,
+            "source": "fast"
           }
         ]
       }
