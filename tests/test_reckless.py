@@ -1548,11 +1548,10 @@ def test_structured_error_codes(node_factory, tmp_path):
     assert_err(["enable", "-v", "neverinstalled"], 2101, "not_installed")
     assert_err(["uninstall", "-v", "neverinstalled"], 2101, "not_installed")
 
-    # 2102 already_installed & 2103 already_running
+    # 2102 already_installed
     r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
     assert r["install"]["enabled"]
     assert_err(["install", "-v", "testplugpass"], 2102, "already_installed")
-    assert_err(["enable", "-v", "testplugpass"], 2103, "already_running")
 
     # 2104 missing_option (with data.option)
     r = node.rpc.call("reckless", ["install", "-v", "testplugmanireq"])
@@ -1785,3 +1784,106 @@ def test_options_reuse_override_reset_and_update(node_factory, tmp_path):
     li = node.rpc.call("reckless", ["listinstalled"])
     by_name = {e["plugin_name"]: e for e in li["listinstalled"]}
     assert by_name["testplugopt"]["options"] == []
+
+
+@unittest.skipIf(VALGRIND, "virtual environment triggers memleak detection")
+def test_enable_disable_idempotent(node_factory, tmp_path):
+    """enable and disable both succeed as no-ops when the plugin is already in
+    the requested state, for both dynamic and non-dynamic plugins."""
+    pyln_client_path = (
+        Path(__file__).resolve().parent.parent / "contrib" / "pyln-client"
+    )
+    req_ok = f"pyln-client @ file://{pyln_client_path}\n"
+
+    repo = tmp_path / "idemp_repo"
+    static_plug = repo / "testplugstatic"
+    static_plug.mkdir(parents=True)
+    (static_plug / "testplugstatic.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "from pyln.client import Plugin\n"
+        "plugin = Plugin(dynamic=False)\n"
+        "@plugin.init()\n"
+        "def init(options, configuration, plugin, **kwargs):\n"
+        "    plugin.opt_a = options.get('opt-a')\n"
+        "@plugin.method('static_opt')\n"
+        "def static_opt(plugin):\n"
+        "    return {'opt-a': plugin.opt_a}\n"
+        "plugin.add_option('opt-a', None, 'string opt')\n"
+        "plugin.run()\n"
+    )
+    (static_plug / "requirements.txt").write_text(req_ok)
+
+    node = node_factory.get_node(options={})
+    node.rpc.call("reckless", ["source", "-v", "add", str(repo)])
+
+    # 1. Dynamic plugin: enable when already running succeeds without restart,
+    #    and disable when already stopped succeeds.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugpass"])
+    assert r["install"]["enabled"]
+
+    pid_before = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugpass"])
+    assert r["enable"]["plugin_name"] == "testplugpass"
+    assert any("already enabled and running" in line for line in r["log"])
+    pid_after = subprocess.check_output(
+        ["pgrep", "-nf", f"{node.lightning_dir}/reckless/testplugpass/"], text=True
+    ).strip()
+    assert pid_before == pid_after
+
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    assert r["disable"]["plugin_name"] == "testplugpass"
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugpass"])
+    assert r["disable"]["plugin_name"] == "testplugpass"
+    assert any("already stopped" in line for line in r["log"])
+
+    # Re-enabling starts it again.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugpass"])
+    assert r["enable"]["plugin_name"] == "testplugpass"
+    li = {
+        e["plugin_name"]: e
+        for e in node.rpc.call("reckless", ["listinstalled"])["listinstalled"]
+    }
+    assert li["testplugpass"]["enabled"] is True
+    assert li["testplugpass"]["running"] is True
+
+    # 2. Non-dynamic plugin: idempotent enable before restart, idempotent enable
+    #    and disable after restart, and re-enable while still running preserves
+    #    saved options.
+    r = node.rpc.call("reckless", ["install", "-v", "testplugstatic", "opt-a=hello"])
+    assert r["install"]["enabled"]
+
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["plugin_name"] == "testplugstatic"
+    assert any("already enabled in config" in line for line in r["log"])
+
+    node.restart()
+    assert node.rpc.call("static_opt") == {"opt-a": "hello"}
+
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["plugin_name"] == "testplugstatic"
+    assert any("already enabled and running" in line for line in r["log"])
+
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugstatic"])
+    assert r["disable"]["plugin_name"] == "testplugstatic"
+    r = node.rpc.call("reckless", ["disable", "-v", "testplugstatic"])
+    assert r["disable"]["plugin_name"] == "testplugstatic"
+
+    li = {
+        e["plugin_name"]: e
+        for e in node.rpc.call("reckless", ["listinstalled"])["listinstalled"]
+    }
+    assert li["testplugstatic"]["enabled"] is False
+    assert li["testplugstatic"]["running"] is True
+
+    # Re-enabling while still running restores config and saved options.
+    r = node.rpc.call("reckless", ["enable", "-v", "testplugstatic"])
+    assert r["enable"]["plugin_name"] == "testplugstatic"
+    li = {
+        e["plugin_name"]: e
+        for e in node.rpc.call("reckless", ["listinstalled"])["listinstalled"]
+    }
+    assert li["testplugstatic"]["enabled"] is True
+    assert li["testplugstatic"]["running"] is True
+    assert li["testplugstatic"]["options"] == [{"name": "opt-a", "value": "hello"}]

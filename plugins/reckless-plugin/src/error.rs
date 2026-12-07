@@ -13,7 +13,6 @@ pub const ERR_INTERNAL: i32 = -3;
 pub const ERR_PLUGIN_NOT_FOUND: i32 = 2100;
 pub const ERR_NOT_INSTALLED: i32 = 2101;
 pub const ERR_ALREADY_INSTALLED: i32 = 2102;
-pub const ERR_ALREADY_RUNNING: i32 = 2103;
 pub const ERR_MISSING_OPTION: i32 = 2104;
 pub const ERR_MISSING_BUILD_TOOL: i32 = 2105;
 pub const ERR_BUILD_FAILED: i32 = 2106;
@@ -31,7 +30,6 @@ pub enum RecklessErrorCode {
     PluginNotFound,
     NotInstalled,
     AlreadyInstalled,
-    AlreadyRunning,
     MissingOption,
     MissingBuildTool,
     BuildFailed,
@@ -51,7 +49,6 @@ impl RecklessErrorCode {
             Self::PluginNotFound => ERR_PLUGIN_NOT_FOUND,
             Self::NotInstalled => ERR_NOT_INSTALLED,
             Self::AlreadyInstalled => ERR_ALREADY_INSTALLED,
-            Self::AlreadyRunning => ERR_ALREADY_RUNNING,
             Self::MissingOption => ERR_MISSING_OPTION,
             Self::MissingBuildTool => ERR_MISSING_BUILD_TOOL,
             Self::BuildFailed => ERR_BUILD_FAILED,
@@ -71,7 +68,6 @@ impl RecklessErrorCode {
             Self::PluginNotFound => "plugin_not_found",
             Self::NotInstalled => "not_installed",
             Self::AlreadyInstalled => "already_installed",
-            Self::AlreadyRunning => "already_running",
             Self::MissingOption => "missing_option",
             Self::MissingBuildTool => "missing_build_tool",
             Self::BuildFailed => "build_failed",

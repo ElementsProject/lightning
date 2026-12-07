@@ -34176,8 +34176,8 @@
               "- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.",
               "- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.",
               "- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.",
-              "- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart) and re-enable it in configuration. Previously stored options are reused and overridden by any *options* given here; pass *reset_options* (`--reset-options`) to ignore stored options and start with only the *options* supplied (or none). Passing *options* or *reset_options* for an already-running plugin updates its options in place (restarting dynamic plugins with rollback on failure).",
-              "- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.",
+              "- **enable**: Start a reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart) and enable it in configuration. If the plugin is already enabled and running with the effective options, this succeeds without restarting it. Previously stored options are reused and overridden by any *options* given here; pass *reset_options* (`--reset-options`) to ignore stored options and start with only the *options* supplied (or none). Passing *options* or *reset_options* for an already-running plugin updates its options in place (restarting dynamic plugins with rollback on failure).",
+              "- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk. Succeeds if the plugin is already disabled.",
               "- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).",
               "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."
             ]
@@ -34704,7 +34704,6 @@
         "- 2100 (`plugin_not_found`): Plugin was not found in any configured source.",
         "- 2101 (`not_installed`): Plugin is not installed.",
         "- 2102 (`already_installed`): Plugin is already installed.",
-        "- 2103 (`already_running`): Plugin is already running.",
         "- 2104 (`missing_option`): A required plugin option was not provided (*data.option* names the missing option).",
         "- 2105 (`missing_build_tool`): A required build tool is missing on the host (*data.tool* names the missing tool).",
         "- 2106 (`build_failed`): Building the plugin or installing its dependencies failed.",

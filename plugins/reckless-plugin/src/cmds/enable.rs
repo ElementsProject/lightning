@@ -162,7 +162,7 @@ pub async fn enable_plugin(
     let is_running = !running_matches.is_empty();
     let is_enabled_in_config = is_plugin_enabled_in_config(&plugin, &entry_path).await?;
 
-    let current_options = if is_running || is_enabled_in_config {
+    let current_options = if is_enabled_in_config {
         read_plugin_active_options(&plugin, rl_plugin.known_options()).await?
     } else {
         rl_plugin.saved_options().to_vec()
@@ -184,21 +184,19 @@ pub async fn enable_plugin(
     .await?;
 
     if is_running {
-        if options.is_empty() && !reset_options {
-            let line = format!("Plugin {} is already running", rl_plugin.name());
-            logger.log(&line, LogLevel::INFO).await?;
-            return Err(RecklessError::new(RecklessErrorCode::AlreadyRunning, line).into());
-        }
-
         if is_enabled_in_config && options_match(&current_canonical, &canonical_options) {
             if !options_match(rl_plugin.saved_options(), &canonical_options) {
                 rl_plugin.set_saved_options(canonical_options);
                 write_metadata(rl_plugin).await?;
             }
-            let line = format!(
-                "Plugin {} is already running with the requested options",
-                rl_plugin.name()
-            );
+            let line = if options.is_empty() && !reset_options {
+                format!("{} is already enabled and running", rl_plugin.name())
+            } else {
+                format!(
+                    "{} is already running with the requested options",
+                    rl_plugin.name()
+                )
+            };
             logger.log(&line, LogLevel::INFO).await?;
             return Ok(false);
         }
@@ -245,10 +243,17 @@ pub async fn enable_plugin(
                 return Err(start_err);
             }
         } else {
-            let line = format!(
-                "{} is not dynamic; updated options will take effect the next time the node starts",
-                rl_plugin.name()
-            );
+            let line = if options_match(&current_canonical, &canonical_options) {
+                format!(
+                    "{} is not dynamic and is already running; re-enabling in config",
+                    rl_plugin.name()
+                )
+            } else {
+                format!(
+                    "{} is not dynamic; updated options will take effect the next time the node starts",
+                    rl_plugin.name()
+                )
+            };
             logger.log(&line, LogLevel::INFO).await?;
         }
     } else if is_enabled_in_config
@@ -259,10 +264,14 @@ pub async fn enable_plugin(
             rl_plugin.set_saved_options(canonical_options);
             write_metadata(rl_plugin).await?;
         }
-        let line = format!(
-            "{} is already enabled in config with the requested options",
-            rl_plugin.name()
-        );
+        let line = if options.is_empty() && !reset_options {
+            format!("{} is already enabled in config", rl_plugin.name())
+        } else {
+            format!(
+                "{} is already enabled in config with the requested options",
+                rl_plugin.name()
+            )
+        };
         logger.log(&line, LogLevel::INFO).await?;
         return Ok(false);
     } else if plugin_manifest.is_dynamic() {
