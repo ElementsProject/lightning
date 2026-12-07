@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [26.12rc3] - 2026-12-01: "Unjammable Taproot Channels"
+## [26.12rc4] - 2026-12-07: "Unjammable Taproot Channels"
 
 This release was named by @nGoline.
 
@@ -122,6 +122,11 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
  - Tools: `lightning-downgrade` is now installed by `make install` and included in the release archives. ([#9747])
  - channeld: an `announcement_signatures` arriving while a splice waits for its STFU message no longer makes us warn the peer and stall the channel. ([#9788])
  - clnrest: no longer waits 5 seconds before generating certificates in a custom `clnrest-certs` directory. ([#9792])
+ - funder: lease-fee-base-sat values above ~4.29M sat no longer overflow during plugin initialization. ([#9785])
+ - cln-plugin: stop dropping structured `tracing` events without a `message` field, fix field quoting (single-quote strings/`Display`/`Debug` fields, leave numbers/booleans unquoted), and return an error instead of panicking on duplicate logger initialization. ([#9761])
+ - cln-plugin: fix missed-wakeup deadlock in `Plugin::join()` and make `Plugin::shutdown()` cleanly stop the driver loop after draining queued outgoing messages. ([#9757])
+ - clnrest: `clnrest-host` now accepts IPv6 addresses (with or without brackets), and the generated certificate includes the address. ([#9799])
+ - connectd: fix peer read stall and repeated disconnects after dropping oversized gossip or overflowing the gossipd queue. ([#9800])
 
 ### EXPERIMENTAL
 
@@ -198,7 +203,12 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
 [#9784]: https://github.com/ElementsProject/lightning/pull/9784
 [#9788]: https://github.com/ElementsProject/lightning/pull/9788
 [#9792]: https://github.com/ElementsProject/lightning/pull/9792
-[26.12rc3]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc3
+[#9757]: https://github.com/ElementsProject/lightning/pull/9757
+[#9761]: https://github.com/ElementsProject/lightning/pull/9761
+[#9785]: https://github.com/ElementsProject/lightning/pull/9785
+[#9799]: https://github.com/ElementsProject/lightning/pull/9799
+[#9800]: https://github.com/ElementsProject/lightning/pull/9800
+[26.12rc4]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc4
 
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
 

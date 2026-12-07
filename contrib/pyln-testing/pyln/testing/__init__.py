@@ -1,4 +1,4 @@
-__version__ = "v26.12rc3"
+__version__ = "v26.12rc4"
 
 __all__ = [
     "__version__",
