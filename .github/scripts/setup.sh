@@ -7,58 +7,210 @@ sudo mkdir -p /var/cache/apt/archives
 mkdir -p ~/ci-cache/apt/
 sudo cp -a ~/ci-cache/apt/. /var/cache/apt/archives/ 2>/dev/null || true
 
-# GitHub ubuntu-24.04 runners pre-configure packages.microsoft.com, which we
-# do not use and which transiently returns 403 Forbidden on apt-get update.
-sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+# Drop preinstalled third-party repos; all packages we install come from Ubuntu's base repositories.
+if [ -f /etc/apt/sources.list.d/ubuntu.sources ] || [ -f /etc/apt/sources.list ]; then
+     sudo find /etc/apt/sources.list.d -maxdepth 1 \( -type f -o -type l \) \
+          \( -name '*.list' -o -name '*.sources' \) \
+          ! -name 'ubuntu.sources' -delete
+fi
 
+# Short per-request timeout with 0 apt-level retries so mirror+file: fails over
+# immediately instead of burning Retries*Timeout on a stalled cloud mirror.
 APT_OPTS=(
-     -o Acquire::http::Timeout=30
-     -o Acquire::https::Timeout=30
-     -o Acquire::Retries=3
+     -o Acquire::http::Timeout=10
+     -o Acquire::https::Timeout=10
+     -o Acquire::Retries=0
+     -o Acquire::Languages=none
 )
 
-sudo_retry_timeout() {
-     local max_attempts="$1"
-     local timeout_secs="$2"
-     shift 2
+APT_FALLBACK_MIRRORS=()
+if [ "$(uname -m)" = "x86_64" ]; then
+     APT_FALLBACK_MIRRORS=(
+          "https://archive.ubuntu.com/ubuntu/"
+          "https://mirrors.edge.kernel.org/ubuntu/"
+     )
+fi
+
+APT_MIRROR_FILE=""
+APT_FAILED_MIRRORS=()
+APT_MIRROR_ROTATED=0
+
+find_apt_mirror_file() {
+     local src path
+     for src in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+          [ -f "$src" ] || continue
+          path=$(grep -Eo 'mirror\+file:[^[:space:]]+' "$src" | head -n1 | sed 's/^mirror+file://' || true)
+          if [ -n "$path" ] && [ -f "$path" ]; then
+               APT_MIRROR_FILE="$path"
+               return 0
+          fi
+     done
+}
+
+current_primary_mirror() {
+     if [ -n "$APT_MIRROR_FILE" ]; then
+          awk 'NF && $1 !~ /^#/ {print $1; exit}' "$APT_MIRROR_FILE"
+          return
+     fi
+     local src url
+     for src in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+          [ -f "$src" ] || continue
+          url=$(grep -Eo 'https?://[^[:space:]]+' "$src" | head -n1 || true)
+          if [ -n "$url" ]; then
+               echo "$url"
+               return
+          fi
+     done
+}
+
+is_failed_mirror() {
+     local target="${1%/}" m
+     for m in "${APT_FAILED_MIRRORS[@]}"; do
+          [ "$m" = "$target" ] && return 0
+     done
+     return 1
+}
+
+# Rotate away from the currently failing primary mirror without assuming its hostname.
+rotate_apt_mirror() {
+     local cur next="" line prio=1 src
+     cur=$(current_primary_mirror)
+     [ -n "$cur" ] && APT_FAILED_MIRRORS+=("${cur%/}")
+
+     if [ -n "$APT_MIRROR_FILE" ]; then
+          local candidates=() seen="" url
+          while IFS= read -r url; do
+               [ -n "$url" ] || continue
+               is_failed_mirror "$url" && continue
+               case " $seen " in *" ${url%/} "*) continue ;; esac
+               candidates+=("$url")
+               seen="$seen ${url%/}"
+          done < <(awk 'NF && $1 !~ /^#/ {print $1}' "$APT_MIRROR_FILE")
+          for url in "${APT_FALLBACK_MIRRORS[@]}"; do
+               is_failed_mirror "$url" && continue
+               case " $seen " in *" ${url%/} "*) continue ;; esac
+               candidates+=("$url")
+               seen="$seen ${url%/}"
+          done
+          [ "${#candidates[@]}" -gt 0 ] || return 1
+          {
+               for line in "${candidates[@]}"; do
+                    printf '%s\tpriority:%d\n' "$line" "$prio"
+                    prio=$((prio + 1))
+               done
+          } | sudo tee "$APT_MIRROR_FILE" >/dev/null
+          echo "Rotated apt mirror list ($APT_MIRROR_FILE); new primary: ${candidates[0]}" >&2
+          APT_MIRROR_ROTATED=1
+          return 0
+     fi
+
+     for url in "${APT_FALLBACK_MIRRORS[@]}"; do
+          is_failed_mirror "$url" && continue
+          next="$url"
+          break
+     done
+     [ -n "$next" ] || return 1
+     for src in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+          [ -f "$src" ] || continue
+          if [ "$src" = "/etc/apt/sources.list.d/ubuntu.sources" ]; then
+               sudo sed -i -E "s#^(URIs:[[:space:]]+)https?://[^[:space:]]+#\1${next}#g" "$src"
+          else
+               sudo sed -i -E "s#^(deb(-src)?([[:space:]]+\[[^]]+\])?[[:space:]]+)https?://[^[:space:]]+#\1${next}#g" "$src"
+          fi
+     done
+     echo "Switched apt sources to fallback mirror: $next" >&2
+     APT_MIRROR_ROTATED=1
+     return 0
+}
+
+probe_primary_mirror() {
+     local primary codename
+     primary=$(current_primary_mirror)
+     case "$primary" in
+          http://*|https://*)
+               codename=$(awk -F= '$1=="VERSION_CODENAME"{gsub(/"/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null || true)
+               [ -n "$codename" ] || return 0
+               if ! curl -fsSI --connect-timeout 3 --max-time 5 "${primary%/}/dists/${codename}/InRelease" >/dev/null 2>&1; then
+                    echo "Primary apt mirror $primary failed 5s health probe; rotating" >&2
+                    rotate_apt_mirror || true
+               fi
+               ;;
+     esac
+}
+
+apt_update() {
      local attempt=1
+     local max_attempts=3
      local rc=0
      while [ "$attempt" -le "$max_attempts" ]; do
-          if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 "$timeout_secs" "$@"; then
+          if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 60 \
+               apt-get "${APT_OPTS[@]}" update; then
                return 0
           else
                rc=$?
           fi
           if [ "$attempt" -eq "$max_attempts" ]; then
-               echo "Command failed after $max_attempts attempts (rc=$rc): $*" >&2
+               echo "apt-get update failed after $max_attempts attempts (rc=$rc)" >&2
                return "$rc"
           fi
-          echo "Attempt $attempt/$max_attempts failed (rc=$rc), retrying in 5s: $*" >&2
-          sleep 5
+          echo "apt-get update attempt $attempt/$max_attempts failed (rc=$rc)" >&2
+          if ! rotate_apt_mirror; then
+               sleep 5
+          fi
           attempt=$((attempt + 1))
      done
 }
 
-# Download under a hard timeout with retries (idempotent), then unpack offline
-# so a stalled mirror can never leave dpkg interrupted mid-install.
+# Download under a hard timeout with mirror failover (idempotent), then unpack
+# offline so a stalled mirror can never leave dpkg interrupted mid-install.
 apt_install() {
      local wrapper=()
      if [ "$1" = "--eatmydata" ]; then
           wrapper=(eatmydata)
           shift
      fi
-     sudo_retry_timeout 3 180 apt-get install --no-install-recommends --allow-unauthenticated -yy \
-          --download-only \
-          "${APT_OPTS[@]}" \
-          -o APT::Keep-Downloaded-Packages=true \
-          "$@"
+     local attempt=1
+     local max_attempts=3
+     local timeout_secs=90
+     if [ "$APT_MIRROR_ROTATED" -ne 0 ]; then
+          timeout_secs=180
+     fi
+     local rc=0
+     while [ "$attempt" -le "$max_attempts" ]; do
+          if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=15 "$timeout_secs" \
+               apt-get install --no-install-recommends --allow-unauthenticated -yy \
+               --download-only \
+               "${APT_OPTS[@]}" \
+               -o APT::Keep-Downloaded-Packages=true \
+               "$@"; then
+               rc=0
+               break
+          else
+               rc=$?
+          fi
+          if [ "$attempt" -eq "$max_attempts" ]; then
+               echo "apt-get download failed after $max_attempts attempts (rc=$rc): $*" >&2
+               return "$rc"
+          fi
+          echo "apt-get download attempt $attempt/$max_attempts failed (rc=$rc)" >&2
+          if rotate_apt_mirror; then
+               # Refresh indexes against the new mirror so version skew cannot 404.
+               apt_update
+          else
+               sleep 5
+          fi
+          timeout_secs=180
+          attempt=$((attempt + 1))
+     done
      sudo env DEBIAN_FRONTEND=noninteractive "${wrapper[@]}" apt-get install --no-install-recommends --allow-unauthenticated -yy \
           --no-download \
           -o APT::Keep-Downloaded-Packages=true \
           "$@"
 }
 
-sudo_retry_timeout 3 120 apt-get "${APT_OPTS[@]}" update
+find_apt_mirror_file
+probe_primary_mirror
+apt_update
 
 # Install eatmydata, then use it for the rest.
 apt_install eatmydata
@@ -90,18 +242,12 @@ TEST_PKGS=(
 BUILD_PKGS=(
      autoconf
      automake
-     binfmt-support
      build-essential
      clang
      cppcheck
      docbook-xml
-     gcc-aarch64-linux-gnu
-     gcc-arm-linux-gnueabihf
-     gcc-arm-none-eabi
      gettext
      gnupg
-     libc6-dev-arm64-cross
-     libc6-dev-armhf-cross
      libev-dev
      libevent-dev
      libffi-dev
@@ -113,9 +259,6 @@ BUILD_PKGS=(
      locales
      python3-pip
      python3-setuptools
-     qemu-system
-     qemu-system-arm
-     qemu-user-static
      shellcheck
      software-properties-common
      tcl
@@ -128,6 +271,11 @@ if [ "${TEST_ONLY:-0}" = "1" ]; then
      PKGS=("${TEST_PKGS[@]}")
 else
      PKGS=("${TEST_PKGS[@]}" "${BUILD_PKGS[@]}")
+fi
+
+if [ -n "${EXTRA_APT_PKGS:-}" ]; then
+     read -r -a EXTRA_PKGS <<< "$EXTRA_APT_PKGS"
+     PKGS+=("${EXTRA_PKGS[@]}")
 fi
 
 apt_install --eatmydata "${PKGS[@]}"
@@ -156,5 +304,7 @@ sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/dumpcap
 # Add ourselves to the wireshark group (still need "sg wireshark..." for it to take effect)
 sudo usermod -aG wireshark "$(id -nu)"
 
-# Copy archives back for caching
-cp /var/cache/apt/archives/*.deb ~/ci-cache/apt/ || true
+# Drop superseded .deb versions so rolling caches do not grow unboundedly.
+sudo apt-get autoclean
+rm -f ~/ci-cache/apt/*.deb
+cp /var/cache/apt/archives/*.deb ~/ci-cache/apt/ 2>/dev/null || true
