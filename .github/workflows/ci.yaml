@@ -113,10 +113,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -190,10 +199,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -245,10 +263,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -310,10 +337,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -355,23 +391,31 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Add i386 architecture
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update -qq
+        run: sudo dpkg --add-architecture i386
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/ci-cache
+          key: ${{ steps.apt-cache-key.outputs.key }}-i386
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.key }}
+            ${{ steps.apt-cache-key.outputs.prefix }}-
+
       - name: Install dependencies
         env:
-          TEST_NETWORK: ${{ matrix.TEST_NETWORK }}
+          EXTRA_APT_PKGS: gcc-multilib libsodium-dev:i386 libsqlite3-dev:i386 zlib1g-dev:i386
         run: |
           bash -x .github/scripts/setup.sh
-          sudo apt-get install --no-install-recommends -yy \
-            gcc-multilib \
-            libsodium-dev:i386 \
-            libsqlite3-dev:i386 \
-            zlib1g-dev:i386
 
       - name: Build
         env:
@@ -397,10 +441,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -450,10 +503,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -542,10 +604,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -667,10 +738,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -746,10 +826,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -816,10 +905,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -881,10 +979,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:
@@ -1002,10 +1109,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         env:

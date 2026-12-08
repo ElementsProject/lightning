@@ -57,10 +57,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Compute apt cache key
+        id: apt-cache-key
+        run: |
+          prefix="apt-${{ runner.os }}-${ImageOS:-default}"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}-${ImageVersion:-$(date -u +%G-W%V)}-${{ hashFiles('.github/scripts/setup.sh', '.github/scripts/install-bitcoind.sh') }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@v6
         with:
           path: ~/ci-cache
-          key: apt-${{ runner.os }}
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-cache-key.outputs.prefix }}-
 
       - name: Install dependencies
         run: |
