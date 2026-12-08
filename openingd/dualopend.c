@@ -2228,17 +2228,16 @@ static bool run_tx_interactive(struct state *state,
 		}
 
 		if (!(we_complete && they_complete)) {
-			we_complete = !send_next(state, tx_state, &psbt, &aborted);
+			we_complete = !send_next(state, tx_state, orig_psbt,
+						 &aborted);
 			if (aborted)
 				return false;
+			psbt = *orig_psbt;
 		}
 	}
 
 	/* Sort psbt! */
 	psbt_sort_by_serial_id(psbt);
-
-	/* Return the 'finished' psbt */
-	*orig_psbt = psbt;
 	return true;
 }
 
