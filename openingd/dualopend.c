@@ -1594,9 +1594,18 @@ static void init_changeset(struct tx_state *tx_state, struct wally_psbt *psbt)
 	tx_state->changeset = psbt_get_changeset(tx_state, empty_psbt, psbt);
 }
 
-static void handle_tx_abort(struct state *state, u8 *msg)
+static void handle_tx_abort(struct state *state, u8 *msg, bool awaiting_rbf_ack)
 {
 	const char *desc;
+
+	if (awaiting_rbf_ack) {
+		struct channel_id cid;
+		u8 *data;
+
+		if (!fromwire_tx_abort(tmpctx, msg, &cid, &data))
+			open_err_fatal(state, "Parsing tx_abort %s", tal_hex(msg, msg));
+		check_channel_id(state, &cid, &state->channel_id);
+	}
 
 	/*
 	 * BOLT #2:
@@ -1610,7 +1619,9 @@ static void handle_tx_abort(struct state *state, u8 *msg)
 		/* If they sent this after their tx-sigs, it's a
 		 * protocol error (they MUST NOT send tx_abort after
 		 * transmitting tx_signatures). */
-		if (state->tx_state->remote_funding_sigs_rcvd)
+		/* While waiting for an RBF ack, tx_state still describes the
+		 * previous attempt, not the unsigned candidate being aborted. */
+		if (!awaiting_rbf_ack && state->tx_state->remote_funding_sigs_rcvd)
 			open_err_fatal(state, "tx-abort rcvd after"
 				       " tx-sigs");
 
@@ -1628,7 +1639,7 @@ static void handle_tx_abort(struct state *state, u8 *msg)
 		 * signatures the peer may still broadcast, so lightningd
 		 * must remember the channel (it checks our sigs-sent flag
 		 * before deleting anything). */
-		if (state->tx_state->local_funding_sigs_sent)
+		if (!awaiting_rbf_ack && state->tx_state->local_funding_sigs_sent)
 			status_unusual("tx-abort rcvd after we sent tx-sigs;"
 				       " remembering channel");
 
@@ -1679,7 +1690,8 @@ static u8 *handle_channel_ready(struct state *state, u8 *msg)
 
 /*~ Handle random messages we might get during opening negotiation, (eg. gossip)
  * returning the first non-handled one, or NULL if we aborted negotiation. */
-static u8 *opening_negotiate_msg(const tal_t *ctx, struct state *state)
+static u8 *opening_negotiate_msg(const tal_t *ctx, struct state *state,
+				 bool awaiting_rbf_ack)
 {
 	/* This is an event loop of its own.  That's generally considered poor
 	 * form, but we use it in a very limited way. */
@@ -1748,7 +1760,7 @@ static u8 *opening_negotiate_msg(const tal_t *ctx, struct state *state)
 				dualopen_shutdown(state);
 			return NULL;
 		case WIRE_TX_ABORT:
-			handle_tx_abort(state, msg);
+			handle_tx_abort(state, msg, awaiting_rbf_ack);
 			return NULL;
 		case WIRE_TX_INIT_RBF:
 		case WIRE_OPEN_CHANNEL2:
@@ -1826,7 +1838,7 @@ static bool run_tx_interactive(struct state *state,
 		 * they have to re-affirm every time  */
 		they_complete = false;
 
-		msg = opening_negotiate_msg(tmpctx, state);
+		msg = opening_negotiate_msg(tmpctx, state, false);
 		if (!msg)
 			return false;
 		t = fromwire_peektype(msg);
@@ -2150,7 +2162,7 @@ static bool run_tx_interactive(struct state *state,
 			they_complete = true;
 			break;
 		case WIRE_TX_ABORT:
-			handle_tx_abort(state, msg);
+			handle_tx_abort(state, msg, false);
 			return false;
 		case WIRE_INIT:
 		case WIRE_ERROR:
@@ -2419,7 +2431,7 @@ static u8 *accepter_commits(struct state *state,
 	peer_write(state->pps, take(commit_msg));
 
 	/* Wait for the peer to send us our commitment tx signature */
-	msg = opening_negotiate_msg(tmpctx, state);
+	msg = opening_negotiate_msg(tmpctx, state, false);
 	if (!msg) {
 		*err_reason = NULL;
 		tal_free(pbase);
@@ -3098,7 +3110,7 @@ static u8 *opener_commits(struct state *state,
 	peer_billboard(false, "channel open: commitment sent, waiting for reply");
 
 	/* Wait for the peer to send us our commitment tx signature */
-	msg = opening_negotiate_msg(tmpctx, state);
+	msg = opening_negotiate_msg(tmpctx, state, false);
 	if (!msg) {
 		*err_reason = NULL;
 		revert_channel_state(state);
@@ -3239,7 +3251,7 @@ static void opener_start(struct state *state, u8 *msg)
 		       " accept_channel2");
 
 	/* ... since their reply should be immediate. */
-	msg = opening_negotiate_msg(tmpctx, state);
+	msg = opening_negotiate_msg(tmpctx, state, false);
 	if (!msg)
 		return;
 
@@ -3722,7 +3734,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 	peer_write(state->pps, take(msg));
 
 	/* ... since their reply should be immediate. */
-	msg = opening_negotiate_msg(tmpctx, state);
+	msg = opening_negotiate_msg(tmpctx, state, true);
 	if (!msg) {
 		open_abort(state, "%s", "Unable to init rbf");
 		return;
@@ -4443,7 +4455,7 @@ static u8 *handle_peer_in(struct state *state)
 		rbf_remote_start(state, msg);
 		return NULL;
 	case WIRE_TX_ABORT:
-		handle_tx_abort(state, msg);
+		handle_tx_abort(state, msg, false);
 		return NULL;
 	case WIRE_ANNOUNCEMENT_SIGNATURES:
 		handle_announcement_signatures(state, msg);
