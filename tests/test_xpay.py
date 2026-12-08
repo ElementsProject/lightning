@@ -2538,3 +2538,82 @@ def test_sendamount_maxparts(node_factory):
             r'json_getroutes called: .*"maxparts":1,',
         ]
     )
+
+
+def test_xpay_dustsize(node_factory):
+    """xpay dustsize_msat overpays so every part is at least that big"""
+    # --min-capacity-sat defaults to 10000 sat, but we want three narrow
+    # channels so a payment is forced to be split across all three paths.
+    l1, l2, n1, n2, n3 = node_factory.get_nodes(5, opts={"min-capacity-sat": 1000})
+
+    open_channels(
+        [(l1, n1), (n1, l2), (l1, n2), (n2, l2), (l1, n3), (n3, l2)],
+        fundamount=100_000,
+        wait_for_announce=True,
+    )
+
+    # Zero is rejected before we try to pay.
+    inv0 = l2.rpc.invoice("1000sat", "dust-zero", "dust-zero")
+    with pytest.raises(RpcError, match="dustsize_msat must be greater than 0"):
+        l1.rpc.xpay(invstring=inv0["bolt11"], dustsize_msat=0)
+    l2.rpc.delinvoice("dust-zero", "unpaid")
+
+    # 900 sat paid with a 1000 sat floor: a single part overpays.
+    single = 1_000_000
+    inv = l2.rpc.invoice("900sat", "dust-single", "dust-single")
+    ret = l1.rpc.xpay(invstring=inv["bolt11"], dustsize_msat=single)
+    assert ret["amount_msat"] == 900_000
+    assert ret["amount_sent_msat"] >= Millisatoshi(single)
+    assert ret["successful_parts"] == 1
+    paid = only_one(l2.rpc.listinvoices("dust-single")["invoices"])
+    assert paid["status"] == "paid"
+    assert paid["amount_received_msat"] == Millisatoshi(single)
+
+    # See how much each path can carry (the first payment drained one of
+    # them a little), then ask for 2.5x that with a dustsize of 0.9x: two
+    # parts cannot carry the payment, and three parts of dustsize can.
+    def spendable(node, peer):
+        return min(
+            c["spendable_msat"]
+            for c in node.rpc.listpeerchannels(peer.info["id"])["channels"]
+            if c["state"] == "CHANNELD_NORMAL"
+        )
+
+    capacity = min(
+        spendable(l1, n1),
+        spendable(n1, l2),
+        spendable(l1, n2),
+        spendable(n2, l2),
+        spendable(l1, n3),
+        spendable(n3, l2),
+    )
+    dustsize = capacity * 9 // 10
+    amount = capacity * 5 // 2
+    assert dustsize > 10 * single
+    assert amount > 2 * capacity
+    assert 3 * dustsize >= amount
+    assert amount > 2 * dustsize  # overpay stays below dustsize
+
+    inv = l2.rpc.invoice(
+        amount_msat=amount, label="dust-multi", description="dust-multi"
+    )
+    ret = l1.rpc.xpay(invstring=inv["bolt11"], dustsize_msat=dustsize)
+    assert ret["amount_msat"] == amount
+    assert ret["successful_parts"] == 3
+    assert ret["amount_sent_msat"] >= Millisatoshi(3 * dustsize)
+
+    paid = only_one(l2.rpc.listinvoices("dust-multi")["invoices"])
+    assert paid["status"] == "paid"
+    assert paid["amount_received_msat"] >= Millisatoshi(amount)
+    assert paid["amount_received_msat"] < Millisatoshi(amount + dustsize)
+
+    # Each path carried one part, and every part delivered at least the
+    # dustsize to the destination.
+    for n in (n1, n2, n3):
+        parts = [
+            f["out_msat"]
+            for f in n.rpc.listforwards()["forwards"]
+            if f["status"] == "settled" and f["out_msat"] >= dustsize
+        ]
+        assert len(parts) == 1
+        assert parts[0] >= dustsize

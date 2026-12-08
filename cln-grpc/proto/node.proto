@@ -4590,6 +4590,7 @@ message XpayRequest {
 	optional bytes localinvreqid = 10;
 	optional bool dev_use_shadow = 11;
 	optional uint32 maxparts = 12;
+	optional Amount dustsize_msat = 13;
 }
 
 message XpayResponse {

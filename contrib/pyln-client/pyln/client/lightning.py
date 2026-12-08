@@ -1195,7 +1195,7 @@ class LightningRpc(UnixDomainSocketRpc):
 
     def xpay(self, invstring, amount_msat=None, maxfee=None, retry_for=None,
              partial_msat=None, maxdelay=None, payer_note=None, label=None, localinvreqid=None,
-             dev_use_shadow=None, maxparts=None):
+             dev_use_shadow=None, maxparts=None, dustsize_msat=None):
         """
         Send payment specified by {invstring}.
         """
@@ -1207,6 +1207,7 @@ class LightningRpc(UnixDomainSocketRpc):
             "partial_msat": partial_msat,
             "maxdelay": maxdelay,
             "maxparts": maxparts,
+            "dustsize_msat": dustsize_msat,
             "label": label,
             "localinvreqid": localinvreqid,
             "dev_use_shadow": dev_use_shadow,

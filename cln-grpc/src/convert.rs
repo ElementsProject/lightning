@@ -7347,6 +7347,7 @@ impl From<requests::XpayRequest> for pb::XpayRequest {
         Self {
             amount_msat: c.amount_msat.map(|f| f.into()), // Rule #2 for type msat?
             dev_use_shadow: c.dev_use_shadow, // Rule #2 for type boolean?
+            dustsize_msat: c.dustsize_msat.map(|f| f.into()), // Rule #2 for type msat?
             invstring: c.invstring, // Rule #2 for type string
             label: c.label, // Rule #2 for type string?
             // Field: Xpay.layers[]
@@ -9631,6 +9632,7 @@ impl TryFrom<pb::XpayRequest> for requests::XpayRequest {
         Ok(Self {
             amount_msat: c.amount_msat.map(|a| a.into()), // Rule #1 for type msat?
             dev_use_shadow: c.dev_use_shadow, // Rule #1 for type boolean?
+            dustsize_msat: c.dustsize_msat.map(|a| a.into()), // Rule #1 for type msat?
             invstring: c.invstring, // Rule #1 for type string
             label: c.label, // Rule #1 for type string?
             layers: Some(c.layers.into_iter().map(|s| s.into()).collect()), // Rule #4

@@ -4780,6 +4780,7 @@
         "XpayRequest": {
             "Xpay.amount_msat": 2,
             "Xpay.dev_use_shadow": 11,
+            "Xpay.dustsize_msat": 13,
             "Xpay.invstring": 1,
             "Xpay.label": 9,
             "Xpay.layers[]": 4,
@@ -8663,6 +8664,7 @@
             "10": "optional bytes",
             "11": "optional bool",
             "12": "optional uint32",
+            "13": "optional Amount",
             "2": "optional Amount",
             "3": "optional Amount",
             "4": "repeated string",
@@ -19515,6 +19517,10 @@
         },
         "Xpay.dev_use_shadow": {
             "added": "v26.06",
+            "deprecated": null
+        },
+        "Xpay.dustsize_msat": {
+            "added": "v27.03",
             "deprecated": null
         },
         "Xpay.failed_parts": {
