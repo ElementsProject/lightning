@@ -6048,9 +6048,6 @@ def test_open_channel2_tx_add_output_above_max_supply(node_factory, bitcoind):
 @unittest.skipIf(
     TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
 )
-@pytest.mark.xfail(
-    not VALGRIND, strict=True, reason="dualopend leaks updated psbt on tx_abort"
-)
 def test_open_channel2_tx_add_output_sum_above_max_supply(node_factory, bitcoind):
     """Two legal tx_add_output amounts that sum over MAX_MONEY must abort.
 
