@@ -64,4 +64,5 @@ void migrate_datastore_commando_runes(struct lightningd *ld, struct db *db);
 void migrate_runes_idfix(struct lightningd *ld, struct db *db);
 void migrate_fix_payments_faildetail_type(struct lightningd *ld, struct db *db);
 void migrate_backfill_bwatch_tables(struct lightningd *ld, struct db *db);
+void migrate_backfill_unconfirmed_txs(struct lightningd *ld, struct db *db);
 #endif /* LIGHTNING_WALLET_MIGRATIONS_H */
