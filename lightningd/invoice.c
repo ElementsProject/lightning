@@ -852,6 +852,9 @@ invoice_complete(struct invoice_info *info,
 
 	b11enc = bolt11_encode(info, info->b11, false,
 			       hsm_sign_b11, info->cmd->ld);
+	if (!b11enc)
+		return command_fail(info->cmd, JSONRPC2_INVALID_PARAMS,
+				    "Invoice too large to encode");
 
 	/* Check duplicate preimage (unlikely unless they specified it!) */
 	if (invoices_find_by_rhash(wallet->invoices,
@@ -1718,6 +1721,9 @@ static struct command_result *json_createinvoice(struct command *cmd,
 		/* This adds the signature */
 		char *b11enc = bolt11_encode(cmd, b11, have_n,
 					     hsm_sign_b11, cmd->ld);
+		if (!b11enc)
+			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+					    "Invoice too large to encode");
 
 		if (!b11->description)
 			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
@@ -2005,6 +2011,9 @@ static struct command_result *json_signinvoice(struct command *cmd,
 	/* This adds the signature */
 	char *b11enc = bolt11_encode(cmd, b11, have_n,
 				     hsm_sign_b11, cmd->ld);
+	if (!b11enc)
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "Invoice too large to encode");
 
         /* BOLT #11:
          * A writer:
