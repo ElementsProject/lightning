@@ -774,14 +774,27 @@ void handle_query_channel_range(struct peer *peer, const u8 *msg)
 	else
 		query_option_flags = 0;
 
-	/* Unknown chain_hash: reply with sync_complete=false. */
+	/* Fix up number_of_blocks to avoid overflow. */
+	if (first_blocknum + number_of_blocks < first_blocknum)
+		number_of_blocks = UINT32_MAX - first_blocknum;
+
+	/* BOLT #7:
+	 * The receiver of `query_channel_range`:
+	 * ...
+	 *   - MUST respond with one or more `reply_channel_range`:
+	 *     - MUST set with `chain_hash` equal to that of `query_channel_range`,
+	 * ...
+	 *     - the final `reply_channel_range` message:
+	 * ...
+	 *     - MUST set `sync_complete` to `true`.
+	 */
 	if (!bitcoin_blkid_eq(&chainparams->genesis_blockhash, &chain_hash)) {
 		status_peer_debug(&peer->id,
 				  "query_channel_range with chainhash %s",
 				  fmt_bitcoin_blkid(tmpctx, &chain_hash));
-		u8 *end = towire_reply_channel_range(NULL, &chain_hash, first_blocknum,
-		                                     number_of_blocks, false,
-		                                     encoding_start(tmpctx, true), NULL);
+		u8 *end = towire_reply_channel_range(
+		    NULL, &chain_hash, first_blocknum, number_of_blocks, true,
+		    encoding_start(tmpctx, true), NULL);
 		inject_peer_msg(peer, take(end));
 		return;
 	}
@@ -793,10 +806,6 @@ void handle_query_channel_range(struct peer *peer, const u8 *msg)
 		warning_to_peer(peer, "Bad concurrent query_channel_range");
 		return;
 	}
-
-	/* Fix up number_of_blocks to avoid overflow. */
-	if (first_blocknum + number_of_blocks < first_blocknum)
-		number_of_blocks = UINT_MAX - first_blocknum;
 
 	/* Gathering the scids is cheap; we work out timestamps/checksums
 	 * (and actually send the replies) lazily, as we trickle them out

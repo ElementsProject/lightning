@@ -946,7 +946,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
                     # encoded_short_ids
                     + '000100']
 
-    # Unknown chain: incomplete, but encoded_short_ids still has encoding type
+    # Unknown chain: complete, and encoded_short_ids still has encoding type
     msgs = l4.query_gossip('query_channel_range',
                            'ff' * 32,
                            0, 1000000,
@@ -956,9 +956,27 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
                     # blockhash
                     + 'ff' * 32
                     # first_blocknum, number_of_blocks, complete
-                    + format(0, '08x') + format(1000000, '08x') + '00'
+                    + format(0, '08x') + format(1000000, '08x') + '01'
                     # encoded_short_ids
                     + '000100']
+
+    # Unknown chain with overflowing range: clamped, complete, valid encoding
+    msgs = l4.query_gossip(
+        "query_channel_range",
+        "ff" * 32,
+        100,
+        0xFFFFFFFF,
+        filters=["0109", "0107", "0012"],
+    )
+    # reply_channel_range == 264
+    assert msgs == [
+        "0108"
+        + "ff" * 32
+        + format(100, "08x")
+        + format(0xFFFFFFFF - 100, "08x")
+        + "01"
+        + "000100"
+    ]
 
     # Make l4 split reply into two (technically async)
     l4.rpc.dev_set_max_scids_encode_size(max=9)
