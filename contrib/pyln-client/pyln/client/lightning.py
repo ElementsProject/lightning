@@ -901,7 +901,8 @@ class LightningRpc(UnixDomainSocketRpc):
         return self.call("getroute", payload)
 
     def getroutes(self, source, destination, amount_msat, layers, maxfee_msat,
-                  final_cltv, maxdelay=None, maxparts=None, maxhops=None):
+                  final_cltv, maxdelay=None, maxparts=None, maxhops=None,
+                  dustsize_msat=None):
         """Find routes from {source} to {destination} for {amount_msat},
         applying {layers}, paying no more than {maxfee_msat},
         ending in {final_cltv}.
@@ -916,6 +917,7 @@ class LightningRpc(UnixDomainSocketRpc):
             "maxdelay": maxdelay,
             "maxparts": maxparts,
             "maxhops": maxhops,
+            "dustsize_msat": dustsize_msat,
         }
         return self.call("getroutes", payload)
 
