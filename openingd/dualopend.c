@@ -3741,6 +3741,12 @@ static void rbf_local_start(struct state *state, u8 *msg)
 	check_channel_id(state, &cid, &state->channel_id);
 
 	if (ack_rbf_tlvs && ack_rbf_tlvs->funding_output_contribution) {
+		if (*ack_rbf_tlvs->funding_output_contribution < 0) {
+			open_abort(state,
+				   "Negative funding_output_contribution %"PRIi64,
+				   *ack_rbf_tlvs->funding_output_contribution);
+			return;
+		}
 		tx_state->accepter_funding =
 			amount_sat(*ack_rbf_tlvs->funding_output_contribution);
 
@@ -3871,8 +3877,24 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 
 	/* Maybe they want a different funding amount! */
 	if (init_rbf_tlvs && init_rbf_tlvs->funding_output_contribution) {
+		if (*init_rbf_tlvs->funding_output_contribution < 0) {
+			open_abort(state,
+				   "Negative funding_output_contribution %"PRIi64,
+				   *init_rbf_tlvs->funding_output_contribution);
+			goto free_rbf_ctx;
+		}
 		tx_state->opener_funding =
 			amount_sat(*init_rbf_tlvs->funding_output_contribution);
+
+		if (amount_sat_greater(tx_state->opener_funding,
+				       max_channel_funding(state->our_features,
+							   state->their_features))) {
+			open_abort(state,
+				   "opener's funding_satoshis %s too large",
+				   fmt_amount_sat(tmpctx,
+						  tx_state->opener_funding));
+			goto free_rbf_ctx;
+		}
 
 		if (!amount_sat_eq(tx_state->opener_funding,
 				   state->tx_state->opener_funding))
