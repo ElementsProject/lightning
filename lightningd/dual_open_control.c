@@ -2318,6 +2318,16 @@ static void rbf_got_offer(struct subd *dualopend, const u8 *msg)
 	else
 		payload->channel_max = chainparams->max_funding;
 
+	if (amount_sat_greater(payload->their_proposed_funding,
+			       payload->channel_max)) {
+		subd_send_msg(dualopend,
+			      take(towire_dualopend_fail(NULL,
+					"Error. Proposed funding"
+					" too large")));
+		tal_free(payload);
+		return;
+	}
+
 	tal_add_destructor2(dualopend, rbf_channel_remove_dualopend, payload);
 	plugin_hook_call_rbf_channel(dualopend->ld, NULL, payload);
 }
