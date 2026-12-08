@@ -6048,6 +6048,9 @@ def test_open_channel2_tx_add_output_above_max_supply(node_factory, bitcoind):
 @unittest.skipIf(
     TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
 )
+@pytest.mark.xfail(
+    not VALGRIND, strict=True, reason="dualopend leaks updated psbt on tx_abort"
+)
 def test_open_channel2_tx_add_output_sum_above_max_supply(node_factory, bitcoind):
     """Two legal tx_add_output amounts that sum over MAX_MONEY must abort.
 
@@ -6119,6 +6122,11 @@ def test_open_channel2_tx_add_output_sum_above_max_supply(node_factory, bitcoind
             second_sats, first_sats
         )
     )
+
+    # Keep the peer connected while checking dev-memleak so dualopend is still
+    # alive waiting for tx_abort ack and gets scanned deterministically.
+    if not VALGRIND:
+        assert l1.rpc.dev_memleak()["leaks"] == []
 
     # node is still up
     assert l1.rpc.getinfo()["id"] == l1.info["id"]
