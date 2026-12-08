@@ -135,6 +135,24 @@ void migrate_backfill_bwatch_tables(struct lightningd *ld UNNEEDED, struct db *d
 	db_exec_prepared_v2(take(stmt));
 }
 
+/* migrate_backfill_bwatch_tables() only copied confirmed transactions, but
+ * our_txs keeps unconfirmed ones too (blockheight 0), and we re-watch those
+ * at startup.  Copy the ones it left out. */
+void migrate_backfill_unconfirmed_txs(struct lightningd *ld UNNEEDED,
+				      struct db *db)
+{
+	struct db_stmt *stmt;
+
+	stmt = db_prepare_v2(db,
+		SQL("INSERT INTO our_txs "
+		    "(txid, blockheight, txindex, rawtx) "
+		    "SELECT id, 0, 0, rawtx "
+		    "FROM transactions "
+		    "WHERE blockheight IS NULL AND rawtx IS NOT NULL "
+		    "ON CONFLICT(txid) DO NOTHING;"));
+	db_exec_prepared_v2(take(stmt));
+}
+
 /* Do not reorder or remove elements from this array, it is used to
  * migrate existing databases from a previous state, based on the
  * string indices */
@@ -1270,6 +1288,8 @@ static const struct db_migration dbmigrations[] = {
 	 " WHERE remote_funding IS NOT NULL;"), NULL,
      /* The revert drops the column */
      NULL, NULL},
+    /* The last migration in v26.12 */
+    {NULL, migrate_backfill_unconfirmed_txs, NULL, NULL},
 };
 
 const struct db_migration *get_db_migrations(size_t *num)
