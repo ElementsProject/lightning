@@ -743,6 +743,27 @@ static void send_channel_announce_sigs(struct channel *channel)
 	cg->sent_sigs = true;
 }
 
+/* The states where we send our announcement_signatures on our own */
+static bool ready_to_send_announce_sigs(const struct channel *channel)
+{
+	switch (channel->channel_gossip->state) {
+	case CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS:
+	case CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH:
+	case CGOSSIP_ANNOUNCED:
+		return true;
+	case CGOSSIP_CHANNEL_DEAD:
+	case CGOSSIP_CHANNEL_UNANNOUNCED_DYING:
+	case CGOSSIP_CHANNEL_ANNOUNCED_DYING:
+	case CGOSSIP_CHANNEL_ANNOUNCED_DEAD:
+	case CGOSSIP_PRIVATE_WAITING_FOR_USABLE:
+	case CGOSSIP_PRIVATE:
+	case CGOSSIP_WAITING_FOR_USABLE:
+	case CGOSSIP_WAITING_FOR_SCID:
+		return false;
+	}
+	fatal("Bad channel_gossip_state %u", channel->channel_gossip->state);
+}
+
 static void send_channel_announce_sigs_once(struct channel *channel)
 {
 	struct channel_gossip *cg = channel->channel_gossip;
@@ -1236,7 +1257,14 @@ void channel_gossip_channel_reestablished(struct channel *channel,
 	/* We can re-xmit sigs once per reconnect */
 	channel->channel_gossip->sent_sigs = false;
 
-	if (announcement_sigs_requested)
+	/* Newer bolt 2 text (not yet in the spec version this branch checks):
+	 * - if `my_current_funding_locked` is included with the `announcement_signatures` bit
+	 *   set in the `retransmit_flags`:
+	 *   - if `announce_channel` is set for this channel and the receiving node is ready
+	 *     to send `announcement_signatures` for the corresponding splice transaction:
+	 *     - MUST retransmit `announcement_signatures`.
+	 */
+	if (announcement_sigs_requested && ready_to_send_announce_sigs(channel))
 		send_channel_announce_sigs(channel);
 
 	/* BOLT #7:
