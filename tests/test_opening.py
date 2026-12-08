@@ -141,17 +141,13 @@ def p2wsh(wscript):
 
 @unittest.skipIf(TEST_NETWORK != 'regtest', 'elementsd doesnt yet support PSBT features we need')
 @pytest.mark.openchannel('v2')
-def test_v2_open_feerate_out_of_range(node_factory, bitcoind):
-    """We refuse an open_channel2 whose feerates are outside our bounds.
-
-    dualopend was never given min_feerate/max_feerate at all, and the
-    openchannel2 hook only *reports* our limits, so with no plugin hooked
-    nothing enforced them: the opener could name any feerate in either
-    direction and we would sign for it and store it.
-    """
-    # l1 has expensive estimates, l2 has cheap ones, so what l1 proposes is
-    # well above what l2 will put up with.
-    l1 = node_factory.get_node(feerates=(50000, 50000, 50000, 50000))
+@pytest.mark.parametrize(('estimate', 'feerate', 'reason'), [
+    (7500, '50000perkw', 'funding_feerate_perkw 50000 above maximum 30000'),
+    (50000, '7500perkw', 'commitment_feerate_perkw 50000 above maximum 30000'),
+])
+def test_v2_open_feerate_out_of_range(node_factory, estimate, feerate, reason):
+    """Rejecting an open must not save its feerates."""
+    l1 = node_factory.get_node(feerates=(estimate,) * 4)
     l2 = node_factory.get_node(feerates=(3000, 3000, 3000, 3000),
                                allow_warning=True)
 
@@ -162,15 +158,48 @@ def test_v2_open_feerate_out_of_range(node_factory, bitcoind):
 
     # The abort has to name the channel we're opening, or the opener can't
     # match it up and answers "Unknown channel" instead of failing the open.
-    with pytest.raises(RpcError, match=r'funding_feerate_perkw 50000 above maximum 30000'):
-        l1.rpc.fundchannel(l2.info['id'], 500000)
+    with pytest.raises(RpcError, match=reason):
+        l1.rpc.fundchannel(l2.info['id'], 500000, feerate=feerate)
 
-    l2.daemon.wait_for_log(r'funding_feerate_perkw 50000 above maximum 30000')
+    l2.daemon.wait_for_log(reason)
     assert not l1.daemon.is_in_log(r'Unknown channel for WIRE_TX_ABORT')
-
-    # No channel, and nothing stored to trip over later.
+    assert l2.db_query("SELECT * FROM channel_funding_inflights") == []
+    assert l2.db_query("SELECT * FROM channel_feerates") == []
     assert l2.rpc.listpeerchannels()['channels'] == []
-    assert l2.db_query("SELECT count(*) AS c FROM channel_funding_inflights;")[0]['c'] == 0
+
+
+@unittest.skipIf(TEST_NETWORK != 'regtest', 'elementsd doesnt yet support PSBT features we need')
+@pytest.mark.openchannel('v2')
+def test_v2_rbf_feerate_out_of_range(node_factory, bitcoind):
+    """Rejecting an RBF must not change its saved feerates."""
+    l1 = node_factory.get_node(feerates=(7500,) * 4)
+    l2 = node_factory.get_node(feerates=(3000,) * 4, allow_warning=True)
+
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    original = l1.rpc.fundchannel(l2.info['id'], 500000, feerate='7500perkw')
+    l2.daemon.wait_for_log(' to DUALOPEND_AWAITING_LOCKIN')
+
+    vin = only_one(bitcoind.rpc.decoderawtransaction(original['tx'])['vin'])
+    psbt = l1.rpc.utxopsbt(500000, '50000perkw', 215,
+                           [f"{vin['txid']}:{vin['vout']}"], reservedok=True,
+                           excess_as_change=True)['psbt']
+
+    inflights = l2.db_query("SELECT channel_id, funding_tx_id, funding_feerate "
+                            "FROM channel_funding_inflights")
+    feerates = l2.db_query("SELECT channel_id, hstate, feerate_per_kw "
+                           "FROM channel_feerates")
+    assert only_one(inflights)['funding_feerate'] == 7500
+    assert feerates
+
+    with pytest.raises(RpcError):
+        l1.rpc.openchannel_bump(original['channel_id'], 500000, psbt, '50000perkw')
+
+    l2.daemon.wait_for_log('funding_feerate_perkw 50000 above maximum 30000')
+    assert l2.db_query("SELECT channel_id, funding_tx_id, funding_feerate "
+                       "FROM channel_funding_inflights") == inflights
+    assert l2.db_query("SELECT channel_id, hstate, feerate_per_kw "
+                       "FROM channel_feerates") == feerates
 
 
 @unittest.skipIf(TEST_NETWORK != 'regtest', 'elementsd doesnt yet support PSBT features we need')
