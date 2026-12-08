@@ -5,16 +5,19 @@
   "hook": "htlc_accepted",
   "title": "Hook for handling incoming HTLCs",
   "description": [
-    "The **htlc_accepted** hook is called whenever an incoming HTLC is accepted.",
+    "The **htlc_accepted** hook is called whenever an incoming HTLC is irrevocably committed in a channel.",
+    "It is called for every incoming HTLC, both payments destined for this node and HTLCs being forwarded to another peer.",
     "",
-    "The plugin can inspect the HTLC and decide to continue processing, fail it, or resolve it.",
+    "The plugin can inspect the HTLC and tell lightningd to continue normal processing, fail it, or resolve it directly with a preimage.",
+    "Returning `resolve` bypasses lightningd's normal final-node safety checks (expiry, amount, payment secret, and multi-part payment handling). Read the USAGE section carefully before using `resolve`.",
     "",
-    "lightningd will replay the HTLCs for which it doesn't have a final verdict during startup.",
-    "This means that, if the plugin response wasn't processed before the HTLC was forwarded, failed, or resolved,",
-    "then the plugin may see the same HTLC again during startup. It is therefore paramount that the plugin is idempotent if it talks to an external system.",
+    "lightningd replays any incoming HTLC that did not reach a final verdict before shutdown during startup, including HTLCs on channels that are shutting down or already on-chain.",
+    "If a plugin's response was not processed before shutdown, the plugin will see the same HTLC again on restart. Plugins that talk to external systems or track multi-part payments must therefore be idempotent.",
+    "",
+    "Register plugins that hold or resolve HTLCs with `--important-plugin` rather than `--plugin`. If a normal plugin crashes while holding an `htlc_accepted` hook, lightningd treats it as having returned `continue`; if an important plugin crashes, lightningd shuts down and replays the HTLC on restart.",
     "",
     "This is a chained hook: plugins are called in order until one returns a result other than `continue`.",
-    "After this the event is considered handled and the remaining plugins are skipped."
+    "After that, the event is considered handled and any remaining plugins are skipped."
   ],
   "request": {
     "required": [
@@ -53,47 +56,53 @@
             ],
             "description": [
               "Indicates that the payload is TLV formatted.",
-              "Only present if the payload was successfully parsed."
+              "Only present if lightningd successfully parsed and validated the onion payload.",
+              "If absent, decoding failed (for example, an unknown even TLV or a failed blinded-path check such as `max_cltv_expiry` or `htlc_minimum_msat`), and all other parsed `onion` fields below will be omitted."
             ]
           },
           "short_channel_id": {
             "type": "short_channel_id",
             "description": [
-              "Determines the channel that the sender is hinting should be used next.",
-              "Not present if this node is the final destination."
+              "The channel the sender hinted should be used for the next hop.",
+              "Only present when forwarding; absent if this node is the final destination (or if `onion.type` is absent)."
             ]
           },
           "next_node_id": {
             "type": "pubkey",
             "description": [
-              "The node_id of the next hop.",
-              "Only present if specified in the onion payload."
+              "The `node_id` of the next hop (used in blinded paths).",
+              "Only present when forwarding by node ID; absent if this node is the final destination."
             ]
           },
           "forward_msat": {
             "type": "msat",
             "description": [
-              "The amount to forward to the next hop."
+              "The `amt_to_forward` value from the onion payload.",
+              "When forwarding, this is the amount to send to the next hop.",
+              "When this node is the final destination, this is the amount the sender intended this HTLC to deliver. It is not guaranteed to match `htlc.amount_msat`: before resolving, check that `htlc.amount_msat >= onion.forward_msat` and always use `htlc.amount_msat` as the real received amount."
             ]
           },
           "outgoing_cltv_value": {
             "type": "u32",
             "description": [
-              "Determines what the CLTV value for the HTLC that we forward to the next hop should be."
+              "The `outgoing_cltv_value` block height from the onion payload.",
+              "When forwarding, this is the CLTV expiry to set on the outgoing HTLC.",
+              "When this node is the final destination, this is the final CLTV expiry block height the sender intended for this HTLC. Before resolving, check that `htlc.cltv_expiry >= onion.outgoing_cltv_value`."
             ]
           },
           "total_msat": {
             "type": "msat",
             "description": [
-              "The total payment amount.",
-              "Only present for final recipients using modern TLV payloads."
+              "The total payment amount across all parts of a multi-part payment (MPP), as stated by the sender.",
+              "Only present for final recipients when `payment_secret` is also present; when absent on a final hop, treat `total_msat` as equal to `onion.forward_msat`.",
+              "This is not the amount locked in this single HTLC: always check `htlc.amount_msat` (or the sum of `htlc.amount_msat` across all parts of the MPP set)."
             ]
           },
           "payment_secret": {
             "type": "secret",
             "description": [
-              "The payment secret (which the payer should have obtained from the invoice) provided by the sender.",
-              "Only present for final recipients."
+              "The 32-byte payment secret from the invoice (or, for BOLT #12 blinded paths, the decrypted 32-byte `path_id`) provided by the sender.",
+              "Only present for final recipients. If your payment expects a secret, verify that this field is present and matches (using constant-time comparison) before resolving."
             ]
           },
           "payment_metadata": {
@@ -135,36 +144,39 @@
             "added": "v0.12.0",
             "type": "short_channel_id",
             "description": [
-              "The channel this HTLC is coming from."
+              "The channel this HTLC came from (its real `short_channel_id`, or its local alias if the channel is not yet confirmed)."
             ]
           },
           "id": {
             "added": "v0.12.0",
             "type": "u64",
             "description": [
-              "The unique HTLC identifier assigned by the channel peer."
+              "The unique per-channel HTLC identifier assigned by the channel peer."
             ]
           },
           "amount_msat": {
             "added": "v0.12.0",
             "type": "msat",
             "description": [
-              "The amount received in this HTLC.",
-              "This amount minus the `forward_msat` amount is the fee that will stay with us."
+              "The actual amount locked in this incoming HTLC.",
+              "When forwarding, `htlc.amount_msat` minus `onion.forward_msat` is the routing fee kept by this node.",
+              "When resolving as the final destination, this is the real amount you will receive for this HTLC (for MPP, only this part's share). Always check `htlc.amount_msat >= onion.forward_msat` and never trust `onion.forward_msat` or `onion.total_msat` alone."
             ]
           },
           "cltv_expiry": {
             "type": "u32",
             "description": [
-              "Determines when the HTLC reverts back to the sender.",
-              "`cltv_expiry` minus `outgoing_cltv_value` should be equal or larger than our `cltv_delta` setting."
+              "The absolute Bitcoin block height at which this HTLC expires and can be reclaimed on-chain by the peer.",
+              "When forwarding, `htlc.cltv_expiry - onion.outgoing_cltv_value` must be at least your `cltv-delta` setting.",
+              "When resolving as the final destination, `htlc.cltv_expiry` must be at least `onion.outgoing_cltv_value`, and far enough above the current block height (at least `cltv-final` blocks, and more than `(cltv-delta + 1) / 2` blocks) so lightningd can claim the HTLC on-chain if the peer is unresponsive."
             ]
           },
           "cltv_expiry_relative": {
             "type": "integer",
             "description": [
-              "Hints how much time we still have to claim the HTLC.",
-              "It is the `cltv_expiry` minus the current blockheight and is passed along mainly to avoid the plugin having to look up the current blockheight."
+              "Signed number of blocks remaining until `htlc.cltv_expiry` (`htlc.cltv_expiry - current_blockheight`) at the moment this hook was called.",
+              "Can be `0` or negative if the HTLC is already expired (for example, on replay after a restart or from a misbehaving peer).",
+              "This value is a snapshot and becomes stale if your plugin holds the HTLC while new blocks arrive: always re-check `htlc.cltv_expiry` against the current block height right before returning `resolve`."
             ]
           },
           "payment_hash": {
@@ -186,7 +198,7 @@
         "type": "hash",
         "description": [
           "The `channel_id` we intend to forward the HTLC to.",
-          "Will not be present if the `short_channel_id` was invalid or we were the final destination."
+          "Absent if we are the final destination, if the onion could not be parsed, or if no matching outgoing channel was found."
         ]
       }
     }
@@ -222,18 +234,18 @@
           "If the node is the final destination, the plugin can also replace the amount of the invoice that belongs to the payment_hash by specifying invoice_msat.",
           "",
           "",
-          "`fail` will tell lightningd to fail the HTLC with a given hex-encoded `failure_message` (please refer to BOLT #4 for details: `incorrect_or_unknown_payment_details` is the most common).",
+          "`fail` will tell lightningd to fail the HTLC with a given hex-encoded `failure_message` (see BOLT #4 and the USAGE section below for common final-node encodings; `incorrect_or_unknown_payment_details` is the most common). If the HTLC arrived on a blinded path, lightningd automatically replaces the failure with `invalid_onion_blinding` as required by BOLT #4.",
           "",
           "Instead of `failure_message` the response can contain a hex-encoded `failure_onion` that will be used instead (please refer to the BOLT #4 for details).",
           "This can be used, for example, if you're writing a bridge between two Lightning Networks. Note that lightningd will apply the obfuscation step to the value",
           "returned here with its own shared secret (and key type `ammag`) before returning it to the previous hop.",
           "",
           "",
-          "`resolve` instructs lightningd to claim the HTLC. The plugin gives the `payment_key`, which is the preimage for the `payment_hash` in the call.",
-          "lightningd hashes the `payment_key` and compares the result with the `payment_hash`. If the values do not match, lightningd fails the HTLC with `incorrect_or_unknown_payment_details`.",
-          "When the plugin resolves, lightningd skips the normal checks for a final node. These checks include the amount and the CLTV expiry.",
-          "The plugin must make sure that these values are correct. Otherwise it can accept the payment for the wrong amount.",
-          "If the plugin resolves without a `payment_key`, or with an invalid `payment_key`, lightningd stops with a fatal error."
+          "`resolve` instructs lightningd to claim the HTLC using `payment_key` (the 32-byte hex preimage for `htlc.payment_hash`).",
+          "lightningd hashes `payment_key` and compares the result with `htlc.payment_hash`. If they do not match, lightningd fails the HTLC with `incorrect_or_unknown_payment_details`.",
+          "If the plugin resolves without a `payment_key`, or with a syntactically invalid `payment_key` (not 64 hex characters), lightningd stops with a fatal error.",
+          "When the plugin returns `resolve`, lightningd skips all normal final-node, forwarding, and invoice checks (including amount, CLTV expiry, `payment_secret`, and multi-part payment assembly), does not update `listinvoices`, and does not fire `invoice_payment`.",
+          "The plugin is responsible for performing those checks itself to avoid losing funds or triggering force-closes. See the USAGE section below for the complete checklist."
         ]
       },
       "payload": {
@@ -320,5 +332,63 @@
         ]
       }
     }
-  }
+  },
+  "usage": [
+    "**Safely resolving HTLCs**",
+    "",
+    "Returning `resolve` tells lightningd to reveal `payment_key` to your peer immediately and skips all of lightningd's normal payment checks. Getting any of the checks below wrong can let an attacker take your preimage (or goods/service) without paying you, steal funds on-chain when an HTLC expires, or cause unnecessary channel force-closes.",
+    "",
+    "First, consider whether you need `resolve` at all: if you can create a matching invoice via `invoice` RPC (like the built-in `keysend` plugin does) or return `continue` with `invoice_msat` or `payload`, lightningd will perform every protocol check below for you, handle multi-part payments, and record the invoice.",
+    "",
+    "If you do return `resolve`, perform **all** of the following checks first:",
+    "",
+    "1. **Confirm the onion parsed and this node is the final destination.**",
+    "   - Require `onion.type` to be `\"tlv\"`. If `onion.type` is absent, lightningd could not parse or validate the onion payload (for example, unknown even TLV or failed blinded-path constraints). Unless your plugin intentionally decodes custom TLVs from `onion.payload`, return `continue` (or `fail`).",
+    "   - Require `onion.short_channel_id`, `onion.next_node_id`, and `forward_to` to be absent. If any of them is present, this HTLC is a forward, not a payment to this node; return `continue` unless your plugin specifically intercepts forwards (such as a cross-network bridge).",
+    "",
+    "2. **Check the CLTV expiry fields (protects against on-chain loss and force-closes).**",
+    "   - Check `htlc.cltv_expiry >= onion.outgoing_cltv_value`. If `htlc.cltv_expiry < onion.outgoing_cltv_value`, the previous hop shortened the timelock below what the sender set: fail with `final_incorrect_cltv_expiry`.",
+    "   - Check that enough blocks remain before `htlc.cltv_expiry` so lightningd can force-close and sweep the HTLC on-chain if your peer goes offline or refuses to settle after learning `payment_key`:",
+    "     - Compute `remaining = htlc.cltv_expiry - current_blockheight`.",
+    "     - Require `remaining >= cltv_final` (your node's `cltv-final` setting from `listconfigs`, default `18` on mainnet and `10` on testnet, or higher if your invoice advertised a larger `min_final_cltv_expiry_delta`).",
+    "     - Also require `remaining > (cltv_delta + 1) / 2` (integer division, where `cltv_delta` is your `cltv-delta` setting, default `34` on mainnet, giving `17`). lightningd force-closes the channel if a fulfilled incoming HTLC is still committed at block `htlc.cltv_expiry - (cltv_delta + 1) / 2`, so resolving at or below that threshold risks an immediate unilateral close.",
+    "     - If `remaining` is too small (including `0` or negative), fail with `incorrect_or_unknown_payment_details`.",
+    "   - **Do not trust a stale `htlc.cltv_expiry_relative`**: it is computed once when the hook fires. If your plugin holds the HTLC (for MPP parts, user approval, or an external service), re-fetch `current_blockheight` (from `getinfo` or `block_added` notifications) and re-check `htlc.cltv_expiry - current_blockheight` right before returning `resolve`.",
+    "   - **Do not hold an HTLC until `htlc.cltv_expiry`**: if you will not resolve a held HTLC, fail it before `htlc.cltv_expiry` (otherwise the peer will force-close the channel once it expires).",
+    "   - If you are bridging or swapping against an outgoing HTLC or on-chain claim, ensure `htlc.cltv_expiry` is also at least `cltv_delta` blocks after the outgoing expiry.",
+    "",
+    "3. **Check the amount fields (protects against underpayment).**",
+    "   - Always use `htlc.amount_msat` as the real funds locked in the channel. Never trust `onion.forward_msat` or `onion.total_msat` alone, as those are only numbers inside the onion.",
+    "   - Check `htlc.amount_msat >= onion.forward_msat`. If less, fail with `final_incorrect_htlc_amount`.",
+    "   - Check that the total received `htlc.amount_msat` (for a single HTLC, or summed across an MPP set) is at least the expected payment amount. Per BOLT #4, also fail if it exceeds twice the expected amount to prevent accidental gross overpayment. On mismatch, fail with `incorrect_or_unknown_payment_details`.",
+    "",
+    "4. **Verify `onion.payment_secret` (prevents probing and MPP interference).**",
+    "   - If your payment/invoice specifies a `payment_secret` (or a BOLT #12 blinded path with a 32-byte `path_id`, which lightningd exposes in `onion.payment_secret`), require `onion.payment_secret` to be present and match the expected secret using constant-time comparison. Otherwise fail with `incorrect_or_unknown_payment_details`.",
+    "",
+    "5. **Handle multi-part payments (MPP) safely (protects against partial-payment preimage theft).**",
+    "   - Let `total_msat` be `onion.total_msat` if present, otherwise `onion.forward_msat`.",
+    "   - **Never resolve a partial HTLC** before the full payment has arrived: revealing `payment_key` on one part lets the sender keep the preimage without paying the remaining parts.",
+    "   - If your plugin does **not** support MPP: fail with `incorrect_or_unknown_payment_details` if `total_msat != onion.forward_msat` or `htlc.amount_msat < expected_amount`.",
+    "   - If your plugin **does** support MPP:",
+    "     - Hold parts in a set keyed by `htlc.payment_hash` and deduplicate parts by `(htlc.short_channel_id, htlc.id)` so replays are never double-counted (note that `htlc.short_channel_id` is a local alias until the channel confirms, so map to `channel_id` via `listpeerchannels` if you persist state across restarts on zero-conf channels).",
+    "     - Require a valid `onion.payment_secret` on every part in the set.",
+    "     - Require `total_msat` to be identical on every part in the set; if a new part disagrees, fail the entire set with `final_incorrect_htlc_amount`.",
+    "     - Wait until the sum of `htlc.amount_msat` across all held parts is at least `total_msat` (and within `[expected_amount, 2 * expected_amount]`).",
+    "     - Right before resolving, re-check the live CLTV expiry margin (step 2) for **every** HTLC in the set (the lowest `htlc.cltv_expiry` in the set is the tightest deadline). If any part fails the check, fail the whole set instead of resolving any part.",
+    "     - When all checks pass, resolve **all** HTLCs in the set together with `payment_key`.",
+    "     - Fail incomplete sets after a timeout (BOLT #4 recommends at least 60 seconds; lightningd uses 70 seconds), or earlier if any held HTLC approaches expiry, using `mpp_timeout`.",
+    "",
+    "6. **Handle replays and already-paid hashes safely.**",
+    "   - Persist your decision and deduplicate side effects (such as crediting a user or shipping goods) so that replaying the same HTLC on restart does not credit the payment twice.",
+    "   - Reject new HTLCs for an already-settled `payment_hash` with `incorrect_or_unknown_payment_details` (unless you intentionally accept duplicate payments without double-crediting). If an HTLC belonging to a settled payment is replayed on restart because lightningd had not yet recorded the fulfillment, resolving it again is safe as long as its live CLTV expiry still passes step 2.",
+    "",
+    "**Common BOLT #4 `failure_message` hex encodings**",
+    "",
+    "When returning `{\"result\": \"fail\", \"failure_message\": \"...\"}` from a final node, encode all integers in big-endian hex:",
+    "",
+    "- `incorrect_or_unknown_payment_details` (unknown hash, wrong `payment_secret`, wrong total amount, or expiry too soon): `400f` + 8-byte `htlc.amount_msat` + 4-byte `current_blockheight` (14 bytes / 28 hex characters).",
+    "- `final_incorrect_cltv_expiry` (`htlc.cltv_expiry < onion.outgoing_cltv_value`): `0012` + 4-byte `htlc.cltv_expiry` (6 bytes / 12 hex characters).",
+    "- `final_incorrect_htlc_amount` (`htlc.amount_msat < onion.forward_msat`, or mismatched MPP `total_msat`): `0013` + 8-byte `htlc.amount_msat` (10 bytes / 20 hex characters).",
+    "- `mpp_timeout` (incomplete MPP set timed out): `0017` (2 bytes / 4 hex characters)."
+  ]
 }
