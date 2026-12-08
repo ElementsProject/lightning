@@ -3093,6 +3093,110 @@ def test_htlc_accepted_hook_failmsg(node_factory):
             l1.rpc.xpay(inv)
 
 
+@pytest.mark.xfail(strict=True)
+def test_htlc_accepted_hook_fail_blinded_intro(node_factory):
+    """Blinded introduction node must return invalid_onion_blinding on forward fails."""
+
+    def setup(plugin):
+        plugin.reply = {"result": "continue"}
+
+        @plugin.hook("htlc_accepted")
+        def on_htlc_accepted(htlc, onion, plugin, **kwargs):
+            return plugin.reply
+
+        @plugin.method("setreply")
+        def setreply(plugin, reply):
+            plugin.reply = reply
+            return {}
+
+    l1 = node_factory.get_node()
+    l2 = node_factory.get_node(
+        inline_plugin=setup,
+        options={"dev-allow-localhost": None},
+        broken_log=r"Plugin returned a preimage .* doesn't match the HTLC hash",
+    )
+    l3 = node_factory.get_node()
+    node_factory.join_nodes([l1, l2], announce_channels=True, wait_for_announce=True)
+    node_factory.join_nodes([l2, l3], announce_channels=False)
+    wait_for(lambda: len(l3.rpc.listnodes()["nodes"]) == 2)
+
+    blockheight = l1.rpc.getinfo()["blockheight"]
+
+    # 2-hop blinded path: l2 is the introduction node forwarding to l3.
+    offer = l3.rpc.offer("any")
+    inv = l1.rpc.fetchinvoice(offer["bolt12"], 1000)
+    decoded = l1.rpc.decode(inv["invoice"])
+    path_info = only_one(decoded["invoice_paths"])
+    assert path_info["first_node_id"] == l2.info["id"]
+    path = path_info["path"]
+    assert len(path) == 2
+
+    mid_tlvs = TlvPayload()
+    mid_tlvs.add_field(10, bytes.fromhex(path[0]["encrypted_recipient_data"]))
+    mid_tlvs.add_field(12, bytes.fromhex(path_info["first_path_key"]))
+
+    final_tlvs = TlvPayload()
+    final_tlvs.add_field(2, tu64_encode(1000))
+    final_tlvs.add_field(4, tu64_encode(blockheight + 18))
+    final_tlvs.add_field(10, bytes.fromhex(path[1]["encrypted_recipient_data"]))
+    final_tlvs.add_field(18, tu64_encode(1000))
+
+    hops = [
+        {"pubkey": l2.info["id"], "payload": mid_tlvs.to_bytes().hex()},
+        {"pubkey": path[1]["blinded_node_id"], "payload": final_tlvs.to_bytes().hex()},
+    ]
+    first_hop = {"id": l2.info["id"], "amount_msat": 1001, "delay": 18 + 6}
+
+    for reply in [
+        {"result": "fail", "failure_message": "2002"},
+        {"result": "fail", "failure_onion": "00" * 292},
+        {"result": "resolve", "payment_key": "00" * 32},
+    ]:
+        l2.rpc.setreply(reply)
+        onion = l1.rpc.createonion(hops=hops, assocdata=decoded["invoice_payment_hash"])
+        l1.rpc.sendonion(
+            onion=onion["onion"],
+            first_hop=first_hop,
+            payment_hash=decoded["invoice_payment_hash"],
+            shared_secrets=onion["shared_secrets"],
+        )
+        with pytest.raises(RpcError, match="WIRE_INVALID_ONION_BLINDING") as err:
+            l1.rpc.waitsendpay(decoded["invoice_payment_hash"])
+        assert err.value.error["data"]["erring_index"] == 1
+
+    # 1-hop blinded path: l2 is both introduction and final node, so BOLT #4
+    # does not replace its error with invalid_onion_blinding.
+    offer_final = l2.rpc.offer("any")
+    inv_final = l1.rpc.fetchinvoice(offer_final["bolt12"], 1000)
+    decoded_final = l1.rpc.decode(inv_final["invoice"])
+    path_info_final = only_one(decoded_final["invoice_paths"])
+    assert path_info_final["first_node_id"] == l2.info["id"]
+    path_final = path_info_final["path"]
+    assert len(path_final) == 1
+
+    single_tlvs = TlvPayload()
+    single_tlvs.add_field(2, tu64_encode(1000))
+    single_tlvs.add_field(4, tu64_encode(blockheight + 18))
+    single_tlvs.add_field(10, bytes.fromhex(path_final[0]["encrypted_recipient_data"]))
+    single_tlvs.add_field(12, bytes.fromhex(path_info_final["first_path_key"]))
+    single_tlvs.add_field(18, tu64_encode(1000))
+
+    onion_final = l1.rpc.createonion(
+        hops=[{"pubkey": l2.info["id"], "payload": single_tlvs.to_bytes().hex()}],
+        assocdata=decoded_final["invoice_payment_hash"],
+    )
+    l2.rpc.setreply({"result": "fail", "failure_message": "2002"})
+    l1.rpc.sendonion(
+        onion=onion_final["onion"],
+        first_hop={"id": l2.info["id"], "amount_msat": 1000, "delay": 18},
+        payment_hash=decoded_final["invoice_payment_hash"],
+        shared_secrets=onion_final["shared_secrets"],
+    )
+    with pytest.raises(RpcError, match="WIRE_TEMPORARY_NODE_FAILURE") as err:
+        l1.rpc.waitsendpay(decoded_final["invoice_payment_hash"])
+    assert err.value.error["data"]["erring_index"] == 1
+
+
 def test_htlc_accepted_hook_customtlvs(node_factory):
     """ Passes an custom extra tlv field to the hooks return that should be set
         as the `update_add_htlc_tlvs` in the `update_add_htlc` message on
