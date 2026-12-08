@@ -1086,6 +1086,16 @@ static u8 *prepend_length(const tal_t *ctx, const u8 *payload TAKES)
 	return ret;
 }
 
+static void hin_take_payload(struct htlc_accepted_hook_payload *request)
+{
+	struct htlc_in *hin = request->hin;
+
+	assert(!hin->payload);
+	hin->status = tal_free(hin->status);
+	hin->payload = tal_steal(hin, request->payload);
+	request->payload = NULL;
+}
+
 /**
  * Callback when a plugin answers to the htlc_accepted hook
  */
@@ -1206,6 +1216,9 @@ static bool htlc_accepted_hook_deserialize(struct htlc_accepted_hook_payload *re
 	if (json_tok_streq(buffer, resulttok, "continue")) {
 		return true;
 	}
+
+	/* Hand over payload before failing so blind_error_return() sees it. */
+	hin_take_payload(request);
 
 	if (json_tok_streq(buffer, resulttok, "fail")) {
 		u8 *failmsg;
@@ -1343,14 +1356,12 @@ htlc_accepted_hook_final(struct htlc_accepted_hook_payload *request STEALS)
 	struct htlc_in *hin = request->hin;
 	struct channel *channel = request->channel;
 
-	request->hin->status = tal_free(request->hin->status);
-
 	/* Hand the payload to the htlc_in since we'll want to have that info
 	 * handy for the hooks and notifications. */
-	request->hin->payload = tal_steal(request->hin, request->payload);
+	hin_take_payload(request);
 
 	/* *Now* we barf if it failed to decode */
-	if (!request->payload) {
+	if (!hin->payload) {
 		log_debug(channel->log,
 			  "Failing HTLC because of an invalid payload (TLV %"PRIu64" pos %zu): %s",
 			  request->failtlvtype, request->failtlvpos,
@@ -1373,20 +1384,20 @@ htlc_accepted_hook_final(struct htlc_accepted_hook_payload *request STEALS)
 		}
 
 		forward_htlc(hin, hin->cltv_expiry,
-			     request->payload->amt_to_forward,
-			     request->payload->outgoing_cltv,
-			     request->payload->forward_channel,
+			     hin->payload->amt_to_forward,
+			     hin->payload->outgoing_cltv,
+			     hin->payload->forward_channel,
 			     request->fwd_channel_id,
 			     serialize_onionpacket(tmpctx, rs->next),
 			     request->next_path_key, extra_tlvs);
 	} else
 		handle_localpay(hin,
-				request->payload->amt_to_forward,
-				request->payload->outgoing_cltv,
-				*request->payload->total_msat,
+				hin->payload->amt_to_forward,
+				hin->payload->outgoing_cltv,
+				*hin->payload->total_msat,
 				request->invoice_msat,
-				request->payload->payment_secret,
-				request->payload->payment_metadata);
+				hin->payload->payment_secret,
+				hin->payload->payment_metadata);
 
 	tal_free(request);
 }

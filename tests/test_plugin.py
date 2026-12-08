@@ -3093,7 +3093,6 @@ def test_htlc_accepted_hook_failmsg(node_factory):
             l1.rpc.xpay(inv)
 
 
-@pytest.mark.xfail(strict=True)
 def test_htlc_accepted_hook_fail_blinded_intro(node_factory):
     """Blinded introduction node must return invalid_onion_blinding on forward fails."""
 
