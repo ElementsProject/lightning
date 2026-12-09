@@ -2132,14 +2132,18 @@ static void ld_command_handle(struct plugin *plugin,
 
 		if (streq(cmd->methodname, "deprecated_oneshot")) {
 			const char *err;
+			struct command_result *ret;
 
-			plugin->deprecated_ok_override = tal(plugin, bool);
+			if (!plugin->deprecated_ok_override)
+				plugin->deprecated_ok_override = tal(plugin, bool);
 			err = json_scan(tmpctx, buffer, paramstok,
 					"{deprecated_oneshot:{deprecated_ok:%}}",
 					JSON_SCAN(json_to_bool,
 						  plugin->deprecated_ok_override));
 			if (err)
 				plugin_err(plugin, "Parsing deprecated_oneshot notification: %s", err);
+			ret = notification_handled(cmd);
+			assert(ret == &complete);
 			return;
 		}
 		for (size_t i = 0; i < plugin->num_notif_subs; i++) {
