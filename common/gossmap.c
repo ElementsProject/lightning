@@ -750,6 +750,8 @@ static bool reopen_store(struct gossmap *map, u64 ended_off)
 		err(1, "Failed to reopen %s", map->fname);
 
 	/* If mmap isn't disabled, we try to mmap if we can. */
+	if (map->mmap)
+		munmap(map->mmap, map->map_size);
 	map->map_size = lseek(map->fd, 0, SEEK_END);
 	if (map->mmap) {
 		map->mmap = mmap(NULL, map->map_size, PROT_READ, MAP_SHARED, map->fd, 0);
