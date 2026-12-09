@@ -215,6 +215,7 @@ int main(int argc, char *argv[])
 	end:
 		off += sizeof(hdr) + msglen;
 		tal_free(msg);
+		clean_tmpctx();
 	}
 	common_shutdown();
 	return 0;
