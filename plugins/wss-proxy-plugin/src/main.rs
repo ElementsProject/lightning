@@ -1,4 +1,12 @@
-use std::{net::SocketAddr, process, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    process,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::anyhow;
 use certs::get_tls_config;
@@ -83,26 +91,33 @@ async fn main() -> Result<(), anyhow::Error> {
     let tls_config = match get_tls_config(&wss_proxy_options).await {
         Ok(tls) => tls,
         Err(err) => {
-            log_error(err.to_string());
+            log::warn!("{err}");
+            let _ = plugin.shutdown();
+            let _ = plugin.join().await;
             process::exit(1)
         }
     };
 
+    let failed = Arc::new(AtomicBool::new(false));
     for wss_address in wss_proxy_options.wss_addresses.clone().into_iter() {
         let options_clone = wss_proxy_options.clone();
         let tls_clone = tls_config.clone();
+        let plugin_clone = plugin.clone();
+        let failed_clone = failed.clone();
         tokio::spawn(async move {
-            match start_proxy(options_clone, wss_address, tls_clone).await {
-                Ok(_) => (),
-                Err(err) => {
-                    log_error(err.to_string());
-                    process::exit(1)
-                }
+            if let Err(err) = start_proxy(options_clone, wss_address, tls_clone).await {
+                log::warn!("{err}");
+                failed_clone.store(true, Ordering::Relaxed);
+                let _ = plugin_clone.shutdown();
             }
         });
     }
 
-    plugin.join().await
+    let res = plugin.join().await;
+    if failed.load(Ordering::Relaxed) {
+        process::exit(1);
+    }
+    res
 }
 
 async fn start_proxy(
@@ -206,14 +221,4 @@ async fn relay_messages(
 
     let _ = relays.join_next().await;
     Ok(())
-}
-
-/* Workaround: Using log crate right before plugin exit will not print */
-fn log_error(error: String) {
-    println!(
-        "{}",
-        serde_json::json!({"jsonrpc": "2.0",
-                          "method": "log",
-                          "params": {"level":"info", "message":error}})
-    );
 }
