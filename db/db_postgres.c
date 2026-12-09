@@ -37,6 +37,7 @@ static bool db_postgres_setup(struct db *db, bool create)
 
 	if (PQstatus(db->conn) != CONNECTION_OK) {
 		db->error = tal_fmt(db, "Could not connect to %s: %s", db->filename, PQerrorMessage(db->conn));
+		PQfinish(db->conn);
 		db->conn = NULL;
 		return false;
 	}
@@ -249,6 +250,10 @@ static size_t db_postgres_count_changes(struct db_stmt *stmt)
 
 static void db_postgres_teardown(struct db *db)
 {
+	if (db->conn) {
+		PQfinish(db->conn);
+		db->conn = NULL;
+	}
 }
 
 static bool db_postgres_vacuum(struct db *db)
