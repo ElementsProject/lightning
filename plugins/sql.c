@@ -512,6 +512,7 @@ static struct command_result *refresh_complete(struct command *cmd,
 				 sqlite3_errmsg(sql->db));
 
 	sqlite3_finalize(dbq->stmt);
+	dbq->stmt = NULL;
 
 
 	/* OK, did we hit some error during?  Simple if we didn't
@@ -1409,6 +1410,12 @@ static struct command_result *refresh_tables(struct command *cmd,
 	return td->refresh(cmd, dbq->tables[0], dbq);
 }
 
+static void destroy_db_query(struct db_query *dbq)
+{
+	if (dbq->stmt)
+		sqlite3_finalize(dbq->stmt);
+}
+
 static struct command_result *json_sql(struct command *cmd,
 				       const char *buffer,
 				       const jsmntok_t *params)
@@ -1417,6 +1424,9 @@ static struct command_result *json_sql(struct command *cmd,
 	struct db_query *dbq = tal(cmd, struct db_query);
 	const char *query;
 	int err;
+
+	dbq->stmt = NULL;
+	tal_add_destructor(dbq, destroy_db_query);
 
 	if (!param(cmd, buffer, params,
 		   p_req("query", param_string, &query),
