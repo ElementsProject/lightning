@@ -507,6 +507,7 @@ void test_subdaemons(const struct lightningd *ld)
 		 * err (ccan/err, but usually just the BSD <err.h>) prints */
 		if (!verstring)
 			err(1, "Could not get output from %s", dpath);
+		close(outfd);
 		/*~ strstarts is from CCAN/str. */
 		if (!strstarts(verstring, version())
 		    || verstring[strlen(version())] != '\n')
