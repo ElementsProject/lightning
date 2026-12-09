@@ -366,6 +366,7 @@ receive_offer(struct per_peer_state *pps,
 		     fmt_amount_sat(tmpctx, received_fee));
 
 	if (tlv_fees) {
+		tal_free(*tlv_fees);
 		if (close_tlvs) {
 			*tlv_fees = tal_steal(tlv_fees, close_tlvs->fee_range);
 		} else {
