@@ -1300,6 +1300,7 @@ static void maybe_update_channelid(struct subd *subd, const u8 *msg)
 		extract_channel_id(msg, &subd->channel_id);
 		break;
 	case WIRE_OPEN_CHANNEL2:
+		tal_free(subd->opener_revocation_basepoint);
 		subd->opener_revocation_basepoint
 			= extract_revocation_basepoint(subd, msg);
 		break;
