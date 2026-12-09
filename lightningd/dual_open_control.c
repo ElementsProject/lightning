@@ -3669,6 +3669,7 @@ static void handle_validate_inputs(struct subd *dualopend,
 		channel_internal_error(dualopend->channel,
 				       "Bad DUALOPEND_VALIDATE_INPUTS: %s",
 				       tal_hex(msg, msg));
+		tal_free(pv);
 		return;
 	}
 
