@@ -340,6 +340,7 @@ static int gossip_store_upgrade(struct daemon *daemon,
 			bad = tal_fmt(tmpctx, "checksum verification failed? %08x should be %08x",
 				      be32_to_cpu(hdr.crc),
 				      crc32c(be32_to_cpu(hdr.timestamp), msg, msglen));
+			tal_free(msg);
 			goto badmsg;
 		}
 
