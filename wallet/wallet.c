@@ -1844,8 +1844,10 @@ static bool wallet_channel_config_load(struct wallet *w, const u64 id,
 	db_bind_u64(stmt, id);
 	db_query_prepared(stmt);
 
-	if (!db_step(stmt))
+	if (!db_step(stmt)) {
+		tal_free(stmt);
 		return false;
+	}
 
 	cc->id = id;
 	cc->dust_limit = db_col_amount_sat(stmt, "dust_limit_satoshis");
