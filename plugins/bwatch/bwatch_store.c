@@ -428,8 +428,12 @@ static void load_watches_by_type(struct command *cmd, struct bwatch *bwatch,
 			continue;
 
 		w = watch_from_wire(bwatch, wire);
-		if (!w || w->type != type)
+		if (!w)
 			continue;
+		if (w->type != type) {
+			tal_free(w);
+			continue;
+		}
 
 		bwatch_add_watch_to_hash(bwatch, w);
 		count++;
