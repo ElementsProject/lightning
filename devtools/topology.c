@@ -193,7 +193,7 @@ static bool measure_least_cost(struct gossmap *map,
 	if (!amount_msat_add(&maxcost, sent, budget))
 		abort();
 
-	path = route_from_dijkstra(map, map, dij, src, sent, 0);
+	path = route_from_dijkstra(tmpctx, map, dij, src, sent, 0);
 
 	if (amount_msat_greater(path[0].amount, maxcost)) {
 		printf("failed (too expensive)\n");
