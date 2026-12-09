@@ -116,10 +116,14 @@ bool sphinx_add_hop_has_length(struct sphinx_path *path, const struct pubkey *pu
 	/* In case length is missing, we'll return false. */
 	prepended_len = UINT64_MAX;
 	lenlen = bigsize_get(payload, tal_bytelen(payload), &prepended_len);
-	if (add_overflows_u64(lenlen, prepended_len))
+	if (add_overflows_u64(lenlen, prepended_len)) {
+		tal_free_if_taken(payload);
 		return false;
-	if (lenlen + prepended_len != tal_bytelen(payload))
+	}
+	if (lenlen + prepended_len != tal_bytelen(payload)) {
+		tal_free_if_taken(payload);
 		return false;
+	}
 
 	sp.raw_payload = tal_dup_talarr(path, u8, payload);
 	sp.pubkey = *pubkey;
