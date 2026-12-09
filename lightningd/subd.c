@@ -286,6 +286,7 @@ static int subd(const char *path, const char *name,
 	/* Child will close this without writing on successful exec. */
 	if (read(execfail[0], &err, sizeof(err)) == sizeof(err)) {
 		close(execfail[0]);
+		close(childmsg[0]);
 		waitpid(childpid, NULL, 0);
 		errno = err;
 		return -1;
