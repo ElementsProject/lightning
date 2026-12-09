@@ -7047,12 +7047,13 @@ static void handle_shutdown_cmd(struct peer *peer, const u8 *inmsg)
 	u32 *final_index;
 	struct ext_key *final_ext_key;
 	u8 *local_shutdown_script;
+	struct bitcoin_outpoint *wrong_funding;
 
 	if (!fromwire_channeld_send_shutdown(peer, inmsg,
 					     &final_index,
 					     &final_ext_key,
 					     &local_shutdown_script,
-					     &peer->shutdown_wrong_funding))
+					     &wrong_funding))
 		master_badmsg(WIRE_CHANNELD_SEND_SHUTDOWN, inmsg);
 
 	tal_free(peer->final_index);
@@ -7063,6 +7064,9 @@ static void handle_shutdown_cmd(struct peer *peer, const u8 *inmsg)
 
 	tal_free(peer->final_scriptpubkey);
 	peer->final_scriptpubkey = local_shutdown_script;
+
+	tal_free(peer->shutdown_wrong_funding);
+	peer->shutdown_wrong_funding = wrong_funding;
 
 	/* We can't send this until commit (if any) is done, so start timer. */
 	peer->send_shutdown = true;
