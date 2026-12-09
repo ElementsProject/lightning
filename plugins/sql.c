@@ -867,6 +867,7 @@ static struct command_result *process_json_list(struct command *cmd,
 	if (update) {
 		err = sqlite3_prepare_v2(sql->db, td->delete_stmt, -1, &delete_stmt, NULL);
 		if (err != SQLITE_OK) {
+			sqlite3_finalize(insert_stmt);
 			return command_fail(cmd, LIGHTNINGD, "preparing '%s' failed: %s",
 					    td->delete_stmt,
 					    sqlite3_errmsg(sql->db));
@@ -888,11 +889,13 @@ static struct command_result *process_json_list(struct command *cmd,
 		} else {
 			if (!json_to_u64(buf,
 					 json_get_member(buf, t, "created_index"),
-					 &this_rowid))
-				return command_fail(cmd, LIGHTNINGD, "No created_index in %s? '%.*s'",
-						    td->cmdname,
-						    json_tok_full_len(t),
-						    json_tok_full(buf, t));
+					 &this_rowid)) {
+				ret = command_fail(cmd, LIGHTNINGD, "No created_index in %s? '%.*s'",
+						   td->cmdname,
+						   json_tok_full_len(t),
+						   json_tok_full(buf, t));
+				break;
+			}
 
 			/* For updates, we simply delete old entry: this
 			 * cascades to subtables.  We ignore updates on
@@ -903,10 +906,11 @@ static struct command_result *process_json_list(struct command *cmd,
 				sqlite3_bind_int64(delete_stmt, 1, this_rowid);
 				err = sqlite3_step(delete_stmt);
 				if (err != SQLITE_DONE) {
-					return command_fail(cmd, LIGHTNINGD,
-							    "Error executing %s on id %"PRIu64": %s",
-							    td->delete_stmt, this_rowid,
-							    sqlite3_errmsg(sql->db));
+					ret = command_fail(cmd, LIGHTNINGD,
+							   "Error executing %s on id %"PRIu64": %s",
+							   td->delete_stmt, this_rowid,
+							   sqlite3_errmsg(sql->db));
+					break;
 				}
 				sqlite3_reset(delete_stmt);
 			}
