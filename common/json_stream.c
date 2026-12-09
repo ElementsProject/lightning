@@ -193,13 +193,30 @@ void json_add_primitive(struct json_stream *js,
 	tal_free_if_taken(val);
 }
 
+/* JSON text must be valid UTF-8 (RFC 8259): replace any invalid sequence
+ * with U+FFFD. */
+static const char *json_valid_utf8(const char *str, size_t *len)
+{
+	char *fixed;
+
+	if (utf8_check(str, *len))
+		return str;
+
+	fixed = utf8_replace_invalid(tmpctx, (const u8 *)str, *len);
+	/* Don't count the nul terminator */
+	*len = tal_bytelen(fixed) - 1;
+	return fixed;
+}
+
 void json_add_stringn(struct json_stream *js,
 		      const char *fieldname,
 		      const char *str TAKES,
 		      size_t len)
 {
-	if (json_filter_ok(js->filter, fieldname))
-		json_out_addstrn(js->jout, fieldname, str, len);
+	if (json_filter_ok(js->filter, fieldname)) {
+		const char *valid = json_valid_utf8(str, &len);
+		json_out_addstrn(js->jout, fieldname, valid, len);
+	}
 	if (taken(str))
 		tal_free(str);
 }
@@ -336,13 +353,16 @@ void json_add_escaped_string(struct json_stream *result, const char *fieldname,
 			     const struct json_escape *esc TAKES)
 {
 	if (json_filter_ok(result->filter, fieldname)) {
-		/* Already escaped, don't re-escape! */
+		/* Already escaped, don't re-escape!  But escaping leaves
+		 * bytes >= 0x80 alone, so they may not be valid UTF-8. */
+		size_t len = strlen(esc->s);
+		const char *valid = json_valid_utf8(esc->s, &len);
 		char *dest = json_member_direct(result, fieldname,
-						1 + strlen(esc->s) + 1);
+						1 + len + 1);
 
 		dest[0] = '"';
-		memcpy(dest + 1, esc->s, strlen(esc->s));
-		dest[1+strlen(esc->s)] = '"';
+		memcpy(dest + 1, valid, len);
+		dest[1+len] = '"';
 	}
 	tal_free_if_taken(esc);
 }

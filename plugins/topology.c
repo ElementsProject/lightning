@@ -354,7 +354,6 @@ static void json_add_node(struct json_stream *js,
 		u8 *addresses;
 		struct node_id nid;
 		struct wireaddr *addrs;
-		struct json_escape *esc;
 		struct tlv_node_ann_tlvs *na_tlvs;
 
 		if (!fromwire_node_announcement(nannounce, nannounce,
@@ -375,11 +374,12 @@ static void json_add_node(struct json_stream *js,
 			goto out;
 		}
 
-		esc = json_escape(NULL,
-				  take(tal_strndup(NULL,
-						   (const char *)alias,
-						   ARRAY_SIZE(alias))));
-		json_add_escaped_string(js, "alias", take(esc));
+		/* The alias was checked when it was received, but sanitize
+		 * it anyway: we must only emit valid UTF-8 JSON. */
+		json_add_string(js, "alias",
+				take(utf8_sanitize_text(NULL, alias,
+							strnlen((const char *)alias,
+								ARRAY_SIZE(alias)))));
 		json_add_hex(js, "color", rgb_color, ARRAY_SIZE(rgb_color));
 		json_add_u64(js, "last_timestamp", timestamp);
 		json_add_hex_talarr(js, "features", features);
