@@ -2333,7 +2333,6 @@ def test_lockin_between_restart(node_factory, bitcoind):
     l2.daemon.wait_for_log(' to CHANNELD_NORMAL')
 
 
-@pytest.mark.xfail(strict=True, reason="lockin is lost when the peer's channel_ready arrives after a restart")
 def test_lockin_peer_ready_after_restart(node_factory, bitcoind):
     """The peer's first channel_ready arrives after we restarted with the
     funding already deeper than the startup rescan: we must still lock in."""
