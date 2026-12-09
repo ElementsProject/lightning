@@ -158,6 +158,8 @@ struct seeker *new_seeker(struct daemon *daemon)
 			daemon->autoconnect_seeker_peers : SEEKER_GOSSIPERS;
 	seeker->gossiper = tal_arrz(seeker, struct peer *, gossipers);
 	seeker->preferred_peer = NULL;
+	seeker->nannounce_scids = NULL;
+	seeker->nannounce_query_flags = NULL;
 	seeker->unknown_nodes = false;
 	seeker->last_full_sync_peer = NULL;
 	seeker->new_gossiper_elapsed = 0;
@@ -339,6 +341,9 @@ static bool peer_can_take_scid_query(const struct peer *peer)
 static void scid_query_done(struct peer *peer, bool complete)
 {
 	struct seeker *seeker = peer->daemon->seeker;
+
+	if (seeker->random_peer != peer)
+		return;
 
 	/* Peer completed!  OK, start random scid probe in case we're
 	 * still missing gossip. */
@@ -806,7 +811,8 @@ static void probe_random_scids(struct seeker *seeker, size_t num_blocks)
 			= seeker->scid_probe_start + num_blocks - 1;
 	}
 
-	seeker->nannounce_scids = NULL;
+	seeker->nannounce_scids = tal_free(seeker->nannounce_scids);
+	seeker->nannounce_query_flags = tal_free(seeker->nannounce_query_flags);
 	peer_gossip_probe_scids(seeker);
 }
 
