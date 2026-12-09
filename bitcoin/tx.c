@@ -559,6 +559,8 @@ struct bitcoin_tx *bitcoin_tx_with_psbt(const tal_t *ctx, struct wally_psbt *psb
 					   psbt->num_outputs,
 					   locktime);
 	wally_tx_free(tx->wtx);
+	tal_free(tx->psbt);
+	tx->psbt = tal_steal(tx, psbt);
 
 	psbt_finalize(psbt);
 	tx->wtx = psbt_final_tx(tx, psbt);
@@ -571,9 +573,6 @@ struct bitcoin_tx *bitcoin_tx_with_psbt(const tal_t *ctx, struct wally_psbt *psb
 		if (!tx->wtx)
 			return tal_free(tx);
 	}
-
-	tal_free(tx->psbt);
-	tx->psbt = tal_steal(tx, psbt);
 
 	return tx;
 }
