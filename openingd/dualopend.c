@@ -3129,7 +3129,7 @@ static u8 *opener_commits(struct state *state,
 static void opener_start(struct state *state, u8 *msg)
 {
 	struct tlv_opening_tlvs *open_tlv;
-	struct tlv_accept_tlvs *a_tlv;
+	struct tlv_accept_tlvs *a_tlv = NULL;
 	struct channel_id cid;
 	char *err_reason;
 	struct amount_sat total;
@@ -3242,7 +3242,7 @@ static void opener_start(struct state *state, u8 *msg)
 	/* ... since their reply should be immediate. */
 	msg = opening_negotiate_msg(tmpctx, state);
 	if (!msg)
-		return;
+		goto cleanup;
 
 	if (!fromwire_accept_channel2(state, msg, &cid,
 				      &tx_state->accepter_funding,
@@ -3264,8 +3264,6 @@ static void opener_start(struct state *state, u8 *msg)
 				      &a_tlv))
 		open_err_fatal(state,  "Parsing accept_channel2 %s",
 			       tal_hex(msg, msg));
-	/* FIXME: why? */
-	notleak(a_tlv);
 
 	if (!channel_id_eq(&cid, &state->channel_id)) {
 		struct channel_id future_chan_id;
@@ -3317,7 +3315,7 @@ static void opener_start(struct state *state, u8 *msg)
 		 * which works as expected as long as
 		 * these messages are queued+processed sequentially */
 		open_abort(state, "%s", "Abort requested");
-		return;
+		goto cleanup;
 	}
 
 	/* BOLT #2:
@@ -3327,7 +3325,7 @@ static void opener_start(struct state *state, u8 *msg)
 	if (!a_tlv->channel_type) {
 		negotiation_failed(state,
 				   "Missing channel_type in accept_channel2");
-		return;
+		goto cleanup;
 	}
 	if (!featurebits_eq(a_tlv->channel_type,
 			    state->channel_type->features)) {
@@ -3335,7 +3333,7 @@ static void opener_start(struct state *state, u8 *msg)
 				   "Return unoffered channel_type: %s",
 				   fmt_featurebits(tmpctx,
 						   a_tlv->channel_type));
-		return;
+		goto cleanup;
 	}
 
 	/* If we've requested funds and they've failed to provide
@@ -3352,7 +3350,7 @@ static void opener_start(struct state *state, u8 *msg)
 						  *state->requested_lease),
 				   fmt_amount_sat(tmpctx,
 						  tx_state->accepter_funding));
-		return;
+		goto cleanup;
 	}
 
 	/* BOLT- #2:
@@ -3372,7 +3370,7 @@ static void opener_start(struct state *state, u8 *msg)
 							   expected_rates),
 					   lease_rates_fmt(tmpctx,
 							   rates));
-			return;
+			goto cleanup;
 		}
 
 
@@ -3395,7 +3393,7 @@ static void opener_start(struct state *state, u8 *msg)
 
 		if (err_msg) {
 			open_abort(state, "%s", err_msg);
-			return;
+			goto cleanup;
 		}
 
 		/* BOLT- #2:
@@ -3412,7 +3410,7 @@ static void opener_start(struct state *state, u8 *msg)
 					  &tx_state->lease_fee)) {
 			negotiation_failed(state,
 					   "Unable to calculate lease fee");
-			return;
+			goto cleanup;
 		}
 
 		/* Add it to the accepter's total */
@@ -3427,7 +3425,7 @@ static void opener_start(struct state *state, u8 *msg)
 							  tx_state->accepter_funding),
 					   fmt_amount_sat(tmpctx,
 							  tx_state->lease_fee));
-			return;
+			goto cleanup;
 		}
 
 		tx_state->lease_commit_sig
@@ -3438,8 +3436,8 @@ static void opener_start(struct state *state, u8 *msg)
 		tx_state->lease_chan_max_ppt
 			= rates->channel_fee_max_proportional_thousandths;
 	}
-	/* Keep memleak detector happy! */
-	tal_free(expected_rates);
+	expected_rates = tal_free(expected_rates);
+	a_tlv = tal_free(a_tlv);
 
 	/* Check that total funding doesn't overflow */
 	if (!amount_sat_add(&total, tx_state->opener_funding,
@@ -3533,6 +3531,11 @@ static void opener_start(struct state *state, u8 *msg)
 	 * is where openingd ends). However, now we wait for both our peer
 	 * to send us the tx sigs *and* for master to send us the tx sigs. */
 	wire_sync_write(REQ_FD, take(msg));
+	return;
+
+cleanup:
+	tal_free(expected_rates);
+	tal_free(a_tlv);
 }
 
 static bool check_funding_feerate(u32 proposed_next_feerate,
