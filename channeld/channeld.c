@@ -5288,30 +5288,26 @@ static void handle_splice_init(struct peer *peer, const u8 *inmsg)
 		msg = towire_channeld_splice_state_error(NULL, "Can't begin a"
 							 " splice while waiting"
 							 " for STFU.");
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 	if (!skip_stfu && is_stfu_active(peer)) {
 		msg = towire_channeld_splice_state_error(NULL, "Can't begin a"
 							 " splice while"
 							 " currently in STFU");
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 	if (skip_stfu && !is_stfu_active(peer)) {
 		msg = towire_channeld_splice_state_error(NULL, "Can't begin a"
 							 " splice with"
 							 " skip_stfu if not"
 							 " already in STFU");
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 	if (peer->splicing->mode) {
 		msg = towire_channeld_splice_state_error(NULL, "Can't begin a"
 							 " splice while already"
 							 " doing a splice.");
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 	if (peer->splicing->feerate_per_kw < accepted_feerate_min(peer)) {
 		msg = towire_channeld_splice_state_error(NULL, tal_fmt(tmpctx,
@@ -5321,8 +5317,7 @@ static void handle_splice_init(struct peer *peer, const u8 *inmsg)
 							 " %u",
 							 peer->splicing->feerate_per_kw,
 							 accepted_feerate_min(peer)));
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 	/* We initiated, so this is our money: hold it to what we're
 	 * prepared to pay, not to what we'd tolerate from them.  Like the
@@ -5337,8 +5332,7 @@ static void handle_splice_init(struct peer *peer, const u8 *inmsg)
 						 " %u",
 						 peer->splicing->feerate_per_kw,
 						 proposed_feerate_max(peer)));
-		wire_sync_write(MASTER_FD, take(msg));
-		return;
+		goto fail;
 	}
 
 	status_debug("Getting handle_splice_init psbt version %d (RBF?: %s)",
@@ -5355,6 +5349,11 @@ static void handle_splice_init(struct peer *peer, const u8 *inmsg)
 		peer->want_stfu = true;
 		maybe_send_stfu(peer);
 	}
+	return;
+
+fail:
+	peer->splicing = tal_free(peer->splicing);
+	wire_sync_write(MASTER_FD, take(msg));
 }
 
 static void handle_stfu_req_success(struct peer *peer)
