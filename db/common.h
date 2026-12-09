@@ -57,7 +57,7 @@ struct db {
 
 	/* The current DB version we expect to update if changes are
 	 * committed. */
-	u32 data_version;
+	u64 data_version;
 
 	void (*report_changes_fn)(struct db *);
 
