@@ -1770,7 +1770,7 @@ static void handle_peer_wants_to_close(struct subd *dualopend,
 	 *    - SHOULD send a `warning`
 	 */
 	if (!valid_shutdown_scriptpubkey(scriptpubkey, anysegwit, !anchors, false)) {
-		u8 *warning = towire_warningfmt(NULL,
+		u8 *warning = towire_warningfmt(tmpctx,
 						&channel->cid,
 						"Bad shutdown scriptpubkey %s",
 						tal_hex(tmpctx, scriptpubkey));
