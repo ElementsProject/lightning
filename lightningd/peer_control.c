@@ -57,6 +57,50 @@ static void peer_disconnected(struct lightningd *ld,
 			      u64 connected_time_nsec,
 			      bool fail_connect_attempts);
 
+/* Anyone can connect and disconnect as fast as they like, and each event is
+ * a db write.  So peers without a channel get a burst of events recorded,
+ * then a steady trickle. */
+#define CHANNELLESS_NETEVENT_BURST 100
+#define CHANNELLESS_NETEVENT_PER_SEC 10
+
+static bool should_save_network_event(struct lightningd *ld,
+				      const struct node_id *id)
+{
+	static u64 tokens = CHANNELLESS_NETEVENT_BURST;
+	static struct timemono last_refill;
+	static bool limiting;
+	struct peer *peer = peer_by_id(ld, id);
+	struct timemono now = time_mono();
+	u64 refill;
+
+	if (peer && (!list_empty(&peer->channels) || peer->uncommitted_channel))
+		return true;
+
+	refill = time_to_msec(timemono_between(now, last_refill))
+		* CHANNELLESS_NETEVENT_PER_SEC / 1000;
+	if (refill) {
+		tokens = min_u64(tokens + refill, CHANNELLESS_NETEVENT_BURST);
+		if (tokens == CHANNELLESS_NETEVENT_BURST)
+			last_refill = now;
+		else
+			last_refill = timemono_add(last_refill,
+						   time_from_msec(refill * 1000
+								  / CHANNELLESS_NETEVENT_PER_SEC));
+	}
+
+	if (tokens == 0) {
+		if (!limiting)
+			log_unusual(ld->log, "Too many connections from peers"
+				    " without channels: not recording all of"
+				    " them in listnetworkevents");
+		limiting = true;
+		return false;
+	}
+	tokens--;
+	limiting = false;
+	return true;
+}
+
 /* Common pattern: create a sockpair for this channel, return one as a peer_fd */
 struct peer_fd *sockpair(const tal_t *ctx, struct channel *channel,
 			 int *otherfd, const u8 **warning)
@@ -1943,11 +1987,12 @@ void handle_peer_connected(struct lightningd *ld, const u8 *msg)
 		connect_nsec = 0;
 	}
 
-	wallet_save_network_event(ld, &id,
-				  NETWORK_EVENT_CONNECT,
-				  hook_payload->incoming ? NULL : connect_reason,
-				  connect_nsec,
-				  false);
+	if (should_save_network_event(ld, &id))
+		wallet_save_network_event(ld, &id,
+					  NETWORK_EVENT_CONNECT,
+					  hook_payload->incoming ? NULL : connect_reason,
+					  connect_nsec,
+					  false);
 
 	/* If we connected, and it's a normal address */
 	if (!hook_payload->incoming
@@ -2463,9 +2508,10 @@ static void peer_disconnected(struct lightningd *ld,
 	struct disconnect_command *i, *next;
 	struct peer *p;
 
-	wallet_save_network_event(ld, id,
-				  NETWORK_EVENT_DISCONNECT,
-				  NULL, connected_time_nsec, false);
+	if (should_save_network_event(ld, id))
+		wallet_save_network_event(ld, id,
+					  NETWORK_EVENT_DISCONNECT,
+					  NULL, connected_time_nsec, false);
 
 	/* If we still have peer, it's disconnected now */
 	p = peer_by_id(ld, id);
