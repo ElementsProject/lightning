@@ -848,6 +848,7 @@ static struct io_plan *websocket_connection_in(struct io_conn *conn,
 	/* Child will close this without writing on successful exec. */
 	if (read(execfail[0], &err, sizeof(err)) == sizeof(err)) {
 		close(execfail[0]);
+		close(childmsg[0]);
 		waitpid(childpid, NULL, 0);
 		status_broken("Exec of helper %s failed: %s",
 			      daemon->websocket_helper, strerror(err));
