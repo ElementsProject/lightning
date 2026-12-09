@@ -5,6 +5,7 @@
 #include <common/pseudorand.h>
 #include <common/setup.h>
 #include <common/utils.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <wire/wire.h>
@@ -164,6 +165,83 @@ static void test_text_banned(void)
 	}
 }
 
+#define FFFD "\xef\xbf\xbd"
+
+static void test_sanitize(void)
+{
+	/* Valid text is untouched, including TAB/LF/CR. */
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"a\tb\n", 4),
+		     "a\tb\n"));
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"\xf0\x9f\x92\x96", 4),
+		     "\xf0\x9f\x92\x96"));
+	/* Invalid sequences and banned codepoints become U+FFFD. */
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"a\xff" "b", 3),
+		     "a" FFFD "b"));
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"a\x07", 2),
+		     "a" FFFD));
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"x\xe2\x80\xae" "y", 5),
+		     "x" FFFD "y"));
+	/* Cut off at the end. */
+	assert(streq(utf8_sanitize_text(tmpctx, (const u8 *)"a\xf0\x9f", 3),
+		     "a" FFFD));
+
+	/* utf8_replace_invalid() leaves valid UTF-8 alone, banned or not. */
+	assert(streq(utf8_replace_invalid(tmpctx, (const u8 *)"a\x07\xe2\x80\xae", 5),
+		     "a\x07\xe2\x80\xae"));
+	assert(streq(utf8_replace_invalid(tmpctx, (const u8 *)"a\xff" "b\xc0\xaf", 5),
+		     "a" FFFD "b" FFFD));
+
+	/* Every 1- and 2-byte input sanitizes to valid text. */
+	for (size_t i = 0; i < 256; i++) {
+		for (size_t j = 0; j < 256; j++) {
+			u8 buf[2] = { i, j };
+			char *s = utf8_sanitize_text(tmpctx, buf, 2);
+			assert(utf8_check_text(s, tal_bytelen(s) - 1));
+			s = utf8_replace_invalid(tmpctx, buf, 2);
+			assert(utf8_check(s, tal_bytelen(s) - 1));
+		}
+	}
+}
+
+static void test_complete_len(void)
+{
+	assert(utf8_complete_len("abc", 3) == 3);
+	assert(utf8_complete_len("a\xc3\xa4", 3) == 3);
+	assert(utf8_complete_len("a\xc3", 2) == 1);
+	assert(utf8_complete_len("a\xf0\x9f\x92", 4) == 1);
+	assert(utf8_complete_len("a\xff", 2) == SIZE_MAX);
+	assert(utf8_complete_len("", 0) == 0);
+}
+
+static void test_check_alias(void)
+{
+	u8 alias[32];
+
+	memset(alias, 0, sizeof(alias));
+	memcpy(alias, "My node", 7);
+	assert(utf8_check_alias(alias, sizeof(alias)));
+
+	/* No TAB, LF or CR, unlike utf8_check_text(). */
+	memcpy(alias, "My\nnode", 7);
+	assert(!utf8_check_alias(alias, sizeof(alias)));
+	memcpy(alias, "My\x07node", 7);
+	assert(!utf8_check_alias(alias, sizeof(alias)));
+	memcpy(alias, "My\xffnode", 7);
+	assert(!utf8_check_alias(alias, sizeof(alias)));
+
+	/* Full 32 bytes, last character cut off: fine. */
+	alias[0] = 'a';
+	for (size_t i = 1; i < 32; i += 2) {
+		alias[i] = 0xc3;
+		if (i + 1 < 32)
+			alias[i + 1] = 0xa4;
+	}
+	assert(utf8_check_alias(alias, sizeof(alias)));
+	/* But not if anything before it is invalid. */
+	alias[2] = 0xff;
+	assert(!utf8_check_alias(alias, sizeof(alias)));
+}
+
 int main(int argc, char *argv[])
 {
 	common_setup(argv[0]);
@@ -171,6 +249,9 @@ int main(int argc, char *argv[])
 	test_valid();
 	test_encoding_banned();
 	test_text_banned();
+	test_sanitize();
+	test_complete_len();
+	test_check_alias();
 
 	common_shutdown();
 }

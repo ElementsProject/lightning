@@ -147,6 +147,26 @@ bool utf8_check_text(const void *buf, size_t buflen);
 /* Like utf8_str(), but using utf8_check_text() instead of utf8_check(). */
 char *utf8_str_text(const tal_t *ctx, const u8 *buf TAKES, size_t buflen);
 
+/* Return a nul-terminated copy of buf with each invalid UTF-8 sequence,
+ * and each codepoint utf8_check_text() would reject, replaced by U+FFFD.
+ * A sequence cut off by the end of buf is also replaced. */
+char *utf8_sanitize_text(const tal_t *ctx, const u8 *buf TAKES, size_t buflen);
+
+/* Like utf8_sanitize_text(), but only replaces invalid sequences: valid
+ * UTF-8 is copied unchanged. */
+char *utf8_replace_invalid(const tal_t *ctx, const u8 *buf TAKES,
+			   size_t buflen);
+
+/* Length of the longest prefix of buf made of complete UTF-8 sequences,
+ * not counting a final sequence cut off by the end of buf.  SIZE_MAX if
+ * buf contains an invalid sequence. */
+size_t utf8_complete_len(const void *buf, size_t buflen);
+
+/* Is this (NUL-padded) node alias acceptable?  As utf8_check_text(), but
+ * with no TAB, LF or CR, and tolerating a final character cut off by the
+ * end of the field. */
+bool utf8_check_alias(const void *alias, size_t len);
+
 /* Strdup, or pass through NULL */
 char *tal_strdup_or_null(const tal_t *ctx, const char *str);
 
