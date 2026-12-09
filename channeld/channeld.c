@@ -252,12 +252,17 @@ static bool is_entering_stfu(const struct peer *peer)
 
 static void end_stfu_mode(struct peer *peer)
 {
+	const u8 *msg;
+
 	peer->want_stfu = false;
 	peer->stfu_sent[LOCAL] = peer->stfu_sent[REMOTE] = false;
 	peer->stfu_wait_single_msg = false;
 	peer->on_stfu_success = NULL;
 
 	peer->stfu_timer = tal_free(peer->stfu_timer);
+
+	while ((msg = msg_dequeue(peer->update_queue)) != NULL)
+		msg_enqueue(peer->from_master, take(msg));
 
 	status_debug("Left STFU mode.");
 }
@@ -396,11 +401,11 @@ static void handle_stfu(struct peer *peer, const u8 *stfu)
 	maybe_send_stfu(peer);
 }
 
-/* Returns true if we queued this for later handling (steals if true) */
+/* Returns true if we queued this for later handling */
 static bool handle_master_request_later(struct peer *peer, const u8 *msg)
 {
 	if (is_entering_stfu(peer)) {
-		msg_enqueue(peer->update_queue, take(msg));
+		msg_enqueue(peer->update_queue, msg);
 		return true;
 	}
 	return false;
