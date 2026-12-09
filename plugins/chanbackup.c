@@ -202,6 +202,7 @@ static void maybe_create_new_scb(struct plugin *p,
 	}
 
 	/* Comes here only if the file haven't existed before */
+	close(fd);
 	unlink_noerr(FILENAME);
 
 	/* This couldn't give EEXIST because we call unlink_noerr("scb.tmp")
