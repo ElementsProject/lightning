@@ -643,7 +643,7 @@ struct onionreply *db_col_onionreply(const tal_t *ctx,
 					struct db_stmt *stmt, const char *colname)
 {
 	struct onionreply *r = tal(ctx, struct onionreply);
-	r->contents = db_col_arr(ctx, stmt, colname, u8);
+	r->contents = db_col_arr(r, stmt, colname, u8);
 	return r;
 }
 
