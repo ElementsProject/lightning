@@ -109,6 +109,7 @@ static void json_add_index(struct json_stream *response,
 			json_add_string(response, name, value);
 		}
 	}
+	va_end(ap2);
 	json_object_end(response);
 }
 
