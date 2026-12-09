@@ -38,10 +38,10 @@ int db_get_version(struct db *db)
 	return res;
 }
 
-u32 db_data_version_get(struct db *db)
+u64 db_data_version_get(struct db *db)
 {
 	struct db_stmt *stmt;
-	u32 version;
+	u64 version;
 	/* The CAST makes this work whatever the column width: postgres
 	 * databases from before the BIGINT migration (or downgraded past it)
 	 * still have INTEGER, and we read this before migrating. */
@@ -142,19 +142,19 @@ const u8 *db_get_blobvar(const tal_t *ctx, struct db *db, const char *varname)
  */
 static void db_data_version_incr(struct db *db)
 {
-       struct db_stmt *stmt = db_prepare_v2(
-	       db, SQL("UPDATE vars "
-		       "SET intval = intval + 1 "
-		       "WHERE name = 'data_version'"
-		       " AND intval = ?"));
-       db_bind_int(stmt, db->data_version);
-       db_exec_prepared_v2(stmt);
-       if (db_count_changes(stmt) != 1)
-	       db_fatal(stmt->db, "Optimistic lock on the database failed. There"
-			" may be a concurrent access to the database."
-			" Aborting since concurrent access is unsafe.");
-       tal_free(stmt);
-       db->data_version++;
+	struct db_stmt *stmt = db_prepare_v2(
+		db, SQL("UPDATE vars "
+			"SET intval = intval + 1 "
+			"WHERE name = 'data_version'"
+			" AND intval = ?"));
+	db_bind_u64(stmt, db->data_version);
+	db_exec_prepared_v2(stmt);
+	if (db_count_changes(stmt) != 1)
+		db_fatal(stmt->db, "Optimistic lock on the database failed. There"
+			 " may be a concurrent access to the database."
+			 " Aborting since concurrent access is unsafe.");
+	tal_free(stmt);
+	db->data_version++;
 }
 
 void db_begin_transaction_(struct db *db, const char *location)

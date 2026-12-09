@@ -53,6 +53,44 @@ static const char *revert_withheld_column(const tal_t *ctx, struct db *db)
 	return NULL;
 }
 
+/* data_version is the optimistic lock checked on every commit, so when we
+ * change the stored value we must change our in-memory copy with it. */
+static void set_data_version(struct db *db, u64 newval)
+{
+	struct db_stmt *stmt;
+
+	stmt = db_prepare_v2(db, SQL("UPDATE vars SET intval = ?"
+				     " WHERE name = 'data_version'"
+				     " AND intval = ?"));
+	db_bind_u64(stmt, newval);
+	db_bind_u64(stmt, db->data_version);
+	db_exec_prepared_v2(stmt);
+	if (db_count_changes(stmt) != 1)
+		db_fatal(db, "Optimistic lock on the database failed while"
+			 " setting data_version");
+	tal_free(stmt);
+	db->data_version = newval;
+}
+
+/* Older versions bound data_version as a 32-bit int: downgrading wraps it
+ * back to that (see below), so undo it.  Can only be off by one wrap. */
+static void migrate_unwrap_data_version(struct lightningd *ld UNUSED,
+					struct db *db)
+{
+	if ((s64)db->data_version < 0)
+		set_data_version(db, db->data_version + 0x100000000ULL);
+}
+
+/* Older versions die once data_version passes INT32_MAX, and a postgres
+ * INTEGER column can't hold it, so wrap it to 32 bits as they expect. */
+static const char *revert_wrap_data_version(const tal_t *ctx UNUSED,
+					    struct db *db)
+{
+	if (db->data_version > INT32_MAX)
+		set_data_version(db, (s64)(s32)(u32)db->data_version);
+	return NULL;
+}
+
 /* Backfill the new bwatch-driven tables (our_outputs, our_txs) from the
  * legacy outputs / transactions tables, so the bwatch path sees pre-existing
  * wallet UTXOs and txs without needing a full rescan.
@@ -1287,6 +1325,7 @@ static const struct db_migration dbmigrations[] = {
      SQL("UPDATE vars SET intval ="
 	 " ((intval + 2147483648) % 4294967296) - 2147483648"
 	 " WHERE intval > 2147483647;"), NULL},
+    {NULL, migrate_unwrap_data_version, NULL, revert_wrap_data_version},
 };
 
 const struct db_migration *get_db_migrations(size_t *num)
