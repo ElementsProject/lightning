@@ -147,6 +147,8 @@ struct io_plan *io_write_wire_(struct io_conn *conn,
 	struct io_plan_arg *arg = io_plan_arg(conn, IO_OUT);
 
 	if (tal_bytelen(data) >= INSIDE_HEADER_BIT) {
+		if (taken(data))
+			tal_free(data);
 		errno = E2BIG;
 		return io_close(conn);
 	}
