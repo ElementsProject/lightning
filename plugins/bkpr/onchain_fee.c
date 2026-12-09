@@ -401,9 +401,9 @@ char *update_channel_onchain_fees(const tal_t *ctx,
 	struct amount_msat onchain_amt;
 
 	assert(acct->onchain_resolved_block);
-	close_ev = find_chain_event_by_id(ctx, bkpr, cmd,
+	close_ev = find_chain_event_by_id(tmpctx, bkpr, cmd,
 					  *acct->closed_event_db_id);
-	events = find_chain_events_bytxid(ctx, bkpr, cmd,
+	events = find_chain_events_bytxid(tmpctx, bkpr, cmd,
 					  close_ev->spending_txid);
 
 	/* Starting balance is close-ev's debit amount */
