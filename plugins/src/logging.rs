@@ -53,6 +53,16 @@ pub async fn init(sender: mpsc::UnboundedSender<LogEntry>) -> Result<(), anyhow:
     trace::init(sender).context("initializing tracing logger")
 }
 
+#[cfg(test)]
+pub(crate) fn test_layer<S>(
+    sender: mpsc::UnboundedSender<LogEntry>,
+) -> impl tracing_subscriber::Layer<S>
+where
+    S: tracing::Subscriber,
+{
+    trace::test_layer(sender)
+}
+
 mod trace {
     use super::*;
     use tracing::Level;
@@ -74,6 +84,16 @@ mod trace {
             .try_init()?;
 
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_layer<S>(
+        sender: mpsc::UnboundedSender<LogEntry>,
+    ) -> impl tracing_subscriber::Layer<S>
+    where
+        S: tracing::Subscriber,
+    {
+        LoggingLayer::new(sender)
     }
 
     struct LoggingLayer {

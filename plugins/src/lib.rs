@@ -2161,4 +2161,91 @@ mod test {
         assert!(master_read.next().await.is_none());
         join_task.await.unwrap().unwrap();
     }
+
+    #[tokio::test]
+    async fn test_shutdown_drains_queued_logs_before_join_returns() {
+        use tracing_subscriber::prelude::*;
+
+        let (_master_write, plugin_read) = tokio::io::duplex(4096);
+        let (plugin_write, master_read) = tokio::io::duplex(4096);
+        let framed_in = FramedRead::new(plugin_read, JsonRpcCodec::default());
+        let mut master_read = FramedRead::new(master_read, JsonCodec::default());
+
+        let (handshake_tx, handshake_rx) = mpsc::channel(1);
+        let (sender, rpc_rx) = mpsc::channel(64);
+        let (log_tx, log_rx) = mpsc::unbounded_channel();
+        let (writer_shutdown_tx, writer_shutdown_rx) = oneshot::channel();
+        drop(handshake_tx);
+
+        let writer_handle = spawn_output_writer(
+            plugin_write,
+            handshake_rx,
+            rpc_rx,
+            log_rx,
+            writer_shutdown_rx,
+        );
+
+        let (wait_handle, _) = tokio::sync::watch::channel(ShutdownState::Running);
+        let plugin = Plugin {
+            state: (),
+            options: Arc::new(HashMap::new()),
+            option_values: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            configuration: Arc::new(dummy_configuration()),
+            wait_handle,
+            sender,
+        };
+
+        let driver = PluginDriver {
+            plugin: plugin.clone(),
+            rpcmethods: HashMap::new(),
+            setconfig_callback: None,
+            hooks: HashMap::new(),
+            subscriptions: HashMap::new(),
+            wildcard_subscription: None,
+        };
+
+        let joiner = plugin.wait_handle.clone();
+        tokio::spawn(async move {
+            struct ShutdownGuard(tokio::sync::watch::Sender<ShutdownState>);
+            impl Drop for ShutdownGuard {
+                fn drop(&mut self) {
+                    self.0.send_replace(ShutdownState::Stopped);
+                }
+            }
+
+            let mut _keep_output = None;
+            let _guard = ShutdownGuard(joiner);
+            let drain = driver.run(framed_in).await.is_ok();
+            let _ = writer_shutdown_tx.send(drain);
+            _keep_output = writer_handle.await.ok();
+        });
+
+        let subscriber = tracing_subscriber::registry().with(crate::logging::test_layer(log_tx));
+        let large_msg = format!("fatal: {}", "x".repeat(6000));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("failed to start");
+            tracing::warn!("{large_msg}");
+        });
+        plugin.shutdown().unwrap();
+
+        let join_plugin = plugin.clone();
+        let join_task = tokio::spawn(async move { join_plugin.join().await });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!join_task.is_finished());
+
+        let first = master_read.next().await.unwrap().unwrap().unwrap();
+        assert_eq!(first["method"], "log");
+        assert_eq!(first["params"]["level"], "warn");
+        assert_eq!(first["params"]["message"], "failed to start");
+
+        let second = master_read.next().await.unwrap().unwrap().unwrap();
+        assert_eq!(second["method"], "log");
+        assert_eq!(second["params"]["level"], "warn");
+        assert_eq!(second["params"]["message"], large_msg);
+
+        assert!(master_read.next().await.is_none());
+        join_task.await.unwrap().unwrap();
+    }
 }
