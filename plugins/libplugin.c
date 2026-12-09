@@ -1775,6 +1775,9 @@ static void call_plugin_timer(struct plugin *p, struct timer *timer)
 	timer_cmd = new_command(p, p, t->id, "timer", COMMAND_TYPE_TIMER);
 	tal_add_destructor2(timer_cmd, destroy_cmd_mark_freed, &cmd_freed);
 
+	/* If callback doesn't free it, clean_tmpctx() will. */
+	tal_steal(tmpctx, t);
+
 	res = t->cb(timer_cmd, t->cb_arg);
 	if (res == &pending) {
 		assert(!cmd_freed);
