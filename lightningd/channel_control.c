@@ -1349,7 +1349,7 @@ static void peer_got_shutdown(struct channel *channel, const u8 *msg)
 				      channel->peer->their_features,
 				      OPT_ANCHORS_ZERO_FEE_HTLC_TX);
 
-	if (!fromwire_channeld_got_shutdown(channel, msg, &scriptpubkey,
+	if (!fromwire_channeld_got_shutdown(tmpctx, msg, &scriptpubkey,
 					    &wrong_funding)) {
 		channel_internal_error(channel, "bad channel_got_shutdown %s",
 				       tal_hex(msg, msg));
@@ -1363,7 +1363,7 @@ static void peer_got_shutdown(struct channel *channel, const u8 *msg)
 	 *     - SHOULD send a `warning`.
 	 */
 	if (!valid_shutdown_scriptpubkey(scriptpubkey, anysegwit, !anchors, false)) {
-		u8 *warning = towire_warningfmt(NULL,
+		u8 *warning = towire_warningfmt(tmpctx,
 						&channel->cid,
 						"Bad shutdown scriptpubkey %s",
 						tal_hex(tmpctx, scriptpubkey));
@@ -1385,7 +1385,7 @@ static void peer_got_shutdown(struct channel *channel, const u8 *msg)
 
 	/* FIXME: Add to spec that we must allow repeated shutdown! */
 	tal_free(channel->shutdown_scriptpubkey[REMOTE]);
-	channel->shutdown_scriptpubkey[REMOTE] = scriptpubkey;
+	channel->shutdown_scriptpubkey[REMOTE] = tal_steal(channel, scriptpubkey);
 
 	/* If we weren't already shutting down, we are now */
 	if (channel->state != CHANNELD_SHUTTING_DOWN)
@@ -1398,7 +1398,7 @@ static void peer_got_shutdown(struct channel *channel, const u8 *msg)
 	/* If we set it, that's what we want.  Otherwise use their preference.
 	 * We can't have both, since only opener can set this! */
 	if (!channel->shutdown_wrong_funding)
-		channel->shutdown_wrong_funding = wrong_funding;
+		channel->shutdown_wrong_funding = tal_steal(channel, wrong_funding);
 
 	/* We now watch the "wrong" funding, in case we spend it. */
 	channel_watch_wrong_funding(ld, channel);
