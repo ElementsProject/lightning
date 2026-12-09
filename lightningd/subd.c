@@ -372,6 +372,8 @@ static struct io_plan *sd_collect_fds(struct io_conn *conn, struct subd *sd,
 {
 	assert(!sd->fds_in);
 	sd->fds_in = tal_arr(sd, int, num_fds);
+	for (size_t i = 0; i < num_fds; i++)
+		sd->fds_in[i] = -1;
 	sd->num_fds_in_read = 0;
 	return read_fds(conn, sd);
 }
@@ -430,12 +432,12 @@ static bool handle_peer_error(struct subd *sd, const u8 *msg, int fds[1])
 	bool warning;
 	bool disconnect;
 
+	peer_fd = new_peer_fd_arr(msg, fds);
+
 	if (!fromwire_status_peer_error(msg, msg,
 					&disconnect, &desc, &warning,
 					&err_for_them))
 		return false;
-
-	peer_fd = new_peer_fd_arr(msg, fds);
 
 	/* Don't free sd; we may be about to free channel. */
 	sd->channel = NULL;
@@ -600,6 +602,13 @@ static void destroy_subd(struct subd *sd)
 
 	fail_if_subd_fails = sd->ld->dev_subdaemon_fail;
 	list_del_from(&sd->ld->subds, &sd->list);
+
+	if (sd->fds_in && sd->num_fds_in_read < tal_count(sd->fds_in)) {
+		for (size_t i = 0; i < tal_count(sd->fds_in); i++) {
+			if (sd->fds_in[i] >= 0)
+				close(sd->fds_in[i]);
+		}
+	}
 
 	/* lightningd may have already done waitpid() */
 	if (sd->wstatus != NULL) {
