@@ -84,7 +84,8 @@ fromwire_wally_tx_witness_stack(const tal_t *ctx,
 	ret = wally_tx_witness_stack_init_alloc(num, &ws);
 	if (ret != WALLY_OK) {
 		fromwire_fail(cursor, max);
-		return NULL;
+		ws = NULL;
+		goto out;
 	}
 
 	for (size_t i = 0; i < num; i++) {
