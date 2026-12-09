@@ -744,7 +744,7 @@ struct channel *new_channel(struct peer *peer, u64 dbid,
 	/* scid is NULL when opening a new channel so we don't
 	 * need to set error in that case as well */
 	if (channel->scid && is_stub_scid(*channel->scid))
-		channel->error = towire_errorfmt(peer->ld,
+		channel->error = towire_errorfmt(channel,
 						 &channel->cid,
 						 "We can't be together anymore.");
 	channel->funding_psbt = tal_steal(channel, funding_psbt);
