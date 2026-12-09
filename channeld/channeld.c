@@ -2202,15 +2202,18 @@ static struct commitsig_info *handle_peer_commit_sig(struct peer *peer,
 		}
 	}
 
-	/* We were supposed to check this was affordable as we go. */
-	if (peer->channel->opener == REMOTE) {
-		status_debug("Feerates are %u/%u",
-			     channel_feerate(peer->channel, LOCAL),
-			     channel_feerate(peer->channel, REMOTE));
-		assert(can_opener_afford_feerate(peer->channel,
-						 channel_feerate(peer->channel,
-								 LOCAL)));
-	}
+	/* We check affordability as each update arrives, but our own HTLCs
+	 * only enter our commitment now, so crossing updates can leave the
+	 * opener short.  commit_tx() takes what the opener has in that case
+	 * (as LDK and eclair do), so just note it */
+	if (peer->channel->opener == REMOTE
+	    && !can_opener_afford_feerate(peer->channel,
+					  channel_feerate(peer->channel, LOCAL)))
+		status_unusual("Opener cannot afford fee at %u perkw on our"
+			       " commitment %"PRIu64": accepting underfunded"
+			       " commitment",
+			       channel_feerate(peer->channel, LOCAL),
+			       local_index);
 
 	/* SIGHASH_ALL is implied. */
 	commit_sig.sighash_type = SIGHASH_ALL;
