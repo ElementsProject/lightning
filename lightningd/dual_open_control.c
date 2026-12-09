@@ -3058,7 +3058,7 @@ json_openchannel_signed(struct command *cmd,
 	if (wally_psbt_combine(cast_const(struct wally_psbt *,
 					  inflight->funding_psbt),
 			       psbt) != WALLY_OK) {
-		tal_wally_end(tal_free(inflight->funding_psbt));
+		tal_wally_end(inflight->funding_psbt);
 		return command_fail(cmd, FUNDING_PSBT_INVALID,
 				    "Failed adding sigs");
 	}
