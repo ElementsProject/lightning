@@ -1874,6 +1874,20 @@ static void memleak_scan_currencyrates(struct htable *memtable,
 	memleak_scan_uintmap(memtable, currency_rates);
 }
 
+static void destroy_currencyrates(currencymap_t *currency_rates)
+{
+	uintmap_clear(currency_rates);
+}
+
+static currencymap_t *new_currency_rates(const tal_t *ctx)
+{
+	currencymap_t *currency_rates = tal(ctx, currencymap_t);
+	uintmap_init(currency_rates);
+	tal_add_destructor(currency_rates, destroy_currencyrates);
+	memleak_add_helper(currency_rates, memleak_scan_currencyrates);
+	return currency_rates;
+}
+
 /* Whenever wait says the chainmoves or channelmoves fires, we refresh */
 
 /* Mutual recursion */
@@ -2070,9 +2084,7 @@ static char *option_currency(struct command *cmd,
 		bkpr->currency_cmds = tal_free(bkpr->currency_cmds);
 		/* Clear existing values and free contents.*/
 		tal_free(bkpr->currency_rates);
-		bkpr->currency_rates = tal(bkpr, currencymap_t);
-		uintmap_init(bkpr->currency_rates);
-		memleak_add_helper(bkpr->currency_rates, memleak_scan_currencyrates);
+		bkpr->currency_rates = new_currency_rates(bkpr);
 		bkpr->currency = NULL;
 	}
 
@@ -2102,10 +2114,8 @@ int main(int argc, char *argv[])
 	bkpr = tal(NULL, struct bkpr);
 	bkpr->currency = NULL;
 	bkpr->currencyrate_tolerance = CURRENCYRATE_TOLERANCE_SECONDS;
-	bkpr->currency_rates = tal(bkpr, currencymap_t);
+	bkpr->currency_rates = new_currency_rates(bkpr);
 	bkpr->accounts = NULL;
-	uintmap_init(bkpr->currency_rates);
-	memleak_add_helper(bkpr->currency_rates, memleak_scan_currencyrates);
 	plugin_main(argv, init, take(bkpr), PLUGIN_STATIC, true, NULL,
 		    commands, ARRAY_SIZE(commands),
 		    notifs, ARRAY_SIZE(notifs),
