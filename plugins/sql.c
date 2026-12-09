@@ -972,8 +972,11 @@ static struct command_result *default_list_done(struct command *cmd,
 	err = sqlite3_exec(sql->db, tal_fmt(tmpctx, "DELETE FROM %s;", td->name),
 			   NULL, NULL, &errmsg);
 	if (err != SQLITE_OK) {
-		return command_fail(cmd, LIGHTNINGD, "cleaning '%s' failed: %s",
-				    td->name, errmsg);
+		struct command_result *res;
+		res = command_fail(cmd, LIGHTNINGD, "cleaning '%s' failed: %s",
+				   td->name, errmsg);
+		sqlite3_free(errmsg);
+		return res;
 	}
 
 	ret = process_json_result(cmd, buf, result, td, false,
