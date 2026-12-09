@@ -499,6 +499,7 @@ static struct io_plan *log_msg_in(struct io_conn *conn,
 			"unexpected non-log message %s",
 			tal_hex(tmpctx, child->log_msg));
 	}
+	child->log_msg = tal_free(child->log_msg);
 	return io_read_wire(conn, child, &child->log_msg, log_msg_in, child);
 }
 
