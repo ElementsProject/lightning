@@ -733,7 +733,7 @@ static struct command_result *onchain_wallet_fund(struct command *cmd,
 	const char *command;
 	bool addinginputs = !amount_sat_is_zero(action->out_sat);
 
-	pkg = tal(cmd->plugin, struct splice_index_pkg);
+	pkg = tal(cmd, struct splice_index_pkg);
 	pkg->splice_cmd = splice_cmd;
 	pkg->index = index;
 
