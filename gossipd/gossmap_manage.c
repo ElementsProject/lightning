@@ -514,12 +514,71 @@ static void gossmap_add_dying_chan(struct short_channel_id scid,
 	tal_arr_expand(&gm->dying_channels, cd);
 }
 
+/* Drop any node_announcement in the store whose alias we would reject
+ * on receipt (it may have been stored before we checked). */
+static size_t remove_unprintable_node_announcements(struct gossmap_manage *gm)
+{
+	struct gossmap *gossmap = gm->raw_gossmap;
+	size_t num_removed = 0;
+
+	for (struct gossmap_node *node = gossmap_first_node(gossmap);
+	     node;
+	     node = gossmap_next_node(gossmap, node)) {
+		secp256k1_ecdsa_signature signature;
+		u32 timestamp;
+		struct node_id node_id;
+		u8 rgb_color[3];
+		u8 alias[32];
+		u8 *features, *addresses, *nannounce;
+		struct tlv_node_ann_tlvs *na_tlv;
+
+		if (!gossmap_node_announced(node))
+			continue;
+
+		nannounce = gossmap_node_get_announce(tmpctx, gossmap, node);
+		if (!fromwire_node_announcement(tmpctx, nannounce,
+						&signature, &features,
+						&timestamp, &node_id,
+						rgb_color, alias,
+						&addresses, &na_tlv))
+			continue;
+
+		if (utf8_check_alias(alias, ARRAY_SIZE(alias)))
+			continue;
+
+		status_debug("Removing stored node_announcement for %s:"
+			     " unprintable alias %s",
+			     fmt_node_id(tmpctx, &node_id),
+			     tal_hexstr(tmpctx, alias, ARRAY_SIZE(alias)));
+		gossip_store_del(gm->gs, node->nann_off,
+				 WIRE_NODE_ANNOUNCEMENT);
+		num_removed++;
+	}
+
+	if (num_removed)
+		status_unusual("gossip_store: removed %zu node_announcements"
+			       " with unprintable aliases", num_removed);
+	return num_removed;
+}
+
+static bool load_gossmap(struct gossmap_manage *gm)
+{
+	tal_free(gm->dying_channels);
+	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+
+	/* This actually loads it into memory, with strict checks. */
+	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
+					       gossip_store_len_written(gm->gs),
+					       gossmap_logcb,
+					       gossmap_add_dying_chan,
+					       gm);
+	return gm->raw_gossmap != NULL;
+}
+
 static bool setup_gossmap(struct gossmap_manage *gm,
 			  struct daemon *daemon)
 {
-	u64 expected_len, num_live, num_dead;
-
-	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+	u64 num_live, num_dead;
 
 	/* This does creates or converts if necessary. */
 	gm->gs = gossip_store_new(gm,
@@ -528,17 +587,19 @@ static bool setup_gossmap(struct gossmap_manage *gm,
 	if (!gm->gs)
 		return false;
 
-	expected_len = gossip_store_len_written(gm->gs);
-
-	/* This actually loads it into memory, with strict checks. */
-	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
-					       expected_len,
-					       gossmap_logcb,
-					       gossmap_add_dying_chan,
-					       gm);
-	if (!gm->raw_gossmap) {
+	if (!load_gossmap(gm)) {
 		gm->gs = tal_free(gm->gs);
 		return false;
+	}
+
+	/* gossmap doesn't notice records deleted in place, so reload if we
+	 * removed any. */
+	if (remove_unprintable_node_announcements(gm)) {
+		gm->raw_gossmap = tal_free(gm->raw_gossmap);
+		if (!load_gossmap(gm)) {
+			gm->gs = tal_free(gm->gs);
+			return false;
+		}
 	}
 
 	gossmap_stats(gm->raw_gossmap, &num_live, &num_dead);
@@ -560,8 +621,8 @@ struct gossmap_manage *gossmap_manage_new(const tal_t *ctx,
 	struct gossmap_manage *gm = tal(ctx, struct gossmap_manage);
 	u64 deleted;
 
+	gm->dying_channels = NULL;
 	if (!setup_gossmap(gm, daemon)) {
-		tal_free(gm->dying_channels);
 		gossip_store_corrupt();
 		if (!setup_gossmap(gm, daemon))
 			status_failed(STATUS_FAIL_INTERNAL_ERROR,
@@ -1261,6 +1322,21 @@ const char *gossmap_manage_node_announcement(const tal_t *ctx,
 		 */
 		return tal_fmt(ctx, "node_announcement: malformed %s",
 			       tal_hex(tmpctx, nannounce));
+	}
+
+	/* BOLT #7:
+	 * The origin node:
+	 *...
+	 *   - MUST set `alias` to a valid UTF-8 string, with any `alias` trailing-bytes
+	 *   equal to 0.
+	 */
+	/* We're stricter: see utf8_check_alias(). */
+	if (!utf8_check_alias(alias, ARRAY_SIZE(alias))) {
+		return tal_fmt(ctx,
+			       "node_announcement: node %s has unprintable"
+			       " alias %s",
+			       fmt_node_id(tmpctx, &node_id),
+			       tal_hexstr(tmpctx, alias, ARRAY_SIZE(alias)));
 	}
 
 	wireaddrs = fromwire_wireaddr_array(tmpctx, addresses);

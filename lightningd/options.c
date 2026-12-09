@@ -464,6 +464,11 @@ static char *opt_set_alias(const char *arg, struct lightningd *ld)
 	 */
 	if (strlen(arg) > 32)
 		return tal_fmt(tmpctx, "Alias '%s' is over 32 characters", arg);
+	/* gossipd drops node_announcements with such aliases, so ours
+	 * would never be accepted. */
+	if (!utf8_check_alias(arg, strlen(arg)))
+		return tal_fmt(tmpctx, "Alias '%s' contains disallowed"
+			       " characters", arg);
 	ld->alias = tal_arrz(ld, u8, 33);
 	strncpy((char*)ld->alias, arg, 32);
 	return NULL;
