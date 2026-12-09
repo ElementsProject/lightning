@@ -6,7 +6,9 @@
   "added": "v25.12",
   "description": [
     "The **listnetworkevents** RPC command retrieves the log of connections, disconnections and pings on the network.  This can be analyzed to evaluate node reliability and latency.",
-    "Note: the `autoclean` plugin deletes network events older than 30 days; you can adjust `autoclean-networkevents-age` to change this"
+    "Note: the `autoclean` plugin deletes network events older than 30 days; you can adjust `autoclean-networkevents-age` to change this",
+    "",
+    "Note: connections and disconnections of peers without a channel are recorded in a burst of up to 100, then at most 10 per second, so peers cannot flood the database."
   ],
   "categories": [
     "readonly"
