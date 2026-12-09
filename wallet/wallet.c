@@ -2023,6 +2023,7 @@ static struct channel *wallet_stmt2channel(struct wallet *w, struct db_stmt *stm
 		ok = false;
 
 	if (!ok) {
+		tal_free(fee_states);
 		tal_free(height_states);
 		return NULL;
 	}
@@ -2030,6 +2031,7 @@ static struct channel *wallet_stmt2channel(struct wallet *w, struct db_stmt *stm
 	final_key_idx = db_col_u64(stmt, "shutdown_keyidx_local");
 	if (final_key_idx < 0) {
 		tal_free(fee_states);
+		tal_free(height_states);
 		log_broken(w->log, "%s: Final key < 0", __func__);
 		return NULL;
 	}
