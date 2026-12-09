@@ -3708,7 +3708,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 				   state->tx_state->feerate_per_kw_funding)) {
 		open_abort(state, "Proposed funding feerate (%u) invalid",
 			   tx_state->feerate_per_kw_funding);
-		return;
+		goto free_rbf_ctx;
 	}
 
 	/* Have you sent us everything we need yet ? */
@@ -3718,7 +3718,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 		open_abort(state, "%s",
 			   "Still waiting for remote funding sigs"
 			   " for last open attempt");
-		return;
+		goto free_rbf_ctx;
 	}
 
 	wally_psbt_get_locktime(tx_state->psbt, &locktime);
@@ -3748,13 +3748,13 @@ static void rbf_local_start(struct state *state, u8 *msg)
 	msg = opening_negotiate_msg(tmpctx, state, true);
 	if (!msg) {
 		open_abort(state, "%s", "Unable to init rbf");
-		return;
+		goto free_rbf_ctx;
 	}
 
 	if (!fromwire_tx_ack_rbf(tmpctx, msg, &cid, &ack_rbf_tlvs)) {
 		open_abort(state, "Parsing tx_ack_rbf %s",
 			   tal_hex(tmpctx, msg));
-		return;
+		goto free_rbf_ctx;
 	}
 
 	peer_billboard(false, "channel rbf: ack received");
@@ -3795,7 +3795,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 			   " Remote sats %s",
 			   fmt_amount_sat(tmpctx, tx_state->accepter_funding),
 			   fmt_amount_sat(tmpctx, tx_state->opener_funding));
-		return;
+		goto free_rbf_ctx;
 	}
 	/* Check that total funding doesn't exceed allowed channel capacity */
 	if (amount_sat_greater(total,
@@ -3803,7 +3803,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 						   state->their_features))) {
 		open_abort(state, "Total funding_satoshis %s too large",
 			   fmt_amount_sat(tmpctx, total));
-		return;
+		goto free_rbf_ctx;
 	}
 
 	/* If their new amount is less than the lease we asked for,
@@ -3819,7 +3819,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 						  *state->requested_lease),
 				   fmt_amount_sat(tmpctx,
 						  tx_state->accepter_funding));
-		return;
+		goto free_rbf_ctx;
 	}
 
 	/* Now that we know the total of the channel, we can set the reserve */
@@ -3836,7 +3836,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 	    || !check_dust_limit(tmpctx, &tx_state->remoteconf,
 				 &tx_state->localconf, false, &err_reason)) {
 		open_abort(state, "%s", err_reason);
-		return;
+		goto free_rbf_ctx;
 	}
 
 	/*  Promote tx_state */
@@ -3850,6 +3850,8 @@ static void rbf_local_start(struct state *state, u8 *msg)
 
 	/* We merge with RBF's we've initiated now */
 	rbf_wrap_up(state, tx_state, total);
+
+free_rbf_ctx:
 	tal_free(rbf_ctx);
 }
 
