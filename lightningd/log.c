@@ -555,6 +555,7 @@ static enum log_level print_level(struct log_book *log_book,
 static void destroy_logger(struct logger *log)
 {
 	list_del_from(&log->log_book->loggers, &log->list);
+	log_prefix_drop(log->prefix);
 }
 
 /* With different entry points */
