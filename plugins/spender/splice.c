@@ -1268,7 +1268,7 @@ static struct command_result *handle_wetrun(struct command *cmd,
 	struct abort_pkg *abort_pkg;
 	size_t added;
 
-	abort_pkg = tal(cmd->plugin, struct abort_pkg);
+	abort_pkg = tal(cmd, struct abort_pkg);
 	abort_pkg->splice_cmd = tal_steal(abort_pkg, splice_cmd);
 	abort_pkg->str = NULL;
 
