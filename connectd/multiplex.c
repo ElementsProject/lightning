@@ -383,6 +383,9 @@ static u8 *process_batch_elements(const tal_t *ctx, struct peer *peer, const u8 
 	const u8 *cursor = msg;
 	size_t plen = tal_count(msg);
 
+	if (taken(msg))
+		tal_steal(tmpctx, msg);
+
 	status_debug("Processing batch elements of %zu bytes. %s", plen,
 		     tal_hex(tmpctx, msg));
 
@@ -428,8 +431,6 @@ static u8 *process_batch_elements(const tal_t *ctx, struct peer *peer, const u8 
 		tal_arr_append(&ret, enc_msg);
 
 	} while(plen);
-
-	tal_free_if_taken(msg);
 
 	return ret;
 }
