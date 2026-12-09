@@ -2749,6 +2749,8 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 						&state->local_upfront_shutdown_wallet_index,
 						&tx_state->rates))
 		master_badmsg(WIRE_DUALOPEND_GOT_OFFER_REPLY, msg);
+	tal_steal(tx_state, tx_state->psbt);
+	tal_steal(tx_state, tx_state->rates);
 
 	if (!tx_state->psbt)
 		tx_state->psbt = create_psbt(tx_state, 0, 0,
@@ -3179,6 +3181,7 @@ static void opener_start(struct state *state, u8 *msg)
 					    &state->channel_type,
 					    &expected_rates))
 		master_badmsg(WIRE_DUALOPEND_OPENER_INIT, msg);
+	tal_steal(tx_state, tx_state->psbt);
 
 	state->our_role = TX_INITIATOR;
 	wally_psbt_get_locktime(tx_state->psbt, &locktime);
@@ -3996,7 +3999,7 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 		goto free_rbf_ctx;
 	}
 
-	if (!fromwire_dualopend_got_rbf_offer_reply(state, msg,
+	if (!fromwire_dualopend_got_rbf_offer_reply(tx_state, msg,
 						    &tx_state->accepter_funding,
 						    &tx_state->psbt))
 		master_badmsg(WIRE_DUALOPEND_GOT_RBF_OFFER_REPLY, msg);
