@@ -330,6 +330,7 @@ static bool db_sqlite3_begin_tx(struct db *db)
 			   "BEGIN TRANSACTION;", NULL, NULL, &errmsg);
 	if (err != SQLITE_OK) {
 		db->error = tal_fmt(db, "Failed to begin a transaction: %s", errmsg);
+		sqlite3_free(errmsg);
 		return false;
 	}
 	replicate_statement(db, wrapper, "BEGIN TRANSACTION;");
@@ -347,6 +348,7 @@ static bool db_sqlite3_commit_tx(struct db *db)
 				    "COMMIT;", NULL, NULL, &errmsg);
 	if (err != SQLITE_OK) {
 		db->error = tal_fmt(db, "Failed to commit a transaction: %s", errmsg);
+		sqlite3_free(errmsg);
 		return false;
 	}
 	replicate_statement(db, wrapper, "COMMIT;");
