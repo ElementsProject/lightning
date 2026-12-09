@@ -1928,7 +1928,7 @@ static struct htlcs_info *init_reply(const tal_t *ctx, const char *what,
 
 	/* Read in htlcs (ignoring everything else for now) */
 	msg = queue_until_msg(tmpctx, WIRE_ONCHAIND_HTLCS);
-	if (!fromwire_onchaind_htlcs(htlcs_info, msg,
+	if (!fromwire_onchaind_htlcs(tmpctx, msg,
 				     &htlcs_info->htlcs,
 				     &htlcs_info->tell_if_missing,
 				     &htlcs_info->tell_immediately,
