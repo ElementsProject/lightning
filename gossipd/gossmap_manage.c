@@ -1827,6 +1827,11 @@ static struct io_plan *init_compactd_conn_in(struct io_conn *conn,
 	return io_read(conn, &gm->compactd->ignored, sizeof(gm->compactd->ignored),
 		       compactd_read_done, gm);
 }
+static void destroy_compactd(struct compactd *compactd)
+{
+	close(compactd->outfd);
+}
+
 /* Returns false if already running */
 static bool gossmap_compact(struct gossmap_manage *gm, bool dev_compact)
 {
@@ -1917,6 +1922,7 @@ static bool gossmap_compact(struct gossmap_manage *gm, bool dev_compact)
 
 	gm->compactd->dev_compact = dev_compact;
 	gm->compactd->outfd = childout[1];
+	tal_add_destructor(gm->compactd, destroy_compactd);
 	gm->compactd->in_conn = io_new_conn(gm->compactd, childin[0],
 					    init_compactd_conn_in, gm);
 	io_set_finish(gm->compactd->in_conn, compactd_done, gm);
