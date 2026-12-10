@@ -5,12 +5,14 @@
 #include <common/utils.h>
 #include <ccan/io/io.h>
 #include <ccan/read_write_all/read_write_all.h>
+#include <poll.h>
 #include <wire/wire.h>
 
 /* We don't want to actually do io! */
 #define write my_write
 #define read my_read
 #define write_all my_write_all
+#define poll my_poll
 
 static char *my_rbuf, *my_wbuf;
 static size_t my_rbuf_off;
@@ -22,6 +24,14 @@ static ssize_t my_read(int fd, void *buf, size_t count)
 	memcpy(buf, my_rbuf + my_rbuf_off, count);
 	my_rbuf_off += count;
 	return count;
+}
+/* The client always has more for us; connectd never hangs up. */
+static int my_poll(struct pollfd *fds, nfds_t nfds, int timeout)
+{
+	fds[0].revents = POLLIN;
+	for (nfds_t i = 1; i < nfds; i++)
+		fds[i].revents = 0;
+	return 1;
 }
 static ssize_t my_write(int fd, const void *buf, size_t count)
 {
@@ -62,7 +72,7 @@ int main(int argc, char *argv[])
 	my_rbuf = tal_strdup(tmpctx, hdr);
 	my_wbuf = tal_arr(tmpctx, char, 0);
 
-	http_upgrade(STDIN_FILENO);
+	http_upgrade(STDIN_FILENO, STDOUT_FILENO);
 	assert(streq(tal_strndup(tmpctx, my_wbuf, tal_bytelen(my_wbuf)),
 		     "HTTP/1.1 101 Switching Protocols\r\n"
 		     "Upgrade: websocket\r\n"
