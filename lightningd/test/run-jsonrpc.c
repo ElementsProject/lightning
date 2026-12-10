@@ -119,16 +119,19 @@ static int test_json_filter(void)
 	toks = toks_alloc(str);
 	jsmn_init(&parser);
 	valid = json_parse_input(&parser, &toks, str, strlen(str), &complete);
-	/* Fails to parse because it's not valid UTF8 */
-	assert(!valid);
+	/* Invalid UTF-8 was replaced by U+FFFD, so it parses fine. */
+	assert(valid);
 
 	assert(toks[0].type == JSMN_OBJECT);
 	x = json_get_member(str, toks, "x");
 	assert(x);
 	assert(x->type == JSMN_STRING);
 
-	/* There are 7 one-letter escapes, and (32-5) \uXXXX escapes. */
-	assert((x->end - x->start) == 255 + 7*1 + (32-5)*5);
+	/* The first 127 characters are ASCII: 7 one-letter escapes, and
+	 * (32-5) \uXXXX escapes.  The rest is U+FFFD replacements. */
+	assert(memcmp(str + x->start + 127 + 7*1 + (32-5)*5,
+		      "\xef\xbf\xbd", 3) == 0);
+	assert(utf8_check(str + x->start, x->end - x->start));
 	/* No control characters. */
 	for (i = x->start; i < x->end; i++) {
 		assert((unsigned)str[i] >= ' ');
@@ -164,6 +167,9 @@ static void test_json_escape(void)
 			assert(strstarts(str, "{\"x\":\"\\"));
 		else if (i < 32 || i == 127) {
 			assert(strstarts(str, "{\"x\":\"\\u00"));
+		} else if (i >= 128) {
+			/* A lone byte >= 0x80 is not valid UTF-8 */
+			assert(streq(str, "{\"x\":\"\xef\xbf\xbd\"}"));
 		} else {
 			char expect[] = "{\"x\":\"?\"}";
 			expect[6] = i;

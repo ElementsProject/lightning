@@ -554,7 +554,17 @@ def test_gossip_badsig(node_factory, bitcoind):
 
 
 def test_gossip_weirdalias(node_factory, bitcoind):
-    weird_name = '\t \n \" \n \r \n \\'
+    # Control characters aren't allowed in an alias: we wouldn't even
+    # accept our own node_announcement.
+    l3 = node_factory.get_node(start=False,
+                               options={'alias': '\t \n \r'},
+                               expect_fail=True)
+    l3.daemon.start(wait_for_initialized=False, stderr_redir=True)
+    assert l3.daemon.wait() == 1
+    assert l3.daemon.is_in_stderr('contains disallowed characters')
+
+    # But characters which need JSON escaping are fine.
+    weird_name = '\" \\ \" \\'
     normal_name = 'Normal name'
     opts = [
         {'alias': weird_name},
