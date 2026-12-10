@@ -7,6 +7,7 @@
 #include "../json_parse.c"
 #include "../json_parse_simple.c"
 #include <ccan/ptrint/ptrint.h>
+#include <ccan/str/str.h>
 #include <common/features.h>
 #include <common/setup.h>
 #include <secp256k1_schnorrsig.h>
@@ -100,6 +101,13 @@ static bool sign(const char *messagename,
 					   shash.u.u8,
 					   kp,
 					   NULL) == 1;
+}
+
+static bool include_required_only(const struct tlv_field *f, void *arg UNNEEDED)
+{
+	return f->numtype == TLV_INVOICE_INVREQ_PAYER_ID
+		|| f->numtype == TLV_INVOICE_INVOICE_PAYMENT_HASH
+		|| f->numtype == TLV_INVOICE_INVOICE_NODE_ID;
 }
 
 int main(int argc, char *argv[])
@@ -282,6 +290,39 @@ int main(int argc, char *argv[])
 		} else {
 			assert(proof->fields[i].numtype == TLV_PAYER_PROOF_SIGNATURE);
 		}
+	}
+
+	/* Regression: proof_omitted_tlvs must be strictly ascending (no duplicates
+	 * or out-of-order entries), even when each marker has an included predecessor. */
+	{
+		/* [1,2,89,90,91,169] -> [1,2,89,89,89,169]: same tree shape, duplicate entries */
+		proof = make_unsigned_proof(tmpctx, inv, &preimage, "dup",
+					    include_required_only, NULL);
+		assert(tal_count(proof->proof_omitted_tlvs) == 6);
+		assert(proof->proof_omitted_tlvs[2] == 89);
+		assert(proof->proof_omitted_tlvs[3] == 90);
+		assert(proof->proof_omitted_tlvs[4] == 91);
+		proof->proof_omitted_tlvs[3] = 89;
+		proof->proof_omitted_tlvs[4] = 89;
+		proof->proof_signature = payer_proof_signature(proof, proof, sign, &kp);
+		fail = check_payer_proof(tmpctx, proof);
+		assert(fail && strstarts(fail, "proof_omitted_tlvs[3] = 89 is not greater"));
+
+		/* [1,2,89,90,91,169] -> [1,2,89,90,89,169]: same tree shape, descending entry */
+		proof = make_unsigned_proof(tmpctx, inv, &preimage, "desc",
+					    include_required_only, NULL);
+		proof->proof_omitted_tlvs[4] = 89;
+		proof->proof_signature = payer_proof_signature(proof, proof, sign, &kp);
+		fail = check_payer_proof(tmpctx, proof);
+		assert(fail && strstarts(fail, "proof_omitted_tlvs[4] = 89 is not greater"));
+
+		/* Bad proof_signature reports "Invalid proof signature". */
+		proof = make_unsigned_proof(tmpctx, inv, &preimage, "bad-sig-test",
+					    exclude_this, int2ptr(0));
+		proof->proof_signature = payer_proof_signature(proof, proof, sign, &kp);
+		proof->proof_signature->u8[0] ^= 1;
+		fail = check_payer_proof(tmpctx, proof);
+		assert(fail && streq(fail, "Invalid proof signature"));
 	}
 
 	common_shutdown();
