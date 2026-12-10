@@ -27,6 +27,9 @@ There are four kinds of tests:
 
 - **source tests** - run by `make check-source`, looks for whitespace, header order, and checks formatted quotes from BOLTs if BOLTDIR exists.
 
+  Run `make check-pytest-tools` for source checker and wire generator tests.
+  Name sat/kw feerate fields explicitly in multi-field peer TLVs.
+
 - **unit tests** - standalone programs that can be run individually. You can also run all of the unit tests with `make check-units`. They are `run-*.c` files in test/ subdirectories used to test routines inside C source files.
 
   You should insert the lines when implementing a unit test:

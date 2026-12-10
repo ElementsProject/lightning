@@ -1087,7 +1087,7 @@ int main(int argc, char *argv[])
 	}
 
 	memset(&uf, 2, sizeof(uf));
-
+	uf.feerate_per_kw = 1000;
 	msg = towire_struct_update_fee(ctx, &uf);
 	uf2 = fromwire_struct_update_fee(ctx, msg);
 	assert(update_fee_eq(&uf, uf2));
@@ -1118,6 +1118,7 @@ int main(int argc, char *argv[])
 	test_corruption(&raa, raa2, revoke_and_ack);
 
 	memset(&oc, 2, sizeof(oc));
+	oc.feerate_per_kw = 1000;
 	set_pubkey(&oc.funding_pubkey);
 	set_pubkey(&oc.revocation_basepoint);
 	set_pubkey(&oc.payment_basepoint);
