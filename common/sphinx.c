@@ -116,10 +116,14 @@ bool sphinx_add_hop_has_length(struct sphinx_path *path, const struct pubkey *pu
 	/* In case length is missing, we'll return false. */
 	prepended_len = UINT64_MAX;
 	lenlen = bigsize_get(payload, tal_bytelen(payload), &prepended_len);
-	if (add_overflows_u64(lenlen, prepended_len))
+	if (add_overflows_u64(lenlen, prepended_len)) {
+		tal_free_if_taken(payload);
 		return false;
-	if (lenlen + prepended_len != tal_bytelen(payload))
+	}
+	if (lenlen + prepended_len != tal_bytelen(payload)) {
+		tal_free_if_taken(payload);
 		return false;
+	}
 
 	sp.raw_payload = tal_dup_talarr(path, u8, payload);
 	sp.pubkey = *pubkey;
@@ -430,11 +434,11 @@ static struct hop_params *generate_hop_params(
 	if (secp256k1_ec_pubkey_create(secp256k1_ctx,
 				       &params[0].ephemeralkey.pubkey,
 				       path->session_key->data) != 1)
-		return NULL;
+		return tal_free(params);
 
 	if (!sphinx_create_shared_secret(
 		&params[0].secret, &path->hops[0].pubkey, path->session_key))
-		return NULL;
+		return tal_free(params);
 
 	compute_blinding_factor(
 		&params[0].ephemeralkey, &params[0].secret,
@@ -448,7 +452,7 @@ static struct hop_params *generate_hop_params(
 			    &params[i].ephemeralkey,
 			    &params[i - 1].ephemeralkey,
 			    params[i - 1].blind))
-			return NULL;
+			return tal_free(params);
 
 		/* Blind this hop's point with all previous blinding factors
 		 * Order is indifferent, multiplication is commutative.
@@ -456,13 +460,13 @@ static struct hop_params *generate_hop_params(
 		memcpy(&blind, sessionkey, 32);
 		temp = path->hops[i].pubkey;
 		if (!blind_group_element(&temp, &temp, blind))
-			return NULL;
+			return tal_free(params);
 		for (j = 0; j < i; j++)
 			if (!blind_group_element(
 				    &temp,
 				    &temp,
 				    params[j].blind))
-				return NULL;
+				return tal_free(params);
 
 		/* Now hash temp and store it. This requires us to
 		 * DER-serialize first and then skip the sign byte.
@@ -554,7 +558,7 @@ struct onionpacket *create_onionpacket(
 		randbytes(sp->session_key, sizeof(struct secret));
 	}
 
-	params = generate_hop_params(ctx, sp->session_key->data, sp);
+	params = generate_hop_params(tmpctx, sp->session_key->data, sp);
 	if (!params) {
 		tal_free(packet);
 		tal_free(secrets);
@@ -632,6 +636,7 @@ struct onionpacket *create_onionpacket(
 	for (i=0; i<num_hops; i++) {
 		secrets[i] = params[i].secret;
 	}
+	tal_free(params);
 
 	*path_secrets = secrets;
 	return packet;
