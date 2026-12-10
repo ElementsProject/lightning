@@ -2,7 +2,46 @@
 #define LIGHTNING_WIRE_PEER_WIRE_H
 #include "config.h"
 
+#include <bitcoin/feerate.h>
 #include <wire/peer_wiregen.h>
+
+/* Diagnostic only: a decoder returning false must not be used to accept
+ * the message. */
+struct peer_feerate_error {
+	const char *field;
+	u32 perkw;
+};
+
+static inline u32
+fromwire_peer_feerate_checked(const u8 **cursor, size_t *max,
+			      struct peer_feerate_error *error,
+			      const char *field)
+{
+	u32 perkw = fromwire_u32(cursor, max);
+
+	if (*cursor && (perkw == 0 || perkw > FEERATE_CEILING)) {
+		if (!error)
+			fromwire_fail(cursor, max);
+		else if (!error->field) {
+			/* Carry on checking the message framing, but never
+			 * return the invalid value as a decoded feerate. */
+			error->field = field;
+			error->perkw = perkw;
+		}
+		return 0;
+	}
+	return perkw;
+}
+
+static inline u32 fromwire_peer_feerate(const u8 **cursor, size_t *max)
+{
+	return fromwire_peer_feerate_checked(cursor, max, NULL, NULL);
+}
+
+static inline void towire_peer_feerate(u8 **p, u32 perkw)
+{
+	towire_u32(p, perkw);
+}
 
 /* BOLT #1:
  *
