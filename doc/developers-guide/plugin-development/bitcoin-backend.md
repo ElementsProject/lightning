@@ -44,6 +44,8 @@ This call takes one parameter, `height`, which determines the block height of th
 
 The plugin must set all fields to `null` if no block was found at the specified `height`.
 
+If there is a block at that `height` but the plugin cannot get it (for example, it was pruned and no peer will give it to us), the plugin should fail with error code `502`. lightningd treats this as a failed lookup when checking a channel announcement, and as a fatal error everywhere else.
+
 The plugin must respond to `getrawblockbyheight` with the following fields:  
     - `blockhash` (string), the block hash as a hexadecimal string  
     - `block` (string), the block content as a hexadecimal string
