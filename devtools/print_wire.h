@@ -10,6 +10,7 @@ struct tlv_print_record_type {
 
 typedef u64 bigsize;
 #define printwire_bigsize printwire_u64
+#define printwire_peer_feerate printwire_u32
 struct wireaddr;
 
 bool printwire_u8(const char *fieldname, const u8 **cursor, size_t *plen);
