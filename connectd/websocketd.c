@@ -190,7 +190,33 @@ static void http_respond(int fd, const u8 *buf, size_t len)
 		exit(0);
 }
 
-static void http_upgrade(int fd)
+/* Wait until the client sends more, but exit if connectd hangs up: it
+ * does that to evict us when at its websocket limit, and our slot there is
+ * freed at once, so we must not linger.  connectd never writes before the
+ * client's first noise message, so lightningfd readable means hangup. */
+static void wait_for_client(int wsfd, int lightningfd)
+{
+	struct pollfd pfds[2];
+
+	pfds[0].fd = wsfd;
+	pfds[0].events = POLLIN;
+	pfds[1].fd = lightningfd;
+	pfds[1].events = POLLIN;
+
+	for (;;) {
+		if (poll(pfds, 2, -1) < 0) {
+			if (errno == EINTR)
+				continue;
+			exit(1);
+		}
+		if (pfds[1].revents)
+			exit(0);
+		if (pfds[0].revents)
+			return;
+	}
+}
+
+static void http_upgrade(int fd, int lightningfd)
 {
 	u8 buf[65536];
 	size_t len = 0;
@@ -198,13 +224,13 @@ static void http_upgrade(int fd)
 	alarm(60);
 	while (!http_headers_complete(buf, len)) {
 		int r;
-		r = read(STDIN_FILENO, buf + len, sizeof(buf) - len);
+		wait_for_client(fd, lightningfd);
+		r = read(fd, buf + len, sizeof(buf) - len);
 		if (r <= 0)
-			bad_http(STDIN_FILENO, "No header end after %zu bytes",
-				 len);
+			bad_http(fd, "No header end after %zu bytes", len);
 		len += r;
 	}
-	http_respond(STDIN_FILENO, buf, len);
+	http_respond(fd, buf, len);
 	alarm(0);
 }
 
@@ -373,7 +399,7 @@ int main(int argc, char *argv[])
 
 	/* Do HTTP-style negotiation to get into websocket frames. */
 	io_fd_block(STDIN_FILENO, true);
-	http_upgrade(STDIN_FILENO);
+	http_upgrade(STDIN_FILENO, STDOUT_FILENO);
 
 	/* Every read from the client goes through wait_for_ws(), which
 	 * forwards traffic from lightningd meanwhile and exits once
