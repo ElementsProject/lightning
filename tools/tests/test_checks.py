@@ -18,6 +18,9 @@ from pathlib import Path
 import pytest
 
 TOOLS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(TOOLS))
+
+import added_lines  # noqa: E402
 
 
 def load(name):
@@ -36,6 +39,19 @@ check_switch_default = load('check-switch-default')
 check_tab_indent = load('check-tab-indent')
 check_take_parent = load('check-take-parent')
 check_unused_functions = load('check-unused-functions')
+
+
+# ----------------------------------------------------------------------
+# added_lines: what the checks share.
+# ----------------------------------------------------------------------
+
+def test_code_only_blanks_comments_and_strings_in_place():
+    code = 'f("a;b"); /* x\n y */ g(\'c\');\n'
+    assert added_lines.code_only(code) == 'f(     );     \n      g(   );\n'
+
+
+def test_line_of_counts_from_one():
+    assert added_lines.line_of('a\nb\nc', 4) == 3
 
 
 # ----------------------------------------------------------------------
@@ -316,8 +332,7 @@ def test_take_inside_a_fromwire_call_is_rejected():
 # ----------------------------------------------------------------------
 
 def indent_hits(code):
-    return list(check_tab_indent.problems(
-        check_tab_indent.code_only(code)))
+    return list(check_tab_indent.problems('x.c', code, set()))
 
 
 def test_tab_indented_body_passes():
