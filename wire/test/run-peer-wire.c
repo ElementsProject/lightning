@@ -861,6 +861,104 @@ static bool update_fee_eq(const struct msg_update_fee *a,
 	return memcmp(a, b, sizeof(*a)) == 0;
 }
 
+static bool update_fee_accepts(const tal_t *ctx,
+			       struct msg_update_fee *update_fee,
+			       u32 perkw)
+{
+	u8 *msg;
+
+	update_fee->feerate_per_kw = perkw;
+	msg = towire_struct_update_fee(ctx, update_fee);
+	return fromwire_struct_update_fee(ctx, msg) != NULL;
+}
+
+static void test_open_channel2_feerate(const tal_t *ctx, u32 perkw, bool valid,
+				       bool funding)
+{
+	struct bitcoin_blkid chain_hash = {0}, decoded_chain_hash;
+	struct channel_id cid = {{1}}, decoded_cid;
+	struct pubkey key, keys[7];
+	struct amount_sat sats, dust;
+	struct amount_msat max_in_flight, htlc_min;
+	struct tlv_opening_tlvs *tlvs;
+	struct peer_feerate_error error;
+	u32 funding_rate, commitment_rate, locktime;
+	u16 delay, max_htlcs;
+	u8 flags;
+	const u8 *msg;
+
+	set_pubkey(&key);
+	msg = towire_open_channel2(ctx, &chain_hash, &cid,
+				   funding ? perkw : 1000, funding ? 1000 : perkw,
+				   amount_sat(100000), amount_sat(546),
+				   amount_msat(100000000), amount_msat(1),
+				   12, 30, 0, &key, &key, &key, &key, &key,
+				   &key, &key, 0, NULL);
+	assert(fromwire_open_channel2(ctx, msg, &decoded_chain_hash,
+				     &decoded_cid, &funding_rate, &commitment_rate,
+				     &sats, &dust, &max_in_flight, &htlc_min,
+				     &delay, &max_htlcs, &locktime, &keys[0],
+				     &keys[1], &keys[2], &keys[3], &keys[4],
+				     &keys[5], &keys[6], &flags, &tlvs) == valid);
+	assert(fromwire_open_channel2_with_feerate_error(
+		       ctx, msg, &decoded_chain_hash, &decoded_cid,
+		       &funding_rate, &commitment_rate, &sats, &dust,
+		       &max_in_flight, &htlc_min, &delay, &max_htlcs,
+		       &locktime, &keys[0], &keys[1], &keys[2], &keys[3],
+		       &keys[4], &keys[5], &keys[6], &flags, &tlvs, &error) == valid);
+	assert(channel_id_eq(&cid, &decoded_cid));
+	assert((error.field == NULL) == valid);
+	assert((funding ? funding_rate : commitment_rate) == (valid ? perkw : 0));
+	if (!valid) {
+		u8 *truncated = tal_dup_arr(ctx, u8, msg, tal_bytelen(msg) - 1, 0);
+
+		assert(streq(error.field, funding ? "funding_feerate_perkw"
+						  : "commitment_feerate_perkw"));
+		assert(error.perkw == perkw);
+		assert(!fromwire_open_channel2_with_feerate_error(
+			       ctx, truncated, &decoded_chain_hash, &decoded_cid,
+			       &funding_rate, &commitment_rate, &sats, &dust,
+			       &max_in_flight, &htlc_min, &delay, &max_htlcs,
+			       &locktime, &keys[0], &keys[1], &keys[2], &keys[3],
+			       &keys[4], &keys[5], &keys[6], &flags, &tlvs, &error));
+		assert(!error.field);
+	}
+}
+
+static void test_peer_feerates(const tal_t *ctx, struct msg_open_channel open)
+{
+	const u32 rates[] = {0, 1, FEERATE_CEILING, FEERATE_CEILING + 1, UINT32_MAX};
+	struct channel_id cid = {{1}}, decoded_cid;
+	struct pubkey key, decoded_key;
+
+	set_pubkey(&key);
+	for (size_t i = 0; i < ARRAY_SIZE(rates); i++) {
+		struct tlv_tx_init_rbf_tlvs *rbf_tlvs;
+		struct tlv_splice_init_tlvs *splice_tlvs;
+		struct msg_update_fee update = { .channel_id = cid };
+		u32 perkw = rates[i], decoded_rate, locktime;
+		bool valid = perkw != 0 && perkw <= FEERATE_CEILING;
+		s64 funding;
+		const u8 *msg;
+
+		assert(update_fee_accepts(ctx, &update, perkw) == valid);
+		open.feerate_per_kw = perkw;
+		msg = towire_struct_open_channel(ctx, &open);
+		assert((fromwire_struct_open_channel(ctx, msg) != NULL) == valid);
+		test_open_channel2_feerate(ctx, perkw, valid, true);
+		test_open_channel2_feerate(ctx, perkw, valid, false);
+
+		msg = towire_tx_init_rbf(ctx, &cid, 0, perkw, NULL);
+		assert(fromwire_tx_init_rbf(ctx, msg, &decoded_cid, &locktime,
+					   &decoded_rate, &rbf_tlvs) == valid);
+
+		msg = towire_splice_init(ctx, &cid, 0, perkw, 0, &key, NULL);
+		assert(fromwire_splice_init(ctx, msg, &decoded_cid, &funding,
+					   &decoded_rate, &locktime, &decoded_key,
+					   &splice_tlvs) == valid);
+	}
+}
+
 static bool shutdown_eq(const struct msg_shutdown *a,
 			const struct msg_shutdown *b)
 {
@@ -1130,6 +1228,7 @@ int main(int argc, char *argv[])
 	oc2 = fromwire_struct_open_channel(ctx, msg);
 	assert(open_channel_eq(&oc, oc2));
 	test_corruption(&oc, oc2, open_channel);
+	test_peer_feerates(ctx, oc);
 
 	memset(&cu, 2, sizeof(cu));
 
