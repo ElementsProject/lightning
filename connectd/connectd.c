@@ -491,6 +491,7 @@ struct pending_in {
 	struct list_node list;
 	struct io_conn *conn;
 	struct wireaddr_internal addr;
+	enum is_websocket is_websocket;
 };
 
 static void destroy_pending_in(struct pending_in *pin)
@@ -580,6 +581,7 @@ static struct io_plan *conn_in(struct io_conn *conn,
 	pin = tal(conn, struct pending_in);
 	pin->conn = conn;
 	pin->addr = conn_in_arg->addr;
+	pin->is_websocket = conn_in_arg->is_websocket;
 	list_add_tail(&daemon->pending_in, &pin->list);
 	tal_add_destructor(pin, destroy_pending_in);
 
@@ -728,8 +730,30 @@ static struct io_plan *connection_in(struct io_conn *conn,
 
 /* Each websocket connection costs us a whole helper process, so we cap how
  * many can exist at once.  This covers the whole lifetime of the
- * connection*/
+ * connection.  At the cap we evict the oldest websocket connection which
+ * hasn't sent init yet (like close_random_connection() does), so idle
+ * handshakers can't lock out real clients.  Connections which did send init
+ * are never evicted here: if they fill every slot, newcomers are refused. */
 #define MAX_WEBSOCKET_HELPERS 256
+
+/* Close the oldest websocket connection that hasn't sent init: false if none. */
+static bool close_oldest_pending_websocket(struct daemon *daemon)
+{
+	struct pending_in *pin;
+
+	list_for_each(&daemon->pending_in, pin, list) {
+		if (pin->is_websocket != WEBSOCKET)
+			continue;
+		status_debug("Too many websocket connections (%zu): closing"
+			     " %s which has not sent init",
+			     daemon->num_websocket_helpers,
+			     fmt_wireaddr_internal(tmpctx, &pin->addr));
+		/* Frees pin (and the helper slot) right away */
+		io_close(pin->conn);
+		return true;
+	}
+	return false;
+}
 
 static void destroy_websocket_conn(struct io_conn *conn, struct daemon *daemon)
 {
@@ -757,13 +781,19 @@ static struct io_plan *websocket_connection_in(struct io_conn *conn,
 	if (!get_remote_address(conn, &conn_in_arg.addr))
 		return io_close(conn);
 
-	/* validate if the node exceeds the set limits */
-	if (daemon->num_websocket_helpers >= MAX_WEBSOCKET_HELPERS) {
-		status_unusual("Too many websocket connections"
-			       " (%zu): dropping %s",
-			       daemon->num_websocket_helpers,
-			       fmt_wireaddr_internal(tmpctx,
-						     &conn_in_arg.addr));
+	/* At the cap, make room by evicting a pending one, else refuse. */
+	if (daemon->num_websocket_helpers >= MAX_WEBSOCKET_HELPERS
+	    && !close_oldest_pending_websocket(daemon)) {
+		/* Attackers can trigger this at will: don't spam the log. */
+		static bool refusal_logged = false;
+		enum log_level level = refusal_logged ? LOG_DBG : LOG_UNUSUAL;
+
+		refusal_logged = true;
+		status_fmt(level, NULL,
+			   "Too many websocket connections"
+			   " (%zu): dropping %s",
+			   daemon->num_websocket_helpers,
+			   fmt_wireaddr_internal(tmpctx, &conn_in_arg.addr));
 		return io_close(conn);
 	}
 
