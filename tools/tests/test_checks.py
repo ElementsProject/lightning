@@ -369,7 +369,7 @@ def test_macro_continuation_passes():
 
 def defined(code):
     return [name for _, name in check_unused_functions.definitions(
-        check_unused_functions.code_only(code))]
+        added_lines.code_only(code))]
 
 
 def test_definition_at_margin_is_found():
@@ -406,4 +406,4 @@ def test_indented_prototype_is_not_a_use():
 def test_declaration_after_comment_is_not_a_use():
     line = '/* Helper for foo. */ void foo(int x);'
     assert not check_unused_functions.is_use(
-        check_unused_functions.code_only(line), 'foo')
+        added_lines.code_only(line), 'foo')
