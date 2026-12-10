@@ -8,15 +8,14 @@ message: in a comment they are out of date as soon as the commit lands.
 And a comment which needs many lines usually explains code which should be
 simpler.
 
-Only added lines are checked (see tools/added-lines.sh).  BOLT quotes are
-left alone, and the /*~ walkthrough comments may be any length.
+BOLT quotes are left alone, and the /*~ walkthrough comments may be any
+length.
 """
 import io
-import os
 import re
-import subprocess
-import sys
 import tokenize
+
+import added_lines
 
 PATHSPECS = ['*.c', '*.h', '*.py', ':(exclude)ccan/',
              ':(exclude)*gen.c', ':(exclude)*gen.h',
@@ -46,9 +45,6 @@ STALE = [
      'points at a line number, which moves with the next edit: name the function'),
 ]
 
-# Comments, and the strings and character constants which could hold "//".
-C_TOKEN = re.compile(r'''//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*' ''', re.S | re.X)
-
 # A comment which starts as a BOLT quote is exempt: check_quotes.py verifies
 # it against the spec, so it cannot drift.  The word BOLT anywhere else is
 # not an exemption, since check_quotes.py never looks at those comments.
@@ -58,11 +54,11 @@ BOLT_QUOTE = re.compile(r'(/\* |// |# )BOLT')
 def c_comments(text):
     """(first line, lines, indented) of each comment; a run of // lines is one."""
     comments = []
-    for token in C_TOKEN.finditer(text):
+    for token in added_lines.NOT_CODE.finditer(text):
         body = token.group()
         if body[0] in '"\'':
             continue
-        first = text.count('\n', 0, token.start()) + 1
+        first = added_lines.line_of(text, token.start())
         lines = body.split('\n')
         before = text[text.rfind('\n', 0, token.start()) + 1:token.start()]
         alone = not before.strip()
@@ -117,25 +113,5 @@ def problems(path, text, added):
                     break
 
 
-def main():
-    base = sys.argv[1] if len(sys.argv) > 1 else 'master'
-    helper = os.path.join(os.path.dirname(sys.argv[0]), 'added-lines.sh')
-    lines = subprocess.run([helper, base] + PATHSPECS,
-                           check=True, stdout=subprocess.PIPE, text=True)
-    added = {}
-    for entry in lines.stdout.splitlines():
-        path, line = entry.rsplit(':', 1)
-        added.setdefault(path, set()).add(int(line))
-
-    failed = False
-    for path in sorted(added):
-        with open(path, errors='replace') as f:
-            text = f.read()
-        for line, complaint in sorted(problems(path, text, added[path])):
-            print(f'{path}:{line}: {complaint}')
-            failed = True
-    sys.exit(1 if failed else 0)
-
-
 if __name__ == '__main__':
-    main()
+    added_lines.main(PATHSPECS, problems)
