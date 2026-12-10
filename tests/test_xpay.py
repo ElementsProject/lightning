@@ -2538,3 +2538,27 @@ def test_sendamount_maxparts(node_factory):
             r'json_getroutes called: .*"maxparts":1,',
         ]
     )
+
+
+def test_xpay_waits_for_layer_creation(node_factory):
+    """xpay must not assume askrene processes requests in order: it has to wait
+    for its private layer to be created before populating it."""
+    plugin = os.path.join(os.getcwd(), "tests/plugins/askrene_reorder.py")
+    l1, l2, l3 = node_factory.get_nodes(3, opts=[{"plugin": plugin}, {}, {}])
+    node_factory.join_nodes([l1, l2], wait_for_announce=True)
+    # l3 is only reachable through the routehint in its invoice.
+    node_factory.join_nodes([l2, l3], announce_channels=False)
+
+    inv = l3.rpc.invoice(
+        "10000msat",
+        "test_xpay_waits_for_layer_creation",
+        "test_xpay_waits_for_layer_creation",
+    )["bolt11"]
+    assert only_one(l1.rpc.decode(inv)["routes"])
+
+    ret = l1.rpc.xpay(inv)
+    assert ret["successful_parts"] == 1
+    # Make sure the plugin did actually hold the layer creation.
+    assert l1.daemon.is_in_log(r"holding askrene-create-layer xpay-[0-9]+")
+    assert not l1.daemon.is_in_log("overtook its layer creation")
+    assert not l1.daemon.is_in_log("Unknown layer")

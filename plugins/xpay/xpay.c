@@ -2516,14 +2516,38 @@ static struct command_result *log_payment_err(struct command *aux_cmd,
 	return command_still_pending(aux_cmd);
 }
 
-/* Create a layer with our payment-specific topology information */
+static struct command_result *populate_private_layer(struct command *cmd,
+						     struct payment *payment);
+
+static struct command_result *create_private_layer_succeed(struct command *cmd,
+							   const char *method,
+							   const char *buf,
+							   const jsmntok_t *result,
+							   struct payment *payment)
+{
+	return populate_private_layer(cmd, payment);
+}
+
+/* Create a private layer for the current payment */
+static struct command_result *create_private_layer(struct command *cmd,
+						   struct payment *payment)
+{
+	struct out_req *req;
+
+	req = jsonrpc_request_start(cmd, "askrene-create-layer",
+				    create_private_layer_succeed, forward_error,
+				    payment);
+	json_add_string(req->js, "layer", payment->private_layer);
+	return send_outreq(req);
+}
+
+/* Populate the private layer with our payment-specific topology information */
 static struct command_result *populate_private_layer(struct command *cmd,
 						     struct payment *payment)
 {
 	struct request_batch *batch;
 	bool all_failed;
 	char *errors = NULL;
-	struct out_req *req;
 	struct command *aux_cmd;
 
 	/* Everything else is parented to a separate command, which
@@ -2532,9 +2556,6 @@ static struct command_result *populate_private_layer(struct command *cmd,
 	tal_steal(aux_cmd, payment);
 	batch = request_batch_new(aux_cmd, NULL, log_payment_err, start_getroutes,
 				  payment);
-	req = add_to_batch(aux_cmd, batch, "askrene-create-layer");
-	json_add_string(req->js, "layer", payment->private_layer);
-	send_payment_req(aux_cmd, payment, req);
 
 	for (size_t i = 0; i < tal_count(payment->route_hints); i++)
 		add_routehint(batch, aux_cmd, payment, payment->route_hints[i]);
@@ -3474,8 +3495,8 @@ static struct command_result *getinfo_done(struct command *aux_cmd,
 	return aux_command_done(aux_cmd);
 }
 
-static struct command_result *populate_private_layer(struct command *cmd,
-						     struct payment *payment);
+static struct command_result *create_private_layer(struct command *cmd,
+						   struct payment *payment);
 
 static struct command_result *check_onion_budget(struct command *cmd,
 						 struct payment *payment)
@@ -3598,7 +3619,7 @@ static struct command_result *check_onion_budget(struct command *cmd,
 		return command_fail(cmd, PAY_ROUTE_NOT_FOUND, "%s", error);
 	}
 
-	return populate_private_layer(cmd, payment);
+	return create_private_layer(cmd, payment);
 }
 
 static struct command_result *age_done(struct command *cmd,
