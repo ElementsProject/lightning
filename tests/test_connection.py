@@ -2333,6 +2333,37 @@ def test_lockin_between_restart(node_factory, bitcoind):
     l2.daemon.wait_for_log(' to CHANNELD_NORMAL')
 
 
+def test_lockin_peer_ready_after_restart(node_factory, bitcoind):
+    """The peer's first channel_ready arrives after we restarted with the
+    funding already deeper than the startup rescan: we must still lock in."""
+    l1, l2 = node_factory.get_nodes(2, opts={'may_reconnect': True})
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+
+    l1.fundwallet(10**6 + 1000000)
+    l1.rpc.fundchannel(l2.info['id'], 10**6)
+
+    # l2 goes down before the funding confirms, so it cannot send
+    # channel_ready.
+    l2.stop()
+
+    # l1 sees the funding get deeper than its startup rescan.
+    bitcoind.generate_block(10, wait_for_mempool=1)
+    sync_blockheight(bitcoind, [l1])
+    l1.restart()
+
+    # l2 comes back, sees the funding and sends its first channel_ready.
+    l2.start()
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.daemon.wait_for_log('peer_in WIRE_CHANNEL_READY')
+    l2.daemon.wait_for_log(' to CHANNELD_NORMAL')
+
+    # One more block, so l1 has seen both the peer's channel_ready and a
+    # depth update.
+    bitcoind.generate_block(1)
+    sync_blockheight(bitcoind, [l1, l2])
+    assert only_one(l1.rpc.listpeerchannels()['channels'])['state'] == 'CHANNELD_NORMAL'
+
+
 @pytest.mark.openchannel('v1')
 @pytest.mark.openchannel('v2')
 def test_funding_while_offline(node_factory, bitcoind):

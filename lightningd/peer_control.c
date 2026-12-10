@@ -2720,6 +2720,20 @@ void channel_watch_depth(struct lightningd *ld,
 			 channel);
 }
 
+/* At startup the rescan finds a recent funding output again, which starts
+ * the depth watch.  It never sees an older one, so start it from the scid. */
+static void channel_rewatch_depth(struct lightningd *ld, struct channel *channel)
+{
+	u32 funding_height;
+
+	if (!channel->scid || is_stub_scid(*channel->scid))
+		return;
+
+	funding_height = short_channel_id_blocknum(*channel->scid);
+	if (funding_height <= get_block_height(ld->topology))
+		channel_watch_depth(ld, funding_height, channel);
+}
+
 /* We see this tx output spend to the funding address. */
 static void channel_funding_found(struct lightningd *ld,
 				  const struct bitcoin_tx *tx,
@@ -3212,8 +3226,13 @@ static void setup_peer(struct peer *peer)
 			/* Nothing to watch */
 			continue;
 
-		/* Normal cases where we watch funding */
+		/* Lockin still needs the funding depth. */
 		case CHANNELD_AWAITING_LOCKIN:
+			channel_watch_funding(ld, channel);
+			channel_rewatch_depth(ld, channel);
+			break;
+
+		/* Normal cases where we watch funding */
 		case CHANNELD_NORMAL:
 		case CHANNELD_SHUTTING_DOWN:
 		case CLOSINGD_SIGEXCHANGE:
