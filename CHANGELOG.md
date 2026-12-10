@@ -4,6 +4,43 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [26.06.11] - 2026-12-11: "Quantum-Resistant Lightning Channel VIII"
+
+This point release is recommended for all users.
+
+### Changed
+
+ - offers: replies to incoming onion messages are only sent over an onion message route, never by connecting directly to the peer.
+ - clnrest: the websocket notification stream now requires a rune allowing `clnrest-notifications` (previously `listclnrest-notifications`).
+ - JSON-RPC: 'listpeers' no longer accepts 'level=io', io logs are only available in the log file ('--log-level=io')
+ - JSON-RPC: `clnrest-register-path` requires an unrestricted rune when called through a rune.
+
+### Fixed
+
+ - Protocol: channel_type feature bits are now handled correctly during channel opening.
+ - Offers: invoices whose invoice_node_id does not match offer_issuer_id are now rejected, as the spec requires.
+ - Splicing: stricter validation of splice amounts and of the peer's tx_signatures, as BOLT 2 requires.
+ - xpay: errors returned from inside a blinded path are now attributed to the payment's destination
+ - clnrest: rune checks now use exactly the parameters the command is called with.
+ - dual-funding: confirmed-input checks are now cancelled when the open negotiation they belong to ends.
+ - Protocol: we now accept a commitment transaction on which the channel opener cannot pay the whole fee because of updates sent by both sides at once, as other implementations do.
+ - Spending a `to_remote` output from an anchor channel close now pays the requested feerate, rather than up to 9 vbytes less per input, which could fail with "min relay fee not met".
+ - xpay: handle onion failure codes from the destination which it did not recognize.
+ - xpay: a self-payment failed by an `invoice_payment` hook with an unexpected failure code now returns an error.
+ - lightningd: a channel announcement whose block bitcoind cannot supply (for example on a pruned node) is now ignored.
+ - clnrest: an XML request whose root element holds text, not child elements, now returns an error.
+ - onchaind: HTLC outputs on a peer's unilateral close that are too small to sweep at current fees are still watched until the HTLC expires, and their preimage is passed on if the peer claims them.
+ - connectd: at the websocket connection limit, the oldest connection that hasn't finished its handshake is closed instead of refusing new clients.
+ - dual-funding: the 252 input and 252 output limits are now checked as soon as interactive transaction construction completes.
+ - lightningd: `sendpay` and `injectpaymentonion` now check every earlier payment for a single-use `invoicerequest`, not just the first.
+ - Plugins: `funder` now releases funds reserved for a dual-funding open or RBF attempt that ended before it answered.
+ - dual-funding: a peer's P2WSH inputs are no longer counted as having no witness when checking they pay their share of fees.
+ - dual-funding: our inputs are unreserved if a peer's witnesses make the funding tx underpay.
+ - JSON-RPC: 'sendonion', 'sendpay' and 'injectpaymentonion' now reject a first-hop amount below the delivered amount.
+ - connectd: we only use `remote_addr` from peers we connected to when discovering the address we announce.
+ - JSON-RPC: `invoice`, `createinvoice` and `signinvoice` now return an error for an invoice too large to encode.
+ - dual-funding: refuse an RBF attempt whose funding contribution is out of range.
+
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
 
 This point release is recommended for all users.
