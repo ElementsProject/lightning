@@ -630,7 +630,11 @@ PYLN_PATH=$(shell pwd)/lightningd:$(PATH)
 check-pyln-%: $(BIN_PROGRAMS) $(PKGLIBEXEC_PROGRAMS) $(PLUGINS)
 	@(cd contrib/$(shell echo $@ | cut -b 7-) && PATH=$(PYLN_PATH) PYTHONPATH=$(MY_CHECK_PYTHONPATH) uv run $(MAKE) check)
 
-check-python: check-python-flake8 check-pytest-pyln-proto check-pyln-client check-pyln-testing
+check-python: check-python-flake8 check-pytest-tools check-pytest-pyln-proto check-pyln-client check-pyln-testing
+
+.PHONY: check-pytest-tools
+check-pytest-tools:
+	uv run $(PYTEST) tools/tests/
 
 check-python-flake8:
 	@# E501 line too long (N > 79 characters)

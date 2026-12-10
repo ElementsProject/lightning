@@ -339,7 +339,15 @@ u8 *towire_${msg.name}(const tal_t *ctx${''.join([f.arg_desc_to() for f in msg.f
 
 	return memcheck(p, tal_count(p));
 }
-bool fromwire_${msg.name}(${'const tal_t *ctx, ' if msg.needs_context() else ''}const void *p${''.join([f.arg_desc_from() for f in msg.fields.values()])})
+<%
+    report_feerate = msg.reports_feerate_error()
+    from_args = ('const tal_t *ctx, ' if msg.needs_context() else '') + 'const void *p' + ''.join(f.arg_desc_from() for f in msg.fields.values())
+%>\
+% if report_feerate:
+bool fromwire_${msg.name}_with_feerate_error(${from_args}, struct peer_feerate_error *feerate_error)
+% else:
+bool fromwire_${msg.name}(${from_args})
+% endif
 {
 	% if msg.get_len_fields():
 	    % for f in msg.get_len_fields():
@@ -349,7 +357,12 @@ bool fromwire_${msg.name}(${'const tal_t *ctx, ' if msg.needs_context() else ''}
 	% endif
 	const u8 *cursor = p;
 	size_t plen = tal_count(p);
+	% if report_feerate:
+	struct peer_feerate_error bad_rate = {0};
 
+	if (feerate_error)
+		*feerate_error = bad_rate;
+	% endif
 	if (fromwire_u16(&cursor, &plen) != ${msg.enum_name()})
 		return false;
 	% for f in msg.fields.values():
@@ -394,7 +407,13 @@ bool fromwire_${msg.name}(${'const tal_t *ctx, ' if msg.needs_context() else ''}
 	    % endif
 	% else:
 	    % if not f.is_optional:
+		% if report_feerate and type_ == 'peer_feerate':
+	*${f.name} = fromwire_peer_feerate_checked(&cursor, &plen,
+						   feerate_error ? &bad_rate : NULL,
+						   "${f.name}");
+		% else:
 	${fromwire_phrase(f, type_, varsized)}\
+		% endif
 	    % else: ## Start optional
 	if (!fromwire_bool(&cursor, &plen))
 		*${f.name} = NULL;
@@ -407,8 +426,21 @@ bool fromwire_${msg.name}(${'const tal_t *ctx, ' if msg.needs_context() else ''}
 	    % endif ## End optional
 	% endif
 	% endfor
+	% if report_feerate:
+	if (cursor && bad_rate.field) {
+		*feerate_error = bad_rate;
+		return false;
+	}
+	% endif
 	return cursor != NULL;
 }
+% if report_feerate:
+
+bool fromwire_${msg.name}(${from_args})
+{
+	return fromwire_${msg.name}_with_feerate_error(${'ctx, ' if msg.needs_context() else ''}p${''.join(', ' + f.name for f in msg.fields.values() if not f.len_field_of)}, NULL);
+}
+% endif
     % if msg.if_token:
 #endif /* ${msg.if_token} */
     % endif

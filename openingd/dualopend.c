@@ -2529,6 +2529,7 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	struct bitcoin_blkid chain_hash;
 	struct tlv_opening_tlvs *open_tlv;
 	struct channel_id cid, full_cid;
+	struct peer_feerate_error feerate_error;
 	char *err_reason;
 	u8 *msg;
 	struct amount_sat total, our_accept;
@@ -2537,7 +2538,7 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 
 	state->our_role = TX_ACCEPTER;
 
-	if (!fromwire_open_channel2(tmpctx, oc2_msg, &chain_hash,
+	if (!fromwire_open_channel2_with_feerate_error(tmpctx, oc2_msg, &chain_hash,
 				    &cid,
 				    &tx_state->feerate_per_kw_funding,
 				    &state->feerate_per_kw_commitment,
@@ -2558,17 +2559,11 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 				     * as they send it to us again in `channel_ready` */
 				    &state->second_per_commitment_point[REMOTE],
 				    &state->channel_flags,
-				    &open_tlv))
-		open_err_fatal(state, "Parsing open_channel2 %s",
-			       tal_hex(tmpctx, oc2_msg));
-
-	state->require_confirmed_inputs[REMOTE] =
-		open_tlv->require_confirmed_inputs != NULL;
-
-	if (open_tlv->upfront_shutdown_script)
-		set_remote_upfront_shutdown(state, open_tlv->upfront_shutdown_script);
-	else
-		state->upfront_shutdown_script[REMOTE] = NULL;
+				    &open_tlv, &feerate_error)
+	    && !feerate_error.field)
+		/* No verified channel ID yet: never send an all-channels error. */
+		open_err_warn(state, "Parsing open_channel2 %s",
+			      tal_hex(tmpctx, oc2_msg));
 
 	/* BOLT #2:
 	 * When sending `open_channel2`, the peer's revocation basepoint is unknown.
@@ -2578,13 +2573,29 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	derive_tmp_channel_id(&state->channel_id, /* Temporary! */
 			      &state->their_points.revocation);
 	if (!channel_id_eq(&state->channel_id, &cid)) {
+		if (channel_id_is_all(&cid))
+			open_err_warn(state, "open_channel2 supplied a zero channel_id");
 		peer_failed_err(state->pps, &cid,
 				"open_channel2 channel_id incorrect."
 				" Expected %s, received %s",
-				fmt_channel_id(tmpctx,
-					       &state->channel_id),
+				fmt_channel_id(tmpctx, &state->channel_id),
 				fmt_channel_id(tmpctx, &cid));
 	}
+
+	if (feerate_error.field) {
+		negotiation_failed(state, "%s %u outside sanity bounds (1..%u)",
+				   feerate_error.field, feerate_error.perkw,
+				   (u32)FEERATE_CEILING);
+		return;
+	}
+
+	state->require_confirmed_inputs[REMOTE] =
+		open_tlv->require_confirmed_inputs != NULL;
+
+	if (open_tlv->upfront_shutdown_script)
+		set_remote_upfront_shutdown(state, open_tlv->upfront_shutdown_script);
+	else
+		state->upfront_shutdown_script[REMOTE] = NULL;
 
 	/* Now state->channel_id is set, so an abort is one the opener can
 	 * match up, check the feerates: do it before anything else we might
@@ -3845,6 +3856,7 @@ static void rbf_local_start(struct state *state, u8 *msg)
 static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 {
 	struct channel_id cid;
+	struct peer_feerate_error feerate_error;
 	struct tx_state *tx_state;
 	char *err_reason;
 	struct amount_sat total;
@@ -3860,10 +3872,11 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 	tx_state = new_tx_state(rbf_ctx);
 	ack_rbf_tlvs = tlv_tx_ack_rbf_tlvs_new(tmpctx);
 
-	if (!fromwire_tx_init_rbf(tmpctx, rbf_msg, &cid,
+	if (!fromwire_tx_init_rbf_with_feerate_error(tmpctx, rbf_msg, &cid,
 				  &tx_state->tx_locktime,
 				  &tx_state->feerate_per_kw_funding,
-				  &init_rbf_tlvs))
+				  &init_rbf_tlvs, &feerate_error)
+	    && !feerate_error.field)
 		open_err_fatal(state, "Parsing tx_init_rbf %s",
 			       tal_hex(tmpctx, rbf_msg));
 
@@ -3881,6 +3894,12 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 		open_abort(state, "%s",
 			   "Only the channel initiator is allowed"
 			   " to initiate RBF");
+		goto free_rbf_ctx;
+	}
+
+	if (feerate_error.field) {
+		negotiation_failed(state, "funding_feerate_perkw %u outside sanity bounds (1..%u)",
+				   feerate_error.perkw, (u32)FEERATE_CEILING);
 		goto free_rbf_ctx;
 	}
 

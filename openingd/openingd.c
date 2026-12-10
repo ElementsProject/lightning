@@ -830,6 +830,7 @@ static u8 *funder_channel_complete(struct state *state)
 /*~ The peer sent us an `open_channel`, that means we're the fundee. */
 static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 {
+	struct peer_feerate_error feerate_error;
 	struct channel_id id_in;
 	struct basepoints theirs;
 	struct pubkey their_funding_pubkey;
@@ -856,7 +857,7 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 	 *    `payment_basepoint`, or `delayed_payment_basepoint` are not valid
 	 *     secp256k1 pubkeys in compressed format.
 	 */
-	if (!fromwire_open_channel(tmpctx, open_channel_msg, &chain_hash,
+	if (!fromwire_open_channel_with_feerate_error(tmpctx, open_channel_msg, &chain_hash,
 			    &state->channel_id,
 			    &state->funding_sats,
 			    &state->push_msat,
@@ -874,10 +875,16 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 			    &theirs.htlc,
 			    &state->first_per_commitment_point[REMOTE],
 			    &channel_flags,
-			    &open_tlvs))
-		    peer_failed_err(state->pps,
-				    &state->channel_id,
-				    "Parsing open_channel %s", tal_hex(tmpctx, open_channel_msg));
+			    &open_tlvs, &feerate_error)) {
+		if (feerate_error.field)
+			negotiation_failed(state, "%s %u outside sanity bounds (1..%u)",
+					   feerate_error.field, feerate_error.perkw,
+					   (u32)FEERATE_CEILING);
+		peer_failed_err(state->pps,
+				&state->channel_id,
+				"Parsing open_channel %s",
+				tal_hex(tmpctx, open_channel_msg));
+	}
 	set_remote_upfront_shutdown(state, open_tlvs->upfront_shutdown_script);
 
 	/* BOLT #2:

@@ -179,6 +179,10 @@ class FieldSet(object):
 
 
 class Type(FieldSet):
+    c_type_remap = {
+        'peer_feerate': 'u32',
+    }
+
     assignables = [
         'u8',
         'u16',
@@ -194,6 +198,7 @@ class Type(FieldSet):
         'bool',
         'amount_sat',
         'amount_msat',
+        'peer_feerate',
         'bigsize',
         'varint',
         'short_channel_id'
@@ -321,6 +326,8 @@ class Type(FieldSet):
             self.depends_on[type_obj.name] = type_obj
 
     def type_name(self):
+        if self.name in self.c_type_remap:
+            return self.c_type_remap[self.name]
         if self.name in self.typedefs:
             return self.name
         if self.name in self.truncated_typedefs:
@@ -404,6 +411,11 @@ class Message(FieldSet):
     def add_if(self, if_token):
         self.if_token = if_token
 
+    def reports_feerate_error(self):
+        return any(f.type_obj.name == 'peer_feerate'
+                   and f.count == 1 and not f.is_optional and not f.len_field_of
+                   for f in self.fields.values())
+
 
 class Tlv(object):
     def __init__(self, name):
@@ -436,6 +448,7 @@ class Master(object):
     messages = {}
     inclusions = []
     top_comments = []
+    peer_wire = False
 
     def add_comments(self, comments):
         self.top_comments += comments
@@ -457,6 +470,18 @@ class Master(object):
         self.messages[tokens[0]] = Message(tokens[0], tokens[1], option=tokens[2:],
                                            comments=comments)
 
+    @staticmethod
+    def feerate_name(name):
+        name = name.replace('_', '')
+        return 'feerate' in name or name.endswith('perkw')
+
+    @staticmethod
+    def checked_feerate_type(type_name, name, path):
+        if type_name != 'u32' or not name.replace('_', '').endswith(('feerate', 'perkw')):
+            raise ValueError(f'{path}: expected a u32 sat/kw peer_feerate;'
+                             ' explicitly handle this encoding or unit')
+        return 'peer_feerate'
+
     def add_type(self, type_name, field_name=None, outer_name=None):
         optional = False
         if type_name.startswith('?'):
@@ -465,6 +490,12 @@ class Master(object):
         # Check for special type name re-mapping
         type_name, collapse_original = Type.true_type(type_name, field_name,
                                                       outer_name)
+
+        # Only the peer protocol carries untrusted on-chain rates. Internal
+        # messages also have fields called "feerate", but many are local policy.
+        if self.peer_wire and field_name and self.feerate_name(field_name):
+            type_name = self.checked_feerate_type(type_name, field_name,
+                                                  f'{outer_name}.{field_name}')
 
         if type_name not in self.types:
             self.types[type_name] = Type(type_name)
@@ -517,6 +548,18 @@ class Master(object):
         """ method to handle any 'post processing' that needs to be done.
             for now, we just need match up types to TLVs """
         for tlv_name, tlv in self.tlvs.items():
+            if self.peer_wire:
+                for record in tlv.messages.values():
+                    if not self.feerate_name(record.name):
+                        continue
+                    if any(f.type_obj.name == 'peer_feerate' for f in record.fields.values()):
+                        continue
+                    field = record.singleton()
+                    path = f'{tlv_name}.{record.name}'
+                    if not field or field.count != 1:
+                        raise ValueError(f'{path}: name the sat/kw feerate field explicitly')
+                    field.type_obj, _, _ = self.add_type(self.checked_feerate_type(
+                        field.type_obj.name, record.name, f'{path}.{field.name}'))
             if tlv_name in self.types:
                 self.types[tlv_name].mark_tlv(tlv)
 
@@ -554,6 +597,10 @@ def main(options, args=None, output=sys.stdout, lines=None):
 
     # Create a new 'master' that serves as the coordinator for the file generation
     master = Master()
+    if options.enum_name == 'peer_wire':
+        master.peer_wire = True
+        if options.page == 'impl' and not options.print_wire:
+            master.add_include('#include <wire/peer_wire.h>')
     for i in options.include:
         master.add_include('#include <{}>'.format(i))
 
@@ -616,7 +663,7 @@ def main(options, args=None, output=sys.stdout, lines=None):
 
                 comment_set = []
             elif token_type == 'tlvdata':
-                type_obj, collapse, optional = master.add_type(tokens[4], tokens[3], tokens[1])
+                type_obj, collapse, optional = master.add_type(tokens[4], tokens[3], f'{tokens[1]}.{tokens[2]}')
                 if optional:
                     raise ValueError('TLV messages cannot have optional fields {}.{}\n at {}:{}'
                                      .format(tokens[2], tokens[3], ln, line))
