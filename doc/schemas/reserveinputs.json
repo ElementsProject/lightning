@@ -113,13 +113,13 @@
         "id": "example:reserveinputs#1",
         "method": "reserveinputs",
         "params": {
-          "psbt": "cHNidP8BADMCAAAAARHhxRMpaHbL03bWlbsiZX+880W1ROG7W7z9WmN5QL0iAAAAAAD9////AAAAAAAAAA=="
+          "psbt": "cHNidP8BADMCAAAAAXd3FVV+xaF8bsQFbcLxvVcG3yUkOKcCSSzpnxNJCrkXAAAAAAD9////AAAAAAAAAA=="
         }
       },
       "response": {
         "reservations": [
           {
-            "txid": "22bd4079635afdbc5bbbe144b545f3bc7f6522bb95d676d3cb76682913c5e111",
+            "txid": "17b90a49139fe92c4902a7382425df0657bdf1c26d05c46e7ca1c57e55157777",
             "vout": 0,
             "was_reserved": false,
             "reserved": true,
@@ -133,13 +133,13 @@
         "id": "example:reserveinputs#2",
         "method": "reserveinputs",
         "params": {
-          "psbt": "cHNidP8BADMCAAAAAYWKIynYi2mSbzAc0yZw1I7aB7EPwd7IIIWwArz48iMRAAAAAAD9////AAAAAAAAAA=="
+          "psbt": "cHNidP8BADMCAAAAAa8cJNgRRuBohBdD8sEbkZb+b/rQ8fqhHk2XBl6VN6KjAAAAAAD9////AAAAAAAAAA=="
         }
       },
       "response": {
         "reservations": [
           {
-            "txid": "1123f2f8bc02b08520c8dec10fb107da8ed47026d31c306f92698bd829238a85",
+            "txid": "a3a237955e06974d1ea1faf1d0fa6ffe96911bc1f243178468e04611d8241caf",
             "vout": 0,
             "was_reserved": false,
             "reserved": true,

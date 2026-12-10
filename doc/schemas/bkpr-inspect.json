@@ -219,9 +219,9 @@
       "response": {
         "txs": [
           {
-            "txid": "88c5963d6e1b0790375d5ce51c7fdd58b9b241c104754d2b704aee8cbdc5e7b5",
+            "txid": "b327c63fc623dff2dbbce9310c807d750e16f01b495b334a0a4ee6d888507c45",
             "blockheight": 130,
-            "fees_paid_msat": 4927000,
+            "fees_paid_msat": 6652000,
             "outputs": [
               {
                 "account": "60a870b5b9d8a5a59213cb7b3ad81b3548ed107d0d627c3615746097b1374b55",
