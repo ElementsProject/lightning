@@ -1,79 +1,511 @@
 {
   "$schema": "../rpc-schema-draft.json",
   "type": "object",
+  "added": "v22.11",
   "rpc": "reckless",
-  "title": "Issue a command to the reckless plugin manager utility",
+  "title": "Reckless, a plugin manager",
   "description": [
-    "The **reckless** RPC starts a reckless process with the *command* and *target* provided.  Node configuration, network, and lightning directory are automatically passed to the reckless utility."
+    "The **reckless** RPC manages third-party Core Lightning plugins: searching plugin sources, installing, updating, enabling, disabling, uninstalling, and tipping plugin authors.",
+    "",
+    "Plugin repositories, installed plugin directories, metadata, and the reckless config file (`<network>-reckless.conf`) are stored under the directory configured via `--reckless-dir` (default: `<lightning-dir>/reckless`).",
+    "",
+    "Parameters can be passed either as keyword/JSON object arguments (e.g. `lightning-cli -k reckless command=install target=summary@v1.0.0`) or as positional CLI arguments (e.g. `lightning-cli reckless install summary@v1.0.0 opt=val`, with `-v`/`--verbose` and `--developer` flags)."
   ],
   "request": {
     "required": [
-      "command",
-      "target/subcommand"
+      "command"
     ],
     "additionalProperties": false,
     "properties": {
       "command": {
         "type": "string",
         "enum": [
+          "unspecified",
           "install",
+          "update",
           "uninstall",
-          "search",
+          "listavailable",
+          "listinstalled",
           "enable",
           "disable",
           "source",
-          "--version"
+          "tip"
         ],
         "description": [
-          "Determines which command to pass to reckless",
-          "  - *command* **install** takes a *plugin_name* to search for and install a named plugin.",
-          "  - *command* **uninstall** takes a *plugin_name* and attempts to uninstall a plugin of the same name.",
-          "  - *command* **search** takes a *plugin_name* to search for a named plugin.",
-          "..."
+          "Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):",
+          "",
+          "- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.",
+          "- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Updates are staged before replacing the running plugin and rolled back on failure.",
+          "- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.",
+          "- **listavailable**: List plugins available to install from all configured sources. If *target* is provided, filter for plugins matching *target*.",
+          "- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, commit metadata, and manifest descriptions.",
+          "- **enable**: Start a previously disabled reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart), applying any *options*, and re-enable it in configuration.",
+          "- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk.",
+          "- **source**: Manage plugin sources via *subcommand* (`list`, `add`, or `remove`).",
+          "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."
         ]
       },
-      "target/subcommand": {
-        "oneOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "array"
-          }
+      "subcommand": {
+        "type": "string",
+        "added": "v27.03",
+        "enum": [
+          "add",
+          "list",
+          "remove"
         ],
         "description": [
-          "Target of a reckless command or a subcommand."
+          "Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, and **remove** removes *target* and its cached clone."
         ]
       },
       "target": {
+        "type": "string",
+        "description": [
+          "Target plugin or source, depending on *command*:",
+          "",
+          "- For **install**: plugin name (with optional `@<ref>` git tag, branch, or commit hash, e.g. `summary@v1.0.0` or `summary@<commit>`) or a local directory path containing a plugin.",
+          "- For **update**: optional plugin name (with optional `@<ref>` git tag, branch, or commit hash); omit to update all unpinned installed plugins.",
+          "- For **uninstall**, **enable**, **disable**, **tip**: name of the plugin.",
+          "- For **listavailable**: optional plugin name filter.",
+          "- For **source** **add** / **remove**: remote git repository URL or local directory path."
+        ]
+      },
+      "options": {
+        "added": "v27.03",
         "oneOf": [
           {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": true,
+            "description": [
+              "Object mapping plugin option names to values (use `null` or `true` for flag options)."
+            ]
           },
           {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": [
+              "Array of plugin options formatted as `key=value` (or bare `key` for flag options)."
+            ]
           }
         ],
         "description": [
-          "*name* of a plugin to install/uninstall/search/enable/disable or source to add/remove."
+          "Plugin configuration options for **install**, **update**, or **enable**, as an object mapping option names to values (or an array of `key=value` strings for CLI compatibility)."
+        ]
+      },
+      "amount_msat": {
+        "type": "msat",
+        "added": "v27.03",
+        "description": [
+          "Amount in millisatoshis to send to the plugin author when using *command* **tip**."
+        ]
+      },
+      "payer_note": {
+        "type": "string",
+        "added": "v27.03",
+        "description": [
+          "Optional payer note included with the BOLT12 payment when using *command* **tip**."
+        ]
+      },
+      "verbose": {
+        "type": "boolean",
+        "added": "v27.03",
+        "description": [
+          "Increase log verbosity from INFO down to IO/TRACE/DEBUG for both the returned `log` array and `reckless_log` notifications (positional flag: `-v` / `--verbose`)."
+        ]
+      },
+      "developer": {
+        "type": "boolean",
+        "added": "v27.03",
+        "description": [
+          "Build plugins in debug mode and keep intermediate build files where applicable when using **install** or **update** (positional flag: `--developer`)."
         ]
       }
     }
   },
   "response": {
     "required": [
-      "log",
-      "result"
+      "id",
+      "log"
     ],
     "additionalProperties": false,
     "properties": {
-      "result": {
+      "id": {
+        "type": "string",
+        "added": "v27.03",
+        "description": [
+          "Unique identifier for this reckless command invocation, matching the `id` in `reckless_log` notifications."
+        ]
+      },
+      "install": {
+        "type": "object",
+        "added": "v27.03",
+        "properties": {
+          "plugin_name": {
+            "type": "string",
+            "description": [
+              "The name of the plugin that was installed."
+            ]
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": [
+              "Whether the plugin was enabled or not."
+            ]
+          },
+          "installed_commit": {
+            "type": "string",
+            "description": [
+              "The git ref that was installed. Only present if source is a remote git repository."
+            ]
+          }
+        },
+        "required": [
+          "plugin_name",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "update": {
         "type": "array",
+        "added": "v27.03",
+        "items": {
+          "type": "object",
+          "properties": {
+            "plugin_name": {
+              "type": "string",
+              "description": [
+                "The name of the plugin that was updated."
+              ]
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": [
+                "Whether the plugin was enabled or not."
+              ]
+            },
+            "installed_commit": {
+              "type": "string",
+              "description": [
+                "The git ref that the plugin was updated to. Only present if source is a remote git repository."
+              ]
+            }
+          },
+          "required": [
+            "plugin_name",
+            "enabled"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "uninstall": {
+        "type": "object",
+        "added": "v27.03",
+        "properties": {
+          "plugin_name": {
+            "type": "string",
+            "description": [
+              "The name of the plugin that was uninstalled."
+            ]
+          }
+        },
+        "required": [
+          "plugin_name"
+        ],
+        "additionalProperties": false
+      },
+      "enable": {
+        "type": "object",
+        "added": "v27.03",
+        "properties": {
+          "plugin_name": {
+            "type": "string",
+            "description": [
+              "The name of the plugin that was enabled."
+            ]
+          }
+        },
+        "required": [
+          "plugin_name"
+        ],
+        "additionalProperties": false
+      },
+      "disable": {
+        "type": "object",
+        "added": "v27.03",
+        "properties": {
+          "plugin_name": {
+            "type": "string",
+            "description": [
+              "The name of the plugin that was disabled."
+            ]
+          }
+        },
+        "required": [
+          "plugin_name"
+        ],
+        "additionalProperties": false
+      },
+      "listavailable": {
+        "type": "array",
+        "added": "v27.03",
+        "items": {
+          "type": "object",
+          "properties": {
+            "plugin_name": {
+              "type": "string",
+              "description": [
+                "The name of the plugin that was listed."
+              ]
+            },
+            "installer": {
+              "type": "string",
+              "description": [
+                "Lower-case identifier of the installer that will be used (e.g. `python_uv`, `python`, `nodejs`, `rust`, `go`, `custom`)."
+              ]
+            },
+            "manifest": {
+              "type": "object",
+              "properties": {
+                "short_description": {
+                  "type": "string",
+                  "description": [
+                    "A short description of the plugin."
+                  ]
+                },
+                "long_description": {
+                  "type": "string",
+                  "description": [
+                    "A long description of the plugin."
+                  ]
+                },
+                "entrypoint": {
+                  "type": "string",
+                  "description": [
+                    "The entrypoint for the plugin."
+                  ]
+                },
+                "dependencies": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": [
+                    "Programs needed to install this plugin."
+                  ]
+                },
+                "install_cmd": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": [
+                    "Custom commands needed to install this plugin, if the default installers do not work."
+                  ]
+                },
+                "required_options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": [
+                    "Options needed to install this plugin."
+                  ]
+                },
+                "offer": {
+                  "type": "string",
+                  "description": [
+                    "An offer for users to tip for this plugin."
+                  ]
+                },
+                "installable": {
+                  "type": "boolean",
+                  "description": [
+                    "Whether this plugin is reckless-installable."
+                  ]
+                }
+              },
+              "required": [
+                "entrypoint"
+              ],
+              "additionalProperties": false
+            },
+            "origin": {
+              "type": "string",
+              "description": [
+                "The origin of the plugin."
+              ]
+            }
+          },
+          "required": [
+            "plugin_name",
+            "installer",
+            "manifest",
+            "origin"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "listinstalled": {
+        "type": "array",
+        "added": "v27.03",
+        "description": [
+          "Plugins installed through reckless (built-in plugins and plugins loaded outside of reckless are not included)."
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "plugin_name": {
+              "type": "string",
+              "description": [
+                "The name of the plugin that was listed."
+              ]
+            },
+            "installation_date": {
+              "type": "string",
+              "description": [
+                "The date the plugin was installed."
+              ]
+            },
+            "installation_time": {
+              "type": "u64",
+              "description": [
+                "The UNIX timestamp (seconds since epoch) when the plugin was installed."
+              ]
+            },
+            "original_source": {
+              "type": "string",
+              "description": [
+                "The original source of the plugin."
+              ]
+            },
+            "requested_commit": {
+              "type": "string",
+              "description": [
+                "The git ref that was requested to be installed."
+              ]
+            },
+            "installed_commit": {
+              "type": "string",
+              "description": [
+                "The git ref that was installed."
+              ]
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": [
+                "Whether the plugin is currently enabled in configuration."
+              ]
+            },
+            "running": {
+              "type": "boolean",
+              "description": [
+                "Whether the plugin is currently running in lightningd."
+              ]
+            },
+            "options": {
+              "type": "array",
+              "description": [
+                "Currently active configuration options for this plugin."
+              ],
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": [
+                      "The option name."
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": [
+                      "The configured option value (omitted for flag options)."
+                    ]
+                  }
+                }
+              }
+            },
+            "short_description": {
+              "type": "string",
+              "description": [
+                "Short description from the plugin's reckless manifest, if present."
+              ]
+            },
+            "long_description": {
+              "type": "string",
+              "description": [
+                "Long description from the plugin's reckless manifest, if present."
+              ]
+            }
+          },
+          "required": [
+            "plugin_name",
+            "installation_date",
+            "installation_time",
+            "original_source",
+            "enabled",
+            "running",
+            "options"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "sources": {
+        "type": "array",
+        "added": "v27.03",
         "items": {
           "type": "string"
         },
         "description": [
-          "Output of the requested reckless command."
+          "The list of current sources."
+        ]
+      },
+      "tip": {
+        "type": "object",
+        "added": "v27.03",
+        "properties": {
+          "payment_preimage": {
+            "type": "secret",
+            "description": [
+              "The proof of payment: SHA256 of this **payment_hash**."
+            ]
+          },
+          "failed_parts": {
+            "type": "u64",
+            "description": [
+              "How many separate payment parts failed."
+            ]
+          },
+          "successful_parts": {
+            "type": "u64",
+            "description": [
+              "How many separate payment parts succeeded (or are anticipated to succeed).  This will be at least one."
+            ]
+          },
+          "amount_msat": {
+            "type": "msat",
+            "description": [
+              "Amount the recipient received."
+            ]
+          },
+          "amount_sent_msat": {
+            "type": "msat",
+            "description": [
+              "Total amount we sent (including fees)."
+            ]
+          }
+        },
+        "required": [
+          "payment_preimage",
+          "failed_parts",
+          "successful_parts",
+          "amount_msat",
+          "amount_sent_msat"
         ]
       },
       "log": {
@@ -82,16 +514,38 @@
           "type": "string"
         },
         "description": [
-          "Verbose log entries of the requested reckless command."
+          "Log entries of the requested reckless command."
         ]
       }
     }
   },
+  "errors": [
+    "All errors include a structured *data* object containing an *error* identifier string, the command invocation *id* (when a command ran), and the command *log* array (plus optional fields such as *option* or *tool*):",
+    "",
+    "- -32602 (`invalid_params`): Invalid command, arguments, target, or plugin options.",
+    "- -3 (`internal_error`): Unexpected internal error.",
+    "- 2100 (`plugin_not_found`): Plugin was not found in any configured source.",
+    "- 2101 (`not_installed`): Plugin is not installed.",
+    "- 2102 (`already_installed`): Plugin is already installed.",
+    "- 2103 (`already_running`): Plugin is already running.",
+    "- 2104 (`missing_option`): A required plugin option was not provided (*data.option* names the missing option).",
+    "- 2105 (`missing_build_tool`): A required build tool is missing on the host (*data.tool* names the missing tool).",
+    "- 2106 (`build_failed`): Building the plugin or installing its dependencies failed.",
+    "- 2107 (`start_failed`): The plugin failed to answer `getmanifest` or failed to start/enable.",
+    "- 2108 (`source_error`): A plugin source URL, path, or git operation failed.",
+    "- 2109 (`update_failed`): No updates succeeded.",
+    "- 2110 (`uninstall_failed`): Stopping the plugin or removing its configuration/files failed.",
+    "- 2111 (`tip_failed`): No BOLT12 offer was found for the plugin or the tip payment failed.",
+    "- 2112 (`not_installable`): Plugin is not installable by reckless."
+  ],
   "author": [
-    "Alex Myers [alex@endothermic.dev](mailto:alex@endothermic.dev) is mainly responsible."
+    "Alex Myers [alex@endothermic.dev](mailto:alex@endothermic.dev) is mainly responsible for the original python reckless.",
+    "daywalker90 [daywalker990@gmx.de](mailto:daywalker990@gmx.de) is mainly responsible for the current rust reckless."
   ],
   "see_also": [
-    "reckless(1)"
+    "lightning-plugin(7)",
+    "lightning-notification-reckless_log(7)",
+    "lightningd-config(5)"
   ],
   "resources": [
     "Main web site: [https://github.com/ElementsProject/lightning](https://github.com/ElementsProject/lightning)"
@@ -102,90 +556,84 @@
         "id": "example:reckless#1",
         "method": "reckless",
         "params": {
-          "command": "search",
-          "target/subcommand": "backup"
+          "command": "install",
+          "target": "summary"
         }
       },
       "response": {
-        "result": [
-          "https://github.com/lightningd/plugins"
-        ],
+        "id": "1735689600000-1",
+        "install": {
+          "enabled": false,
+          "installed_commit": "002761088174c151237e8a847c50603db20d5abf",
+          "plugin_name": "summary"
+        },
         "log": [
-          "DEBUG: Warning: Reckless requires write access",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/contents/",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/git/trees/294f93d7060799439c994daa84f534c4d1458325",
-          "INFO: found backup in source: https://github.com/lightningd/plugins",
-          "DEBUG: entry: None",
-          "DEBUG: sub-directory: backup"
+          "INFO: running command: `git clone --recursive https://github.com/lightningd/plugins /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins`",
+          "<snip>",
+          "INFO: running command: `git submodule sync --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
+          "<snip>",
+          "INFO: running command: `git submodule update --init --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
+          "WARNING: could not detect installer for /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins: entryfile not found",
+          "INFO: Plugins matching 'summary':",
+          "INFO:   summary (https://github.com/lightningd/plugins)",
+          "INFO: found summary in source: https://github.com/lightningd/plugins",
+          "INFO: running command: `git pull --ff-only` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
+          "INFO: Already up to date.",
+          "INFO: running command: `git submodule sync --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
+          "<snip>",
+          "INFO: running command: `git submodule update --init --recursive` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins)",
+          "INFO: running command: `git checkout HEAD` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins/summary)",
+          "INFO: Your branch is up to date with 'origin/master'.",
+          "INFO: using installer pythonuvshebang",
+          "INFO: running command: `git rev-parse HEAD` (cwd: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/lightningd/plugins/summary)",
+          "INFO: 002761088174c151237e8a847c50603db20d5abf",
+          "INFO: plugin installed: /tmp/ltests-88arihe3/test_generate_examples_1/lightning-1/reckless/summary/summary.py",
+          "WARNING: plugin exited before sending getmanifest response",
+          "WARNING: summary failed to start, it may require options, read the logs!"
         ]
       }
     },
     {
       "request": {
-        "id": "example:reckless#2",
+        "id": "example:reckless#1",
         "method": "reckless",
         "params": {
-          "command": "install",
-          "target/subcommand": [
-            "summars",
-            "currecyrate"
-          ]
+          "command": "tip",
+          "target": "summary",
+          "amount_msat": 1000,
+          "payer_note": "thanks!"
         }
       },
       "response": {
-        "result": [
-          "/tmp/l1/reckless/summars",
-          "/tmp/l1/reckless/currencyrate"
-        ],
+        "id": "1735689600000-2",
+        "tip": {
+          "amount_msat": 1000,
+          "amount_sent_msat": 1000,
+          "failed_parts": 0,
+          "payment_preimage": "940148d45ce964205c289a215d2b45e7bad32caa4318eb1977184fe424d04a00",
+          "successful_parts": 1
+        },
         "log": [
-          "DEBUG: Searching for summars",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/contents/",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/git/trees/294f93d7060799439c994daa84f534c4d1458325",
-          "INFO: found summars in source: https://github.com/lightningd/plugins",
-          "DEBUG: entry: None",
-          "DEBUG: sub-directory: summars",
-          "DEBUG: Retrieving summars from https://github.com/lightningd/plugins",
-          "DEBUG: Install requested from InstInfo(summars, https://github.com/lightningd/plugins, None, None, None, summars).",
-          "INFO: cloning Source.GITHUB_REPO InstInfo(summars, https://github.com/lightningd/plugins, None, None, None, summars)",
-          "DEBUG: cloned_src: InstInfo(summars, /tmp/reckless-726255950dyifh_fh/clone, None, Cargo.toml, Cargo.toml, summars/summars)",
-          "DEBUG: using latest commit of default branch",
-          "DEBUG: checked out HEAD: 5e449468bd57db7d0f33178fe0dc867e0da94133",
-          "DEBUG: using installer rust",
-          "DEBUG: creating /tmp/l1/reckless/summars",
-          "DEBUG: creating /tmp/l1/reckless/summars/source",
-          "DEBUG: copying /tmp/reckless-726255950dyifh_fh/clone/summars/summars tree to /tmp/l1/reckless/summars/source/summars",
-          "DEBUG: linking source /tmp/l1/reckless/summars/source/summars/Cargo.toml to /tmp/l1/reckless/summars/Cargo.toml",
-          "DEBUG: InstInfo(summars, /tmp/l1/reckless/summars, None, Cargo.toml, Cargo.toml, source/summars)",
-          "DEBUG: cargo installing from /tmp/l1/reckless/summars/source/summars",
-          "DEBUG: rust project compiled successfully",
-          "INFO: plugin installed: /tmp/l1/reckless/summars",
-          "DEBUG: activating summars",
-          "INFO: summars enabled",
-          "DEBUG: Searching for currencyrate",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/contents/",
-          "DEBUG: fetching from gh API: https://api.github.com/repos/lightningd/plugins/git/trees/294f93d7060799439c994daa84f534c4d1458325",
-          "INFO: found currencyrate in source: https://github.com/lightningd/plugins",
-          "DEBUG: entry: None",
-          "DEBUG: sub-directory: currencyrate",
-          "DEBUG: Retrieving currencyrate from https://github.com/lightningd/plugins",
-          "DEBUG: Install requested from InstInfo(currencyrate, https://github.com/lightningd/plugins, None, None, None, currencyrate).",
-          "INFO: cloning Source.GITHUB_REPO InstInfo(currencyrate, https://github.com/lightningd/plugins, None, None, None, currencyrate)",
-          "DEBUG: cloned_src: InstInfo(currencyrate, /tmp/reckless-192564272t478naxn/clone, None, currencyrate.py, requirements.txt, currencyrate/currencyrate)",
-          "DEBUG: using latest commit of default branch",
-          "DEBUG: checked out HEAD: 5e449468bd57db7d0f33178fe0dc867e0da94133",
-          "DEBUG: using installer python3venv",
-          "DEBUG: creating /tmp/l1/reckless/currencyrate",
-          "DEBUG: creating /tmp/l1/reckless/currencyrate/source",
-          "DEBUG: copying /tmp/reckless-192564272t478naxn/clone/currencyrate/currencyrate tree to /tmp/l1/reckless/currencyrate/source/currencyrate",
-          "DEBUG: linking source /tmp/l1/reckless/currencyrate/source/currencyrate/currencyrate.py to /tmp/l1/reckless/currencyrate/currencyrate.py",
-          "DEBUG: InstInfo(currencyrate, /tmp/l1/reckless/currencyrate, None, currencyrate.py, requirements.txt, source/currencyrate)",
-          "DEBUG: configuring a python virtual environment (pip) in /tmp/l1/reckless/currencyrate/.venv",
-          "DEBUG: virtual environment created in /tmp/l1/reckless/currencyrate/.venv.",
-          "INFO: dependencies installed successfully",
-          "DEBUG: virtual environment for cloned plugin: .venv",
-          "INFO: plugin installed: /tmp/l1/reckless/currencyrate",
-          "DEBUG: activating currencyrate",
-          "INFO: currencyrate enabled"
+          "WARNING: summary is not installed",
+          "INFO: summary not installed, searching in sources...",
+          "INFO: running command: `git remote set-head origin -a` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "INFO: origin/HEAD set to master",
+          "INFO: running command: `git symbolic-ref refs/remotes/origin/HEAD --short` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "INFO: origin/master",
+          "INFO: running command: `git checkout master` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "WARNING: Already on 'master'",
+          "INFO: Your branch is up to date with 'origin/master'.",
+          "INFO: running command: `git pull --ff-only` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "INFO: Already up to date.",
+          "INFO: running command: `git submodule sync --recursive` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "<snip>",
+          "INFO: running command: `git submodule update --init --recursive` (cwd: /tmp/l1/reckless/lightningd/plugins)",
+          "WARNING: could not detect installer for /tmp/l1/reckless/lightningd/plugins: entryfile not found",
+          "INFO: Plugins matching 'summary':",
+          "INFO:   summary (/media/addonssd/dev/plugins/summary)",
+          "INFO: found summary in source: /media/addonssd/dev/plugins/summary",
+          "INFO: Sending 1000msat to summary author...",
+          "INFO: Successfully sent 1000msat to summary author!"
         ]
       }
     }
