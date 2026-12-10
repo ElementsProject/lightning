@@ -110,8 +110,8 @@ async fn main() -> Result<()> {
     let (identity, ca_cert) = match tls::init(&directory) {
         Ok(o) => o,
         Err(e) => {
-            log_error(e.to_string());
-            return Err(e);
+            plugin.disable(&e.to_string()).await?;
+            return Ok(());
         }
     };
 
@@ -134,7 +134,10 @@ async fn main() -> Result<()> {
             log::debug!("Plugin loop terminated")
         }
         e = run_interface(bind_addr, state) => {
-            log_error(format!("Error running grpc interface: {:?}", e));
+            log::warn!("Error running grpc interface: {:?}", e);
+            let _ = plugin.shutdown();
+            let _ = plugin.join().await;
+            std::process::exit(1);
         }
     }
     Ok(())
@@ -185,13 +188,4 @@ async fn handle_notification(plugin: Plugin<PluginState>, value: serde_json::Val
         }
     };
     Ok(())
-}
-
-fn log_error(error: String) {
-    println!(
-        "{}",
-        serde_json::json!({"jsonrpc": "2.0",
-                          "method": "log",
-                          "params": {"level":"warn", "message":error}})
-    );
 }

@@ -114,7 +114,10 @@ async fn main() -> Result<(), anyhow::Error> {
             log::debug!("Plugin loop terminated")
         }
         e = run_rest_server(plugin.clone(), clnrest_options, notify_rx) => {
-            log_error(format!("Error running rest interface: {:?}", e));
+            log::warn!("Error running rest interface: {:?}", e);
+            let _ = plugin.shutdown();
+            let _ = plugin.join().await;
+            std::process::exit(1);
         }
     }
     Ok(())
@@ -285,13 +288,4 @@ async fn notification_background_task(io: SocketIo, mut receiver: Receiver<serde
             Err(e) => log::info!("Could not emit notification from background task: {}", e),
         }
     }
-}
-
-fn log_error(error: String) {
-    println!(
-        "{}",
-        serde_json::json!({"jsonrpc": "2.0",
-                          "method": "log",
-                          "params": {"level":"warn", "message":error}})
-    );
 }
