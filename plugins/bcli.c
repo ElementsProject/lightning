@@ -396,7 +396,9 @@ static struct command_result *getrawblockbyheight(struct command *cmd,
 
 		struct timerel elapsed = timemono_between(time_mono(), first_error_time);
 		if (time_greater(elapsed, time_from_sec(bitcoind->retry_timeout))) {
-			return command_done_err(cmd, BCLI_ERROR,
+			/* The block exists, we just can't get it (pruned, and
+			 * no peer gave it to us) - that is not "not found". */
+			return command_done_err(cmd, BCLI_BLOCK_UNAVAILABLE,
 				tal_fmt(cmd, "getblock %s timed out after %"PRIu64" seconds",
 					block_hash, bitcoind->retry_timeout), NULL);
 		}
