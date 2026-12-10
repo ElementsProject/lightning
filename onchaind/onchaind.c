@@ -136,6 +136,10 @@ struct tracked_output {
 	/* For a THEIR_HTLC: where we currently think it's going. */
 	enum their_htlc_fate fate;
 
+	/* lightningd said our proposal wasn't worth waiting for, so we
+	 * ignored the output: but someone else can still spend it. */
+	bool written_off;
+
 	/* stashed so we can pass it along to the coin ledger */
 	struct sha256 payment_hash;
 };
@@ -630,6 +634,7 @@ new_tracked_output(struct tracked_output ***outs,
 	out->proposal = NULL;
 	out->resolved = NULL;
 	out->fate = THEIR_HTLC_UNDECIDED;
+	out->written_off = false;
 	if (htlc)
 		out->htlc = *htlc;
 	out->wscript = tal_steal(out, wscript);
@@ -669,6 +674,7 @@ static void handle_spend_created(struct tracked_output *out, const u8 *msg)
 	/* Did it decide it's not worth it?  Don't wait for it. */
 	if (!worthwhile) {
 		ignore_output(out);
+		out->written_off = true;
 		/* If that was our claim on their HTLC, we've given up on it
 		 * just as if it had timed out: it's theirs unless a preimage
 		 * (or a better fee) turns up, and the bookkeeper hears
@@ -966,6 +972,15 @@ static size_t num_not_irrevocably_resolved(struct tracked_output **outs)
 	for (i = 0; i < tal_count(outs); i++) {
 		if (!outs[i]->resolved
 		    || outs[i]->resolved->depth < IRREVOCABLY_RESOLVED_DEPTH)
+			num++;
+		/* We wrote off our timeout of this HTLC, but they can still
+		 * spend it with the preimage, and we need that to fulfill
+		 * the incoming HTLC: keep watching until well past expiry.
+		 * (resolved->txid is the commitment, so this is its depth.) */
+		else if (outs[i]->written_off
+			 && outs[i]->output_type == OUR_HTLC
+			 && outs[i]->tx_blockheight + outs[i]->resolved->depth
+			 < outs[i]->htlc.cltv_expiry + IRREVOCABLY_RESOLVED_DEPTH)
 			num++;
 	}
 	return num;
@@ -1291,6 +1306,21 @@ static bool output_spent(struct tracked_output ***outs,
 
 		interesting = true;
 
+		/* We wrote off our timeout, but someone else spent it: that
+		 * must be the preimage path, which BOLT #5 says we MUST
+		 * extract, so un-write-off and handle it as unresolved. */
+		if (out->written_off
+		    && out->output_type == OUR_HTLC
+		    && !spent_by_proposal(out, tx_parts)) {
+			status_debug("Written-off %s/%s spent by %s:"
+				     " looking for preimage",
+				     tx_type_name(out->tx_type),
+				     output_type_name(out->output_type),
+				     fmt_bitcoin_txid(tmpctx, &tx_parts->txid));
+			out->resolved = tal_free(out->resolved);
+			out->written_off = false;
+		}
+
 		if (out->resolved) {
 			if (out->resolved->tx_type == SELF
 			    && out->proposal
@@ -1298,15 +1328,7 @@ static bool output_spent(struct tracked_output ***outs,
 				/* We stopped waiting for this spend of our
 				 * own, since lightningd didn't think it worth
 				 * much (see handle_spend_created()), but it
-				 * confirmed anyway.  Book it as ours, and
-				 * re-anchor the resolution on this tx: it's
-				 * what actually resolved the output, so the
-				 * clock for irrevocable resolution restarts
-				 * from its confirmation, not the commitment's.
-				 * A lowball tx can mine long after the
-				 * commitment is 100 deep itself, and with
-				 * one confirmation it could still be
-				 * reorged out. */
+				 * confirmed anyway */
 				status_debug("Resolved %s/%s by our lowballed"
 					     " proposal %s (%s) after all",
 					     tx_type_name(out->tx_type),
@@ -1318,6 +1340,7 @@ static bool output_spent(struct tracked_output ***outs,
 				out->resolved->txid = tx_parts->txid;
 				out->resolved->depth = 0;
 				out->fate = THEIR_HTLC_UNDECIDED;
+				out->written_off = false;
 				record_coin_movements(out, tx_blockheight,
 						      &tx_parts->txid);
 			} else if (out->output_type == THEIR_HTLC
