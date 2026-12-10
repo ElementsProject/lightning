@@ -1312,14 +1312,8 @@ static void update_knowledge_from_error(struct command *aux_cmd,
 		case WIRE_TEMPORARY_NODE_FAILURE:
 		case WIRE_REQUIRED_NODE_FEATURE_MISSING:
 		case WIRE_INVALID_ONION_BLINDING:
-			/* Blame hop *leading to* final node */
-			index--;
-			add_result_summary(
-			    attempt, LOG_UNUSUAL,
-			    "Unexpected error (%s) from final node: disabling "
-			    "%s for this payment",
-			    errmsg, describe_scidd_from_index(attempt, index));
-			goto disable_channel;
+			/* Handled below the switch */
+			break;
 
 		case WIRE_INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS: {
 			u32 blockheight = error_blockheight(replymsg);
@@ -1347,6 +1341,19 @@ static void update_knowledge_from_error(struct command *aux_cmd,
 					   fmt_amount_msat(tmpctx, attempt_deliver(attempt)));
 			return;
 		}
+
+		/* The cases above which break get here, as do failcodes which
+		 * aren't onion_wire types at all (a one-byte reply gives -1).
+		 * No default: above, so the compiler flags a new type. */
+
+		/* Blame hop *leading to* final node */
+		index--;
+		add_result_summary(
+		    attempt, LOG_UNUSUAL,
+		    "Unexpected error (%s) from final node: disabling "
+		    "%s for this payment",
+		    errmsg, describe_scidd_from_index(attempt, index));
+		goto disable_channel;
 	} else {
 		/* Non-final node */
 		if (process_channel_update_from_onion_error(aux_cmd, attempt, index,
