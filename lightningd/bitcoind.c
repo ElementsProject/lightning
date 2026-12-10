@@ -9,6 +9,8 @@
 #include <ccan/array_size/array_size.h>
 #include <ccan/io/io.h>
 #include <ccan/tal/str/str.h>
+#include <common/json_parse.h>
+#include <common/jsonrpc_errors.h>
 #include <common/trace.h>
 #include <lightningd/bitcoind.h>
 #include <lightningd/chaintopology.h>
@@ -432,15 +434,35 @@ struct getrawblockbyheight_call {
 		   struct bitcoin_blkid *blkid,
 		   struct bitcoin_block *block,
 		   void *);
+	/* If non-NULL, called on BCLI_BLOCK_UNAVAILABLE instead of fatal() */
+	void (*unavailable_cb)(struct bitcoind *bitcoind, u32 height, void *);
 	void *cb_arg;
 };
+
+/* Returns the error message if the plugin said BCLI_BLOCK_UNAVAILABLE */
+static const jsmntok_t *block_unavailable_msg(const char *buf,
+					      const jsmntok_t *toks)
+{
+	const jsmntok_t *errtok, *msgtok;
+	int code;
+
+	errtok = json_get_member(buf, toks, "error");
+	if (!errtok)
+		return NULL;
+	if (json_scan(tmpctx, buf, errtok, "{code:%}",
+		      JSON_SCAN(json_to_int, &code))
+	    || code != BCLI_BLOCK_UNAVAILABLE)
+		return NULL;
+	msgtok = json_get_member(buf, errtok, "message");
+	return msgtok ? msgtok : errtok;
+}
 
 static void
 getrawblockbyheight_callback(const char *buf, const jsmntok_t *toks,
 			     const jsmntok_t *idtok,
 			     struct getrawblockbyheight_call *call)
 {
-	const jsmntok_t *resulttok;
+	const jsmntok_t *resulttok, *unavailable;
 	const char *block_str, *err;
 	struct bitcoin_blkid blkid;
 	struct bitcoin_block *blk;
@@ -448,12 +470,26 @@ getrawblockbyheight_callback(const char *buf, const jsmntok_t *toks,
 	trace_span_resume(call);
 	trace_span_end(call);
 
-	resulttok = get_bitcoin_result(call->bitcoind, buf, toks, "getrawblockbyheight");
-
 	/* Callback may free parent of call, so steal onto context to
 	 * free if it doesn't */
 	ctx = tal(NULL, char);
 	tal_steal(ctx, call);
+
+	if (call->unavailable_cb) {
+		unavailable = block_unavailable_msg(buf, toks);
+		if (unavailable) {
+			log_unusual(call->bitcoind->log,
+				    "Could not fetch block %u: %.*s",
+				    call->height,
+				    json_tok_full_len(unavailable),
+				    json_tok_full(buf, unavailable));
+			call->unavailable_cb(call->bitcoind, call->height,
+					     call->cb_arg);
+			goto clean;
+		}
+	}
+
+	resulttok = get_bitcoin_result(call->bitcoind, buf, toks, "getrawblockbyheight");
 
 	/* If block hash is `null`, this means not found! Call the callback
 	 * with NULL values. */
@@ -484,15 +520,18 @@ clean:
 	tal_free(ctx);
 }
 
-void bitcoind_getrawblockbyheight_(const tal_t *ctx,
-				   struct bitcoind *bitcoind,
-				   u32 height,
-				   void (*cb)(struct bitcoind *bitcoind,
-					      u32 blockheight,
-					      struct bitcoin_blkid *blkid,
-					      struct bitcoin_block *blk,
-					      void *arg),
-				   void *cb_arg)
+static void getrawblockbyheight(const tal_t *ctx,
+				struct bitcoind *bitcoind,
+				u32 height,
+				void (*cb)(struct bitcoind *bitcoind,
+					   u32 blockheight,
+					   struct bitcoin_blkid *blkid,
+					   struct bitcoin_block *blk,
+					   void *arg),
+				void (*unavailable_cb)(struct bitcoind *bitcoind,
+						       u32 blockheight,
+						       void *arg),
+				void *cb_arg)
 {
 	struct jsonrpc_request *req;
 	struct getrawblockbyheight_call *call = tal(ctx,
@@ -500,6 +539,7 @@ void bitcoind_getrawblockbyheight_(const tal_t *ctx,
 
 	call->bitcoind = bitcoind;
 	call->cb = cb;
+	call->unavailable_cb = unavailable_cb;
 	call->cb_arg = cb_arg;
 	call->height = height;
 
@@ -513,6 +553,19 @@ void bitcoind_getrawblockbyheight_(const tal_t *ctx,
 	json_add_num(req->stream, "height", height);
 	jsonrpc_request_end(req);
 	bitcoin_plugin_send(bitcoind, req);
+}
+
+void bitcoind_getrawblockbyheight_(const tal_t *ctx,
+				   struct bitcoind *bitcoind,
+				   u32 height,
+				   void (*cb)(struct bitcoind *bitcoind,
+					      u32 blockheight,
+					      struct bitcoin_blkid *blkid,
+					      struct bitcoin_block *blk,
+					      void *arg),
+				   void *cb_arg)
+{
+	getrawblockbyheight(ctx, bitcoind, height, cb, NULL, cb_arg);
 }
 
 /* `getchaininfo`
@@ -679,6 +732,8 @@ struct filteredblock_call {
 	struct filteredblock_outpoint **outpoints;
 	size_t current_outpoint;
 	u32 height;
+	/* Backend has the block, but couldn't give it to us */
+	bool unavailable;
 };
 
 /* Declaration for recursion in process_getfilteredblock_step1 */
@@ -713,8 +768,9 @@ static void process_getfilteredblock_step1(struct bitcoind *bitcoind,
 					   u32 height,
 					   struct bitcoin_blkid *blkid,
 					   struct bitcoin_block *block,
-					   struct filteredblock_call *call)
+					   void *arg)
 {
+	struct filteredblock_call *call = arg;
 	struct filteredblock_outpoint *o;
 	struct bitcoin_tx *tx;
 
@@ -778,6 +834,16 @@ static void process_getfilteredblock_step1(struct bitcoind *bitcoind,
 	}
 }
 
+static void process_getfilteredblock_unavailable(struct bitcoind *bitcoind,
+						 u32 height,
+						 void *arg)
+{
+	struct filteredblock_call *call = arg;
+
+	call->unavailable = true;
+	process_getfiltered_block_final(bitcoind, call);
+}
+
 /* Find the pending call for the highest block height: we prefer to
  * satisfy the most recent request first, since it's usually the most
  * urgent (e.g. catching up to the chain tip). */
@@ -803,7 +869,8 @@ process_getfiltered_block_final(struct bitcoind *bitcoind,
 	struct filteredblock_call *c, *next;
 	u32 height = call->height;
 
-	if (call->result == NULL)
+	/* An unavailable block won't appear later - fail them (fb == NULL) */
+	if (call->result == NULL && !call->unavailable)
 		goto next;
 
 	/* Need to steal so we don't accidentally free it while iterating through the list below. */
@@ -822,8 +889,9 @@ next:
 	 * pop here. */
 	c = most_recent_filteredblock_call(bitcoind);
 	if (c) {
-		bitcoind_getrawblockbyheight(bitcoind, bitcoind, c->height,
-					     process_getfilteredblock_step1, c);
+		getrawblockbyheight(bitcoind, bitcoind, c->height,
+				    process_getfilteredblock_step1,
+				    process_getfilteredblock_unavailable, c);
 	}
 }
 
@@ -850,12 +918,14 @@ void bitcoind_getfilteredblock_(const tal_t *ctx,
 	assert(call->cb != NULL);
 	call->result = NULL;
 	call->current_outpoint = 0;
+	call->unavailable = false;
 
 	list_add_tail(&bitcoind->pending_getfilteredblock, &call->list);
 	tal_add_destructor(call, destroy_filteredblock_call);
 	if (start)
-		bitcoind_getrawblockbyheight(call, bitcoind, height,
-					     process_getfilteredblock_step1, call);
+		getrawblockbyheight(call, bitcoind, height,
+				    process_getfilteredblock_step1,
+				    process_getfilteredblock_unavailable, call);
 }
 
 static void destroy_bitcoind(struct bitcoind *bitcoind)
