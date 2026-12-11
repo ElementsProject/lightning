@@ -289,9 +289,9 @@ void handle_query_short_channel_ids(struct peer *peer, const u8 *msg)
 
 	if (!fromwire_query_short_channel_ids(tmpctx, msg, &chain, &encoded,
 					      &tlvs)) {
-		warning_to_peer(peer,
-				"Bad query_short_channel_ids w/tlvs %s",
-				tal_hex(tmpctx, msg));
+		send_warning(peer,
+			     "Bad query_short_channel_ids w/tlvs %s",
+			     tal_hex(tmpctx, msg));
 		return;
 	}
 
@@ -765,9 +765,9 @@ void handle_query_channel_range(struct peer *peer, const u8 *msg)
 	if (!fromwire_query_channel_range(msg, msg, &chain_hash,
 					  &first_blocknum, &number_of_blocks,
 					  &tlvs)) {
-		warning_to_peer(peer,
-				"Bad query_channel_range w/tlvs %s",
-				tal_hex(tmpctx, msg));
+		send_warning(peer,
+			     "Bad query_channel_range w/tlvs %s",
+			     tal_hex(tmpctx, msg));
 		return;
 	}
 	if (tlvs->query_option)
