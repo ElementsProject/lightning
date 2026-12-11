@@ -2,7 +2,23 @@
 #define LIGHTNING_WIRE_PEER_WIRE_H
 #include "config.h"
 
+#include <bitcoin/feerate.h>
 #include <wire/peer_wiregen.h>
+
+/* Peer feerates must pass this sanity bound before a decoder accepts them. */
+static inline u32 fromwire_peer_feerate(const u8 **cursor, size_t *max)
+{
+	u32 perkw = fromwire_u32(cursor, max);
+
+	if (*cursor && (perkw == 0 || perkw > FEERATE_CEILING))
+		fromwire_fail(cursor, max);
+	return perkw;
+}
+
+static inline void towire_peer_feerate(u8 **p, u32 perkw)
+{
+	towire_u32(p, perkw);
+}
 
 /* BOLT #1:
  *

@@ -140,6 +140,11 @@ def test_splice_feerate_too_high(node_factory, bitcoind):
     # Both sides agree feerate_max is 15000 * max_fee_multiplier.
     assert l2.rpc.feerates('perkw')['perkw']['max_acceptable'] == 150000
 
+    commitment_rates_sql = ("SELECT channel_id, hstate, feerate_per_kw FROM channel_feerates "
+                            "ORDER BY channel_id, hstate")
+    commitment_rates = l2.db_query(commitment_rates_sql)
+    assert commitment_rates
+
     # force_feerate gets us past *our* check on what we're willing to pay,
     # which leaves l2's bound as the thing under test.
     funds_result = l1.rpc.fundpsbt("111722sat", 0, 0, excess_as_change=True)
@@ -164,6 +169,8 @@ def test_splice_feerate_too_high(node_factory, bitcoind):
     threading.Thread(target=_splice, daemon=True).start()
 
     l2.daemon.wait_for_log(r'Splice feerate_perkw 200000 is above our maximum 150000')
+    assert l2.db_query("SELECT channel_id FROM channel_funding_inflights") == []
+    assert l2.db_query(commitment_rates_sql) == commitment_rates
 
 
 @pytest.mark.openchannel('v1')

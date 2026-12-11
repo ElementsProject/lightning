@@ -27,6 +27,10 @@ There are four kinds of tests:
 
 - **source tests** - run by `make check-source`, looks for whitespace, header order, and checks formatted quotes from BOLTs if BOLTDIR exists.
 
+  The peer wire decoder rejects sat/kw feerates outside its sanity bounds.
+  If a new field uses another name, encoding or unit, teach
+  `tools/generate-wire.py` and `tools/tests/test_peer_feerate_wire.py`.
+
 - **unit tests** - standalone programs that can be run individually. You can also run all of the unit tests with `make check-units`. They are `run-*.c` files in test/ subdirectories used to test routines inside C source files.
 
   You should insert the lines when implementing a unit test:

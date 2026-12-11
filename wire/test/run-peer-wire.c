@@ -861,6 +861,17 @@ static bool update_fee_eq(const struct msg_update_fee *a,
 	return memcmp(a, b, sizeof(*a)) == 0;
 }
 
+static bool update_fee_accepts(const tal_t *ctx,
+			       struct msg_update_fee *update_fee,
+			       u32 perkw)
+{
+	u8 *msg;
+
+	update_fee->feerate_per_kw = perkw;
+	msg = towire_struct_update_fee(ctx, update_fee);
+	return fromwire_struct_update_fee(ctx, msg) != NULL;
+}
+
 static bool shutdown_eq(const struct msg_shutdown *a,
 			const struct msg_shutdown *b)
 {
@@ -1087,11 +1098,17 @@ int main(int argc, char *argv[])
 	}
 
 	memset(&uf, 2, sizeof(uf));
-
+	uf.feerate_per_kw = 1000;
 	msg = towire_struct_update_fee(ctx, &uf);
 	uf2 = fromwire_struct_update_fee(ctx, msg);
 	assert(update_fee_eq(&uf, uf2));
 	test_corruption(&uf, uf2, update_fee);
+
+	assert(!update_fee_accepts(ctx, &uf, 0));
+	assert(update_fee_accepts(ctx, &uf, 1));
+	assert(update_fee_accepts(ctx, &uf, FEERATE_CEILING));
+	assert(!update_fee_accepts(ctx, &uf, FEERATE_CEILING + 1));
+	assert(!update_fee_accepts(ctx, &uf, UINT32_MAX));
 
 	memset(&shutdown, 2, sizeof(shutdown));
 	shutdown.scriptpubkey = tal_arr(ctx, u8, 2);
@@ -1118,6 +1135,7 @@ int main(int argc, char *argv[])
 	test_corruption(&raa, raa2, revoke_and_ack);
 
 	memset(&oc, 2, sizeof(oc));
+	oc.feerate_per_kw = 1000;
 	set_pubkey(&oc.funding_pubkey);
 	set_pubkey(&oc.revocation_basepoint);
 	set_pubkey(&oc.payment_basepoint);
