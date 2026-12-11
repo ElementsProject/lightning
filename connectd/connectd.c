@@ -347,8 +347,8 @@ struct io_plan *peer_connected(struct io_conn *conn,
 		status_peer_unusual(id, "Unsupported feature %u", unsup);
 		msg = towire_warningfmt(NULL, NULL, "Unsupported feature %u",
 					unsup);
-		msg = cryptomsg_encrypt_msg(NULL, cs, take(msg));
-		return io_write_wire(conn, take(msg), io_close_cb, NULL);
+		msg = cryptomsg_encrypt_msg(conn, cs, take(msg));
+		return io_write(conn, msg, tal_bytelen(msg), io_close_cb, NULL);
 	}
 
 	if (!feature_check_depends(their_features, &depender, &missing)) {
@@ -364,8 +364,8 @@ struct io_plan *peer_connected(struct io_conn *conn,
 		msg = towire_warningfmt(NULL, NULL,
 				      "Feature %zu requires feature %zu",
 				      depender, missing);
-		msg = cryptomsg_encrypt_msg(NULL, cs, take(msg));
-		return io_write_wire(conn, take(msg), io_close_cb, NULL);
+		msg = cryptomsg_encrypt_msg(conn, cs, take(msg));
+		return io_write(conn, msg, tal_bytelen(msg), io_close_cb, NULL);
 	}
 
 	/* We've successfully connected! */
