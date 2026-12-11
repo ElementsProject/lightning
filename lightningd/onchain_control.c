@@ -28,6 +28,7 @@ struct replay_tx {
 	u32 blockheight;
 	struct bitcoin_txid txid;
 	struct bitcoin_tx *tx;
+	size_t watch_count;
 };
 
 static const struct bitcoin_txid *replay_tx_keyof(const struct replay_tx *rtx)
@@ -316,12 +317,24 @@ static enum watch_result onchain_tx_watched(struct lightningd *ld,
 
 static void watch_tx_and_outputs(struct channel *channel,
 				 const struct bitcoin_tx *tx);
+static void replay_watch_tx(struct channel *channel, u32 blockheight,
+			    const struct bitcoin_tx *tx);
 static void onchaind_replay(struct channel *channel);
 
 static void replay_unwatch_txid(struct channel *channel,
 				const struct bitcoin_txid *txid)
 {
-	replay_tx_hash_delkey(channel->onchaind_replay_watches, txid);
+	struct replay_tx *rtx;
+
+	rtx = replay_tx_hash_get(channel->onchaind_replay_watches, txid);
+	if (!rtx)
+		return;
+
+	assert(rtx->watch_count > 0);
+	if (--rtx->watch_count == 0) {
+		replay_tx_hash_del(channel->onchaind_replay_watches, rtx);
+		tal_free(rtx);
+	}
 }
 
 static void onchaind_spent_reply(struct subd *onchaind, const u8 *msg,
@@ -376,7 +389,10 @@ static void onchain_txo_spent(struct channel *channel, const struct bitcoin_tx *
 	struct tx_parts *parts = tx_parts_from_wally_tx(tmpctx, tx->wtx,
 							-1, -1);
 
-	watch_tx_and_outputs(channel, tx);
+	if (channel->onchaind_replay_watches)
+		replay_watch_tx(channel, blockheight, tx);
+	else
+		watch_tx_and_outputs(channel, tx);
 
 	/* Reply will need this if we want to unwatch */
 	txid = tal(NULL, struct bitcoin_txid);
@@ -460,20 +476,25 @@ static void handle_onchain_log_penalty_adj(struct channel *channel, const u8 *ms
 	wallet_save_channel_mvt(channel->peer->ld, mvt);
 }
 
-static void replay_watch_tx(struct channel *channel,
-			    u32 blockheight,
-			    const struct bitcoin_tx *tx TAKES)
+static void replay_watch_tx(struct channel *channel, u32 blockheight,
+			    const struct bitcoin_tx *tx)
 {
-	struct replay_tx *rtx = tal(channel->onchaind_replay_watches, struct replay_tx);
-	bitcoin_txid(tx, &rtx->txid);
+	struct bitcoin_txid txid;
+	struct replay_tx *rtx;
+
+	bitcoin_txid(tx, &txid);
+	rtx = replay_tx_hash_get(channel->onchaind_replay_watches, &txid);
+	if (rtx) {
+		rtx->watch_count++;
+		return;
+	}
+
+	rtx = tal(channel->onchaind_replay_watches, struct replay_tx);
+	rtx->txid = txid;
 	rtx->blockheight = blockheight;
 	rtx->tx = clone_bitcoin_tx(rtx, tx);
-
-	/* We might already be watching, in which case don't re-add! */
-	if (replay_tx_hash_get(channel->onchaind_replay_watches, &rtx->txid))
-		tal_free(rtx);
-	else
-		replay_tx_hash_add(channel->onchaind_replay_watches, rtx);
+	rtx->watch_count = 1;
+	replay_tx_hash_add(channel->onchaind_replay_watches, rtx);
 }
 
 /* We've finished replaying, turn any txs left into live watches */
@@ -540,16 +561,8 @@ static void replay_block(struct bitcoind *bitcoind,
 				if (!blk->tx[i]->psbt)
 					blk->tx[i]->psbt = new_psbt(blk->tx[i], blk->tx[i]->wtx);
 				onchain_txo_spent(channel, blk->tx[i], j, height);
-				/* Watch this and all the children too. */
-				replay_watch_tx(channel, height, blk->tx[i]);
 			}
 		}
-	}
-
-	/* Replay finished?  Now we'll get fed real blocks */
-	if (height == get_block_height(bitcoind->ld->topology)) {
-		convert_replay_txs(channel);
-		return;
 	}
 
 	/* Ready for next block */
@@ -565,6 +578,13 @@ static void onchaind_replay(struct channel *channel)
 {
 	assert(channel->onchaind_replay_watches);
 	assert(channel->num_onchain_spent_calls == 0);
+
+	/* Replay finished?  Now we'll get fed real blocks */
+	if (channel->onchaind_replay_height >
+	    get_block_height(channel->peer->ld->topology)) {
+		convert_replay_txs(channel);
+		return;
+	}
 
 	bitcoind_getrawblockbyheight(channel,
 				     channel->peer->ld->topology->bitcoind,
