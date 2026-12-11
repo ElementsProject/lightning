@@ -84,7 +84,6 @@ def test_connect_basic(node_factory):
     assert l1.rpc.listpeers(l2id)['peers'][0]['num_channels'] == 2
 
 
-@pytest.mark.xfail(strict=True)
 def test_short_and_truncated_frames_disconnect(node_factory):
     """Short (<2-byte) frames and truncated known messages must close the peer."""
     l1 = node_factory.get_node(options={"dev-no-ping-timer": None})

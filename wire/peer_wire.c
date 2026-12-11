@@ -189,8 +189,8 @@ bool is_msg_for_gossipd(const u8 *cursor)
 /* Return true if it's an unknown ODD message.  cursor is a tal ptr. */
 bool is_unknown_msg_discardable(const u8 *cursor)
 {
-	enum peer_wire t = fromwire_peektype(cursor);
-	return unknown_type(t) && (t & 1);
+	int t = fromwire_peektype(cursor);
+	return t >= 0 && unknown_type(t) && (t & 1);
 }
 
 /* Returns true if the message type should be handled by CLN's core */

@@ -26,6 +26,9 @@ u8 *towire_warningfmt(const tal_t *ctx UNNEEDED,
 		      const struct channel_id *channel UNNEEDED,
 		      const char *fmt UNNEEDED, ...)
 { longjmp(fuzz_env, 1); }
+
+void send_warning(struct peer *peer UNNEEDED, const char *fmt UNNEEDED, ...)
+{ longjmp(fuzz_env, 1); }
 /* MOCKS END */
 
 void ecdh(const struct pubkey *point, struct secret *ss)

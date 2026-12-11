@@ -169,9 +169,7 @@ void handle_onion_message(struct daemon *daemon,
 	peer->onionmsg_incoming_tokens -= ONION_MSG_MSEC;
 
 	if (!fromwire_onion_message(msg, msg, &path_key, &onion)) {
-		inject_peer_msg(peer,
-				take(towire_warningfmt(NULL, NULL,
-						       "Bad onion_message")));
+		send_warning(peer, "Bad onion_message");
 		return;
 	}
 

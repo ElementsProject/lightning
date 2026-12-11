@@ -45,6 +45,9 @@ void drop_unclaimed_subd(struct peer *peer,
 /* Disconnect peer: give outgoing msgs time to drain though. */
 void disconnect_peer(struct peer *peer);
 
+/* Send warning and close connection to peer. */
+void send_warning(struct peer *peer, const char *fmt, ...) PRINTF_FMT(2, 3);
+
 /* Get rid of this immediately. */
 void destroy_peer_immediately(struct peer *peer);
 
