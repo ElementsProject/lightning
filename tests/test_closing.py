@@ -5509,3 +5509,26 @@ def test_closing_non_funder_accepts_higher_fee(node_factory, bitcoind, quickclos
     l2.daemon.logs_catchup()
     assert len([line for line in l2.daemon.logs if 'sending fee offer ' in line]) == 1
 
+
+@pytest.mark.xfail(strict=True, reason="legacy closingd aborts on initial peer offer above max fee")
+def test_closing_legacy_high_initial_peer_offer(node_factory, bitcoind):
+    """In legacy negotiation (without fee_range), an opener must negotiate
+    down a peer's initial offer that exceeds our max fee rather than
+    immediately aborting on the first round."""
+    # l1 (opener): desired 1000 perkw, max 4000 perkw.
+    # l2 (non-opener): min 3000 perkw (6000/2), desired 6000 perkw (> l1's max).
+    # Their acceptable ranges overlap on [3000, 4000] perkw, so legacy
+    # negotiation should converge without warnings or disconnects.
+    l1, l2 = node_factory.line_graph(2, opts=[{'feerates': (4000, 4000, 4000, 1000),
+                                               'dev-force-features': "-23"},
+                                              {'feerates': (8000, 8000, 8000, 6000),
+                                               'dev-force-features': "-23"}])
+
+    # Non-default fee_negotiation_step disables fee_range TLV on l2.
+    res = l2.rpc.close(l1.info['id'], fee_negotiation_step='30%', unilateraltimeout=10)
+    assert res['type'] == 'mutual'
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    l1.daemon.wait_for_log(' to ONCHAIN')
+    l2.daemon.wait_for_log(' to ONCHAIN')
+
+
