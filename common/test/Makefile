@@ -172,6 +172,8 @@ common/test/run-shutdown_scriptpubkey: wire/towire.o wire/fromwire.o
 
 common/test/run-wireaddr: wire/towire.o wire/fromwire.o
 
+common/test/run-wire_error: libcommon.a
+
 common/test/run-jsonrpc_io: common/json_parse_simple.o
 
 common/test/run-close_tx:			\
