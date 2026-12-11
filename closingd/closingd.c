@@ -767,7 +767,10 @@ static void do_quickclose(struct amount_sat offer[NUM_SIDES],
 		 *     - MUST propose a `fee_satoshis` in the overlap between
 		 *       received and (about-to-be) sent `fee_range`.
 		 */
-		if (!amount_in_range(offer[LOCAL], &overlap)) {
+		if (amount_sat_greater_eq(offer[REMOTE], offer[LOCAL])
+		    && amount_in_range(offer[REMOTE], &overlap)) {
+			offer[LOCAL] = offer[REMOTE];
+		} else if (!amount_in_range(offer[LOCAL], &overlap)) {
 			/* Hmm, go to edges. */
 			if (amount_sat_greater(offer[LOCAL],
 					       overlap.max_fee_satoshis)) {
@@ -958,6 +961,11 @@ int main(int argc, char *argv[])
 	whose_turn = opener;
 	for (size_t i = 0; i < 2; i++, whose_turn = !whose_turn) {
 		if (whose_turn == LOCAL) {
+			/* Peer pays the closing fee: accept if they already
+			 * offered at least our desired fee. */
+			if (opener == REMOTE && i == 1
+			    && amount_sat_greater_eq(offer[REMOTE], offer[LOCAL]))
+				offer[LOCAL] = offer[REMOTE];
 			send_offer(pps, chainparams,
 				   &channel_id, funding_pubkey, funding_wscript,
 				   local_wallet_index, local_wallet_ext_key,
@@ -1009,11 +1017,13 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	/* Now we have first two points, we can init fee range. */
-	init_feerange(&feerange, max_fee_to_accept, offer);
+	if (!amount_sat_eq(offer[LOCAL], offer[REMOTE])) {
+		/* Now we have first two points, we can init fee range. */
+		init_feerange(&feerange, max_fee_to_accept, offer);
 
-	/* Apply (and check) opener offer now. */
-	adjust_feerange(&feerange, offer[opener], opener);
+		/* Apply (and check) opener offer now. */
+		adjust_feerange(&feerange, offer[opener], opener);
+	}
 
 	/* Now any extra rounds required. */
 	while (!amount_sat_eq(offer[LOCAL], offer[REMOTE])) {

@@ -377,9 +377,9 @@ def closing_negotiation_step(node_factory, bitcoind, chainparams, opts):
         else:
             return mid
 
-    orate = feerate_for(21000)  # closing fee negotiation starts at 21000
-    prate = feerate_for(20000)  # closing fee negotiation starts at 20000
-    opener, peer = node_factory.line_graph(2, opts=[{'feerates': (orate, orate, orate, orate),
+    orate = feerate_for(20000)  # opener starts at 20000 (willing to go up to 21000)
+    prate = feerate_for(21000)  # peer starts at 21000
+    opener, peer = node_factory.line_graph(2, opts=[{'feerates': (prate, prate, prate, orate),
                                                      'dev-force-features': "-23"},
                                                     {'feerates': (prate, prate, prate, prate),
                                                      'dev-force-features': "-23"}])
@@ -449,11 +449,11 @@ def test_closing_negotiation_step_30pct(node_factory, bitcoind, chainparams):
     opts['fee_negotiation_step'] = '30%'
 
     opts['close_initiated_by'] = 'opener'
-    opts['expected_close_fee'] = 20537
+    opts['expected_close_fee'] = 20463
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
     opts['close_initiated_by'] = 'peer'
-    opts['expected_close_fee'] = 20233
+    opts['expected_close_fee'] = 20767
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
 
@@ -464,16 +464,13 @@ def test_closing_negotiation_step_100pct(node_factory, bitcoind, chainparams):
     opts['fee_negotiation_step'] = '100%'
 
     opts['close_initiated_by'] = 'opener'
-    opts['expected_close_fee'] = 20001
+    opts['expected_close_fee'] = 20999
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
-    # The close fee of 20499 looks strange in this case - one would expect
-    # to have a number close to 21000. This is because
-    # * the range is initially set to [20000 (peer), 21000 (opener)]
-    # * the opener is always first to propose, he uses 50% step, so he proposes 20500
-    # * the range is narrowed to [20001, 20499] and the peer proposes 20499
+    # Opener starts first from [20000, 21000] with its 50% step (20500),
+    # narrowing the range to [20501, 20999], so peer's 100% step picks 20501.
     opts['close_initiated_by'] = 'peer'
-    opts['expected_close_fee'] = 20499
+    opts['expected_close_fee'] = 20501
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
 
@@ -484,11 +481,11 @@ def test_closing_negotiation_step_1sat(node_factory, bitcoind, chainparams):
     opts['fee_negotiation_step'] = '1'
 
     opts['close_initiated_by'] = 'opener'
-    opts['expected_close_fee'] = 20989
+    opts['expected_close_fee'] = 20011
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
     opts['close_initiated_by'] = 'peer'
-    opts['expected_close_fee'] = 20010
+    opts['expected_close_fee'] = 20990
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
 
@@ -499,11 +496,11 @@ def test_closing_negotiation_step_700sat(node_factory, bitcoind, chainparams):
     opts['fee_negotiation_step'] = '700'
 
     opts['close_initiated_by'] = 'opener'
-    opts['expected_close_fee'] = 20151
+    opts['expected_close_fee'] = 20849
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
     opts['close_initiated_by'] = 'peer'
-    opts['expected_close_fee'] = 20499
+    opts['expected_close_fee'] = 20501
     closing_negotiation_step(node_factory, bitcoind, chainparams, opts)
 
 
@@ -5482,7 +5479,6 @@ def test_htlc_timeout_during_stfu(node_factory, bitcoind):
     l1.daemon.wait_for_log('Resolved OUR_UNILATERAL/OUR_HTLC by our proposal OUR_HTLC_TIMEOUT_TX')
 
 
-@pytest.mark.xfail(strict=True, reason="non-funder negotiates funder's higher closing fee down")
 @pytest.mark.parametrize("quickclose", [False, True])
 def test_closing_non_funder_accepts_higher_fee(node_factory, bitcoind, quickclose):
     """When the peer funds the channel (and pays the closing fee), we should
