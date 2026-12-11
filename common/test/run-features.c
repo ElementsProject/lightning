@@ -298,6 +298,32 @@ static void test_featurebits_unset(void)
 	assert(tal_bytelen(bits) == 0);
 }
 
+static void test_feature_check_depends(void)
+{
+	u8 *bits;
+	size_t depender, missing;
+
+	/* OPT_ZEROCONF requires OPT_SCID_ALIAS */
+	bits = tal_arr(tmpctx, u8, 0);
+	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_ZEROCONF));
+	assert(!feature_check_depends(bits, &depender, &missing));
+	assert(depender == OPT_ZEROCONF);
+	assert(missing == OPT_SCID_ALIAS);
+
+	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_SCID_ALIAS));
+	assert(feature_check_depends(bits, &depender, &missing));
+
+	/* OPT_SIMPLE_CLOSE requires OPT_SHUTDOWN_ANYSEGWIT */
+	bits = tal_arr(tmpctx, u8, 0);
+	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_SIMPLE_CLOSE));
+	assert(!feature_check_depends(bits, &depender, &missing));
+	assert(depender == OPT_SIMPLE_CLOSE);
+	assert(missing == OPT_SHUTDOWN_ANYSEGWIT);
+
+	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_SHUTDOWN_ANYSEGWIT));
+	assert(feature_check_depends(bits, &depender, &missing));
+}
+
 int main(int argc, char *argv[])
 {
 	u8 *bits;
@@ -385,6 +411,7 @@ int main(int argc, char *argv[])
 	test_feature_set_or();
 	test_feature_trim();
 	test_feature_set_sub();
+	test_feature_check_depends();
 
 	common_shutdown();
 	return 0;
