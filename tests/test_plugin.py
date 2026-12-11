@@ -6603,7 +6603,6 @@ def test_peer_storage_refresh_three_peers(node_factory, bitcoind):
     assert all(after)
 
 
-@pytest.mark.xfail(strict=True)
 def test_peer_storage_retrieval_and_limit(node_factory):
     """peer_storage_retrieval must be sent even without option_provide_storage,
     and outgoing peer_storage must enforce the 65531-byte BOLT #1 cap."""
