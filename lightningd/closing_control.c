@@ -4,6 +4,7 @@
 #include <channeld/channeld_wiregen.h>
 #include <closingd/closingd_wiregen.h>
 #include <common/closing_fee.h>
+#include <common/initial_commit_tx.h>
 #include <common/json_command.h>
 #include <common/shutdown_scriptpubkey.h>
 #include <common/timeout.h>
@@ -218,6 +219,27 @@ static u32 calc_max_close_feerate(struct lightningd *ld,
 	return max_feerate;
 }
 
+static struct amount_sat
+calc_max_close_fee_fallback(const struct channel *channel)
+{
+	u32 final_commit_feerate;
+	bool option_anchor_outputs, option_anchors_zero_fee_htlc_tx;
+
+	if (channel->opener != LOCAL || channel->closing_feerate_range)
+		return AMOUNT_SAT(0);
+
+	final_commit_feerate = get_feerate(channel->fee_states,
+					   channel->opener, LOCAL);
+	option_anchor_outputs =
+		channel_has(channel, OPT_ANCHOR_OUTPUTS_DEPRECATED);
+	option_anchors_zero_fee_htlc_tx =
+		channel_has(channel, OPT_ANCHORS_ZERO_FEE_HTLC_TX);
+
+	return commit_tx_base_fee(final_commit_feerate, 0,
+				  option_anchor_outputs,
+				  option_anchors_zero_fee_htlc_tx);
+}
+
 /* The fee closingd negotiated is what it took off our output (we only
  * bound the fee when we are the opener, and the opener pays it).  The
  * transaction itself pays more than that whenever the outputs' msat
@@ -306,6 +328,12 @@ static bool closing_fee_is_acceptable(struct lightningd *ld,
 			return false;
 		}
 		max_fee = amount_tx_fee(max_feerate, weight);
+		if (channel->closing_fee_escalated) {
+			struct amount_sat fallback =
+				calc_max_close_fee_fallback(channel);
+			if (amount_sat_greater(fallback, max_fee))
+				max_fee = fallback;
+		}
 		if (!negotiated_close_fee(channel, tx, &negotiated))
 			negotiated = fee;
 		if (channel->opener == LOCAL
@@ -428,6 +456,23 @@ static void peer_closing_notify(struct channel *channel, const u8 *msg)
 	}
 }
 
+static void peer_closing_escalate_fee(struct channel *channel, const u8 *msg)
+{
+	if (!fromwire_closingd_escalate_fee(msg)) {
+		channel_internal_error(channel, "Bad closing_escalate_fee %s",
+				       tal_hex(msg, msg));
+		return;
+	}
+
+	if (channel->opener != LOCAL || channel->closing_feerate_range)
+		return;
+
+	channel->closing_fee_escalated = true;
+	log_info(channel->log,
+		 "Escalating maximum closing fee up to commitment tx fee %s",
+		 fmt_amount_sat(tmpctx, calc_max_close_fee_fallback(channel)));
+}
+
 static unsigned closing_msg(struct subd *sd, const u8 *msg, const int *fds UNUSED)
 {
 	enum closingd_wire t = fromwire_peektype(msg);
@@ -443,6 +488,10 @@ static unsigned closing_msg(struct subd *sd, const u8 *msg, const int *fds UNUSE
 
 	case WIRE_CLOSINGD_NOTIFICATION:
 		peer_closing_notify(sd->channel, msg);
+		break;
+
+	case WIRE_CLOSINGD_ESCALATE_FEE:
+		peer_closing_escalate_fee(sd->channel, msg);
 		break;
 
 	/* We send these, not receive them */
@@ -596,7 +645,9 @@ void peer_start_closingd(struct channel *channel, struct peer_fd *peer_fd)
 				       /* Always use quickclose with anchors */
 				       || option_anchor_outputs
 				       || option_anchors_zero_fee_htlc_tx,
-				       channel->shutdown_wrong_funding);
+				       channel->shutdown_wrong_funding,
+				       calc_max_close_fee_fallback(channel),
+				       channel->closing_fee_escalated);
 
 	/* We don't expect a response: it will give us feedback on
 	 * signatures sent and received, then closing_complete. */
@@ -909,6 +960,7 @@ static struct command_result *json_close(struct command *cmd,
 
 	/* Works fine if feerate_range is NULL */
 	channel->closing_feerate_range = tal_steal(channel, feerate_range);
+	channel->closing_fee_escalated = false;
 
 	/* Normal case.
 	 * We allow states shutting down and sigexchange; a previous

@@ -397,6 +397,7 @@ struct channel *new_unsaved_channel(struct peer *peer,
 		= CLOSING_FEE_NEGOTIATION_STEP_UNIT_PERCENTAGE;
 	channel->shutdown_wrong_funding = NULL;
 	channel->closing_feerate_range = NULL;
+	channel->closing_fee_escalated = false;
 	channel->alias[REMOTE] = NULL;
 	channel->alias[LOCAL] = tal(channel, struct short_channel_id);
 	*channel->alias[LOCAL] = random_scid();
@@ -670,6 +671,7 @@ struct channel *new_channel(struct peer *peer, u64 dbid,
 	channel->shutdown_wrong_funding
 		= tal_steal(channel, shutdown_wrong_funding);
 	channel->closing_feerate_range = NULL;
+	channel->closing_fee_escalated = false;
 	if (local_shutdown_scriptpubkey) {
 		channel->shutdown_scriptpubkey[LOCAL]
 			= tal_steal(channel, local_shutdown_scriptpubkey);
