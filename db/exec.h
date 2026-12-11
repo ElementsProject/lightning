@@ -29,7 +29,7 @@ void db_set_blobvar(struct db *db, const char *varname, const u8 *val, size_t le
 const u8 *db_get_blobvar(const tal_t *ctx, struct db *db, const char *varname);
 
 /* Get the current data version (entries). */
-u32 db_data_version_get(struct db *db);
+u64 db_data_version_get(struct db *db);
 
 /* Get the current database version (migrations). */
 int db_get_version(struct db *db);

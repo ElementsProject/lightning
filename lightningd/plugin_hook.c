@@ -520,8 +520,9 @@ void plugin_hook_db_sync(struct db *db)
 					    db_hook_response,
 					    dwh_req);
 
+		/* Documented as a u32 which wraps */
 		json_add_num(req->stream, "data_version",
-			     db_data_version_get(db));
+			     (u32)db_data_version_get(db));
 
 		json_array_start(req->stream, "writes");
 		for (size_t j = 0; j < tal_count(changes); j++)
