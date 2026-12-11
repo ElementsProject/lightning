@@ -193,6 +193,9 @@ struct payment {
 
 	/* Maximum number of forward hops we can afford for this payment. */
 	u32 onion_budget;
+
+	/* We want the smallest part to be greater or equal this amount. */
+	struct amount_msat *dustsize;
 };
 
 /* One step in a path. */
@@ -251,7 +254,8 @@ static struct command_result *xpay_core(struct command *cmd,
 					const struct sha256 *local_invreq_id,
 					bool use_shadow,
 					bool as_pay,
-					const struct amount_msat *includefees_msat);
+					const struct amount_msat *includefees_msat,
+					const struct amount_msat *dustsize_msat);
 
 /* Wrapper for pending commands (ignores return) */
 static void was_pending(const struct command_result *res)
@@ -1963,11 +1967,13 @@ static struct command_result *getroutes_done(struct command *aux_cmd,
 	if (!payment->cmd)
 		return command_still_pending(aux_cmd);
 
-	/* Do we have more that needs routing?  If so, re-ask */
+	/* Do we have more that needs routing?  If so, re-ask.  With a
+	 * dustsize the parts in flight can overpay, so total_being_delivered
+	 * can exceed payment_deliver: clamp instead of aborting. */
 	if (!amount_msat_sub(&needs_routing,
 			     payment_deliver(payment),
 			     total_being_delivered(payment)))
-		abort();
+		needs_routing = AMOUNT_MSAT(0);
 
 	was_routing = payment->amount_being_routed;
 	payment->amount_being_routed = AMOUNT_MSAT(0);
@@ -2154,10 +2160,14 @@ static struct command_result *waitblockheight_done(struct command *aux_cmd,
 	/* Kick off however much is outstanding */
 	struct amount_msat needs_routing;
 
+	/* A dustsize overpayment may mean the parts in flight already cover
+	 * the payment, so total_being_delivered can exceed payment->amount:
+	 * clamp instead of aborting. */
 	if (!amount_msat_sub(&needs_routing,
 			     payment->amount,
 			     payment_current_amount(payment)))
-		abort();
+		needs_routing = AMOUNT_MSAT(0);
+
 	return getroutes_for(aux_cmd, payment, needs_routing);
 }
 
@@ -2188,6 +2198,9 @@ static struct command_result *getroutes_for(struct command *aux_cmd,
 	if (amount_msat_is_zero(deliver)) {
 		payment_log(payment, LOG_BROKEN, "getroutes for 0msat!");
 		send_backtrace("getroutes for 0msat!");
+		/* Nothing to route: wait for the parts in flight to resolve. */
+		payment->amount_being_routed = AMOUNT_MSAT(0);
+		return command_still_pending(aux_cmd);
 	}
 
 	/* If we get injectpaymentonion responses, they can wait */
@@ -2277,6 +2290,9 @@ static struct command_result *getroutes_for(struct command *aux_cmd,
 		json_add_u32(req->js, "maxparts", payment->maxparts - count_pending);
 	}
 	json_add_u32(req->js, "maxhops", askrene_onion_budget);
+	if (payment->dustsize)
+		json_add_amount_msat(req->js, "dustsize_msat",
+				     *payment->dustsize);
 
 	return send_payment_req(aux_cmd, payment, req);
 }
@@ -2677,6 +2693,7 @@ struct xpay_params {
 	const char *payer_note;
 	struct json_escape *label;
 	enum payment_type payment_type;
+	struct amount_msat *dustsize_msat;
 };
 
 static struct command_result *
@@ -2735,7 +2752,8 @@ invoice_fetched(struct command *cmd,
 			 params->retryfor, params->partial, params->maxdelay,
 			 params->maxparts,
 			 params->label, NULL, false, false,
-			 params->includefees_msat);
+			 params->includefees_msat,
+			 params->dustsize_msat);
 }
 
 static struct command_result *
@@ -2807,7 +2825,7 @@ static struct command_result *json_xpay_params(struct command *cmd,
 					       const jsmntok_t *params,
 					       bool as_pay)
 {
-	struct amount_msat *msat, *maxfee, *partial;
+	struct amount_msat *msat, *maxfee, *partial, *dustsize;
 	const char *invstring;
 	const char **layers;
 	u32 *maxdelay, *maxparts;
@@ -2831,9 +2849,14 @@ static struct command_result *json_xpay_params(struct command *cmd,
 			 p_opt("label", param_label, &label),
 			 p_opt("localinvreqid", param_sha256, &localinvreqid),
 			 p_opt_def("maxparts", param_u32, &maxparts, 0),
+			 p_opt("dustsize_msat", param_msat, &dustsize),
 			 p_opt_dev("dev_use_shadow", param_bool, &dev_use_shadow, true),
                          NULL))
 		return command_param_failed();
+
+	if (dustsize && amount_msat_is_zero(*dustsize))
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "dustsize_msat must be greater than 0");
 
 	/* Is this a one-shot vibe payment?  Kids these days! */
 	if (!as_pay && bolt12_has_offer_prefix(invstring)) {
@@ -2870,6 +2893,8 @@ static struct command_result *json_xpay_params(struct command *cmd,
                 xparams->includefees_msat = NULL;
 		xparams->authorized_msat = tal_dup(xparams, struct amount_msat,
 						   &authorized);
+		xparams->dustsize_msat =
+		    tal_dup_or_null(xparams, struct amount_msat, dustsize);
 
 		return do_fetchinvoice(cmd, invstring, xparams);
 	}
@@ -2902,6 +2927,8 @@ static struct command_result *json_xpay_params(struct command *cmd,
                 xparams->includefees_msat = NULL;
 		/* Set once bip353_fetched() knows the offer. */
 		xparams->authorized_msat = NULL;
+		xparams->dustsize_msat =
+		    tal_dup_or_null(xparams, struct amount_msat, dustsize);
 
 		req = jsonrpc_request_start(cmd, "fetchbip353",
 					    bip353_fetched,
@@ -2912,7 +2939,7 @@ static struct command_result *json_xpay_params(struct command *cmd,
 
 	return xpay_core(cmd, XPAY_CMD, invstring, msat, maxfee, layers, *retryfor,
 			 partial, *maxdelay, *maxparts, label, localinvreqid,
-			 *dev_use_shadow, as_pay, NULL);
+			 *dev_use_shadow, as_pay, NULL, dustsize);
 }
 
 static void destroy_payment(struct payment *payment)
@@ -2951,6 +2978,7 @@ static struct payment *new_payment(const tal_t *ctx,
 				   const struct sha256 *localinvreqid,
 				   bool as_pay,
 				   bool includefees,
+				   const struct amount_msat *dustsize_msat TAKES,
 				   const char **err)
 {
 	struct xpay *xpay = xpay_of(cmd->plugin);
@@ -3033,6 +3061,9 @@ static struct payment *new_payment(const tal_t *ctx,
 	 * value to keep in mind. */
 	payment->onion_budget = ROUTING_MAX_HOPS;
 
+	payment->dustsize =
+	    tal_dup_or_null(payment, struct amount_msat, dustsize_msat);
+
 	list_add_tail(&xpay->payments, &payment->list);
 	tal_add_destructor(payment, destroy_payment);
 	return payment;
@@ -3066,7 +3097,8 @@ static struct command_result *xpay_core(struct command *cmd,
 					const struct sha256 *localinvreqid,
 					bool use_shadow,
 					bool as_pay,
-					const struct amount_msat *includefees_msat)
+					const struct amount_msat *includefees_msat,
+					const struct amount_msat *dustsize_msat TAKES)
 {
 	struct payment *payment;
 	struct xpay *xpay = xpay_of(cmd->plugin);
@@ -3142,6 +3174,7 @@ static struct command_result *xpay_core(struct command *cmd,
 				      localinvreqid,
 				      as_pay,
 				      false,
+				      dustsize_msat,
 				      &err);
 		if (!payment)
 			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
@@ -3247,6 +3280,7 @@ static struct command_result *xpay_core(struct command *cmd,
 				      localinvreqid,
 				      as_pay,
 				      false,
+				      dustsize_msat,
 				      &err);
 		if (!payment)
 			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
@@ -3401,6 +3435,7 @@ static struct command_result *json_sendamount(struct command *cmd,
 		xparams->payment_type = SENDAMOUNT_CMD;
 		/* xpay_core() insists the invoice match *msat exactly here. */
 		xparams->authorized_msat = NULL;
+		xparams->dustsize_msat = NULL;
 
 		return do_fetchinvoice(cmd, invstring, xparams);
 	}
@@ -3423,6 +3458,7 @@ static struct command_result *json_sendamount(struct command *cmd,
 		xparams->payment_type = SENDAMOUNT_CMD;
 		/* xpay_core() insists the invoice match *msat exactly here. */
 		xparams->authorized_msat = NULL;
+		xparams->dustsize_msat = NULL;
 
 		req = jsonrpc_request_start(cmd, "fetchbip353", bip353_fetched,
 					    forward_error, xparams);
@@ -3433,7 +3469,7 @@ static struct command_result *json_sendamount(struct command *cmd,
 	/* Probably a bolt11, an invoice already. */
 	return xpay_core(cmd, SENDAMOUNT_CMD, invstring, &invoice_msat, maxfee,
 			 layers, *retryfor, NULL, *maxdelay, /* user_maxparts = */ 0,
-			 label, NULL, false, false, send_msat);
+			 label, NULL, false, false, send_msat, NULL);
 }
 
 static struct command_result *getchaininfo_done(struct command *aux_cmd,
@@ -3696,6 +3732,7 @@ static struct command_result *json_xkeysend(struct command *cmd,
 			      NULL,
 			      false,
 			      false,
+			      NULL,
 			      &err);
 	if (!payment)
 		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,

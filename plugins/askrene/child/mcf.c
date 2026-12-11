@@ -314,6 +314,10 @@ struct pay_parameters {
 	/* base unit for computation, ie. accuracy */
 	struct amount_msat accuracy;
 
+	/* Optional user constraint: every payment part must deliver at least
+	 * this much.  NULL when the user didn't ask for a dustsize. */
+	const struct amount_msat *dustsize;
+
 	// channel linearization parameters
 	double cap_fraction[CHANNEL_PARTS],
 	       cost_fraction[CHANNEL_PARTS];
@@ -867,6 +871,12 @@ static struct flow *substract_flow(const tal_t *ctx,
 	}
 	if (!amount_msat_mul(&f->delivers, params->accuracy, delta))
 		abort();
+	/* The granularity of the solver is an implementation detail.  The only
+	 * hard requirement is the user's floor: bump any part that would
+	 * deliver less than dustsize. */
+	if (params->dustsize &&
+	    amount_msat_less(f->delivers, *params->dustsize))
+		f->delivers = *params->dustsize;
 	return f;
 }
 
@@ -1000,7 +1010,7 @@ static struct flow **
 get_flow_singlepath(const tal_t *ctx, const struct pay_parameters *params,
 		    const struct graph *graph, const struct gossmap *gossmap,
 		    const struct node source, const struct node destination,
-		    const u64 pay_amount, const struct arc *prev)
+		    const struct arc *prev)
 {
 	struct flow **flows, *f;
 	flows = tal_arr(ctx, struct flow *, 1);
@@ -1032,6 +1042,12 @@ get_flow_singlepath(const tal_t *ctx, const struct pay_parameters *params,
 		cur_idx = next.idx;
 	}
 	f->delivers = params->amount;
+	/* The solver may round the amount up to `accuracy` units, but that is
+	 * just an implementation detail.  Only enforce the user's floor: a
+	 * single part that would deliver less than the dustsize is bumped. */
+	if (params->dustsize &&
+	    amount_msat_less(f->delivers, *params->dustsize))
+		f->delivers = *params->dustsize;
 	return flows;
 }
 
@@ -1052,6 +1068,7 @@ static struct flow **minflow(const tal_t *ctx,
 			     const struct gossmap_node *source,
 			     const struct gossmap_node *target,
 			     struct amount_msat amount,
+			     struct amount_msat *dustsize,
 			     double flow_fee_adjustment,
 			     double mu,
 			     double delay_dial,
@@ -1070,15 +1087,23 @@ static struct flow **minflow(const tal_t *ctx,
 	params->target = target;
 	params->amount = amount;
 	params->flow_fee_adjustment = flow_fee_adjustment;
-	/* -> We reduce the granularity of the flow by limiting the subdivision
-	 * of the payment amount into 1000 units of flow. That reduces the
-	 * computational burden for algorithms that depend on it, eg. "capacity
-	 * scaling" and "successive shortest path".
-	 * -> Using Ceil operation instead of Floor so that
-	 *      accuracy x 1000 >= amount
-	 * */
-	params->accuracy =
-	    amount_msat_max(AMOUNT_MSAT(1), amount_msat_div_ceil(amount, 1000));
+	params->dustsize = dustsize;
+
+	if (dustsize) {
+		/* set upstream by the user */
+		params->accuracy = *dustsize;
+	} else {
+		/* -> We reduce the granularity of the flow by limiting the
+		 * subdivision of the payment amount into 1000 units of flow.
+		 * That reduces the computational burden for algorithms that
+		 * depend on it, eg. "capacity scaling" and "successive shortest
+		 * path".
+		 * -> Using Ceil operation instead of Floor so that
+		 *      accuracy x 1000 >= amount
+		 * */
+		params->accuracy = amount_msat_max(
+		    AMOUNT_MSAT(1), amount_msat_div_ceil(amount, 1000));
+	}
 
 	// template the channel partition into linear arcs
 	params->cap_fraction[0]=0;
@@ -1291,6 +1316,7 @@ static struct flow **single_path_flow(const tal_t *ctx, const struct route_query
 				      const struct gossmap_node *source,
 				      const struct gossmap_node *target,
 				      struct amount_msat amount,
+				      struct amount_msat *dustsize,
 				      double flow_fee_adjustment UNUSED,
 				      double mu,
 				      double delay_dial,
@@ -1308,9 +1334,13 @@ static struct flow **single_path_flow(const tal_t *ctx, const struct route_query
 	params->source = source;
 	params->target = target;
 	params->amount = amount;
+	params->dustsize = dustsize;
 	/* for the single-path solver the accuracy does not detriment
 	 * performance */
-	params->accuracy = amount;
+	if (dustsize)
+		params->accuracy = *dustsize;
+	else
+		params->accuracy = amount;
 	params->base_fee_penalty = base_fee_penalty_estimate(amount);
 	assert(per_hop_probability > 0 && per_hop_probability <= 1);
 	params->const_success_probability = per_hop_probability;
@@ -1352,14 +1382,11 @@ static struct flow **single_path_flow(const tal_t *ctx, const struct route_query
 			  "%s: could not find a feasible single path", __func__);
 		goto fail;
 	}
-	const u64 pay_amount =
-	    amount_msat_ratio_ceil(params->amount, params->accuracy);
-
 	/* We dissect the flow into payment routes.
 	 * Actual amounts considering fees are computed for every
 	 * channel in the routes. */
 	flow_paths = get_flow_singlepath(ctx, params, graph, rq->gossmap,
-					 src, dst, pay_amount, prev);
+					 src, dst, prev);
 	if (!flow_paths) {
 		child_log(tmpctx, LOG_BROKEN,
 			  "%s: failed to extract flow paths from the single-path "
@@ -1482,8 +1509,11 @@ static const char *
 linear_routes(const tal_t *ctx, struct route_query *rq,
 	      struct timemono deadline,
 	      const struct gossmap_node *srcnode,
-	      const struct gossmap_node *dstnode, struct amount_msat amount,
-	      struct amount_msat maxfee, u32 finalcltv, u32 maxdelay,
+	      const struct gossmap_node *dstnode,
+	      struct amount_msat amount,
+	      struct amount_msat maxfee,
+	      struct amount_msat *dustsize,
+	      u32 finalcltv, u32 maxdelay,
 	      size_t maxparts,
 	      u32 maxhops,
 	      struct flow ***flows, double *probability,
@@ -1492,6 +1522,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 				      const struct gossmap_node *,
 				      const struct gossmap_node *,
 				      struct amount_msat,
+				      struct amount_msat *,
 				      double,
 				      double,
 				      double,
@@ -1614,6 +1645,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 						     srcnode,
 						     dstnode,
 						     amount_to_deliver,
+						     dustsize,
 						     flow_fee_adjustment,
 						     mu,
 						     delay_dial,
@@ -1626,6 +1658,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 					   srcnode,
 					   dstnode,
 					   amount_to_deliver,
+					   dustsize,
 					   flow_fee_adjustment,
 					   mu,
 					   delay_dial,
@@ -1652,7 +1685,8 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 		}
 
 		error_message =
-			refine_flows(ctx, rq, amount_to_deliver, &new_flows);
+			refine_flows(ctx, rq, amount_to_deliver, dustsize,
+				     &new_flows);
 		if (error_message) {
 			*ecode = PAY_ROUTE_NOT_FOUND;
 			goto fail;
@@ -1668,9 +1702,12 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			continue;
 		}
 
-		/* We might want to overpay sometimes, eg. shadow routing, but
-		 * right now if all_deliver > amount_to_deliver means a bug. */
-		assert(amount_msat_greater_eq(amount_to_deliver, all_deliver));
+		/* Without an explicit dustsize we must deliver exactly the
+		 * requested amount: any excess is a bug.  With a dustsize the
+		 * solver may round up, which is intentional overpayment. */
+		if (!dustsize)
+			assert(amount_msat_greater_eq(amount_to_deliver,
+						      all_deliver));
 
 		/* no flows should send 0 amount */
 		for (size_t i = 0; i < tal_count(new_flows); i++) {
@@ -1689,8 +1726,11 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 		 * ie. we avoid "consuming" all the feebudget if we still need
 		 * to run MCF again for some remaining amount. */
 		struct amount_msat all_fees = flowset_fee(new_flows);
-		const double deliver_fraction =
+		double deliver_fraction =
 		    amount_msat_ratio(all_deliver, amount_to_deliver);
+		/* Overpayment must not buy us a bigger fee budget. */
+		if (deliver_fraction > 1.0)
+			deliver_fraction = 1.0;
 		struct amount_msat partial_feebudget;
 		if (!amount_msat_scale(&partial_feebudget, feebudget,
 				       deliver_fraction)) {
@@ -1812,8 +1852,24 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			}
 		}
 
-		if (!amount_msat_deduct(&feebudget, all_fees) ||
-		    !amount_msat_deduct(&amount_to_deliver, all_deliver)) {
+		if (!amount_msat_deduct(&feebudget, all_fees)) {
+			error_message =
+			    child_log(ctx, LOG_BROKEN,
+				      "%s: unexpected arithmetic operation "
+				      "failure on amount_msat",
+				      __func__);
+			*ecode = PAY_ROUTE_NOT_FOUND;
+			goto fail;
+		}
+
+		/* With a dustsize the solver rounds the amount up, so the
+		 * flows we just added may already cover (and slightly
+		 * overpay) what is left: in that case we are done. */
+		if (dustsize &&
+		    amount_msat_greater_eq(all_deliver, amount_to_deliver)) {
+			amount_to_deliver = AMOUNT_MSAT(0);
+		} else if (!amount_msat_deduct(&amount_to_deliver,
+					       all_deliver)) {
 			error_message =
 			    child_log(ctx, LOG_BROKEN,
 				      "%s: unexpected arithmetic operation "
@@ -1891,6 +1947,26 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 				 __func__, num_flows, maxparts);
 	}
 
+	/* The dustsize guarantees that every payment part delivers at least
+	 * that much: "don't trust, verify". */
+	if (dustsize) {
+		for (size_t i = 0; i < tal_count(*flows); i++) {
+			if (amount_msat_greater_eq((*flows)[i]->delivers,
+						   *dustsize))
+				continue;
+			error_message = child_log(
+			    rq, LOG_BROKEN,
+			    "%s: flow %zu delivers %s, below the "
+			    "dustsize %s",
+			    __func__, i,
+			    fmt_amount_msat(tmpctx, (*flows)[i]->delivers),
+			    fmt_amount_msat(tmpctx, *dustsize));
+			*flows = tal_free(*flows);
+			*ecode = PAY_ROUTE_NOT_FOUND;
+			return error_message;
+		}
+	}
+
 	return NULL;
 fail:
 	/* cleanup */
@@ -1904,7 +1980,9 @@ const char *default_routes(const tal_t *ctx, struct route_query *rq,
 			   struct timemono deadline,
 			   const struct gossmap_node *srcnode,
 			   const struct gossmap_node *dstnode,
-			   struct amount_msat amount, struct amount_msat maxfee,
+			   struct amount_msat amount,
+			   struct amount_msat maxfee,
+			   struct amount_msat *dustsize,
 			   u32 finalcltv,
 			   u32 maxdelay,
 			   size_t maxparts,
@@ -1914,7 +1992,7 @@ const char *default_routes(const tal_t *ctx, struct route_query *rq,
 			   enum jsonrpc_errcode *ecode)
 {
 	return linear_routes(ctx, rq, deadline, srcnode, dstnode, amount,
-			     maxfee, finalcltv, maxdelay, maxparts, maxhops,
+			     maxfee, dustsize, finalcltv, maxdelay, maxparts, maxhops,
 			     flows, probability, ecode, minflow);
 }
 
@@ -1923,7 +2001,9 @@ const char *single_path_routes(const tal_t *ctx, struct route_query *rq,
 			       const struct gossmap_node *srcnode,
 			       const struct gossmap_node *dstnode,
 			       struct amount_msat amount,
-			       struct amount_msat maxfee, u32 finalcltv,
+			       struct amount_msat maxfee,
+			       struct amount_msat *dustsize,
+			       u32 finalcltv,
 			       u32 maxdelay,
 			       u32 maxhops,
 			       struct flow ***flows,
@@ -1931,6 +2011,6 @@ const char *single_path_routes(const tal_t *ctx, struct route_query *rq,
 			       enum jsonrpc_errcode *ecode)
 {
 	return linear_routes(ctx, rq, deadline, srcnode, dstnode, amount,
-			     maxfee, finalcltv, maxdelay, 1, maxhops, flows,
+			     maxfee, dustsize, finalcltv, maxdelay, 1, maxhops, flows,
 			     probability, ecode, single_path_flow);
 }

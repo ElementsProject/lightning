@@ -192,7 +192,9 @@ void run_child(const struct gossmap *gossmap,
 	       struct timemono deadline,
 	       const struct gossmap_node *srcnode,
 	       const struct gossmap_node *dstnode,
-	       struct amount_msat amount, struct amount_msat maxfee,
+	       struct amount_msat amount,
+	       struct amount_msat maxfee,
+	       struct amount_msat *dustsize,
 	       u32 finalcltv,
 	       u32 maxdelay,
 	       size_t maxparts,
@@ -219,11 +221,11 @@ void run_child(const struct gossmap *gossmap,
 			     reserved, capacities);
 	if (single_path) {
 		err = single_path_routes(rq, rq, deadline, srcnode, dstnode,
-					 amount, maxfee, finalcltv,
+					 amount, maxfee, dustsize, finalcltv,
 					 maxdelay, maxhops, &flows, &probability, &ecode);
 	} else {
 		err = default_routes(rq, rq, deadline, srcnode, dstnode,
-				     amount, maxfee, finalcltv, maxdelay,
+				     amount, maxfee, dustsize, finalcltv, maxdelay,
 				     maxparts, maxhops, &flows, &probability, &ecode);
 	}
 	if (err) {

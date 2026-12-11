@@ -23,9 +23,13 @@ bool create_flow_reservations_verify(const struct route_query *rq,
 
 /* Modify flows to meet HTLC min/max requirements.
  * It takes into account the exact value of the fees expected at each hop.
+ * If dustsize is non-NULL, no flow is left delivering less than *dustsize and
+ * any amount that cannot be removed without breaking that floor is overpaid.
  */
 const char *refine_flows(const tal_t *ctx, struct route_query *rq,
-			 struct amount_msat deliver, struct flow ***flows);
+			 struct amount_msat deliver,
+			 const struct amount_msat *dustsize,
+			 struct flow ***flows);
 
 /* Duplicated flows are merged into one. This saves in base fee and HTLC fees.
  */

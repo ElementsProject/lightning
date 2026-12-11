@@ -360,6 +360,7 @@ struct getroutes_info {
 	struct layer *local_layer;
 	u32 maxparts;
 	u32 maxhops;
+	struct amount_msat *dustsize;
 };
 
 static void add_layer(const struct layer ***layers,
@@ -718,6 +719,7 @@ static struct command_result *do_getroutes(struct command *cmd,
 			  info->dev_algo == ALGO_SINGLE_PATH,
 			  deadline, srcnode, dstnode, info->amount,
 			  info->maxfee,
+			  info->dustsize,
 			  info->finalcltv,
 			  info->maxdelay,
 			  info->maxparts,
@@ -909,7 +911,7 @@ static struct command_result *json_getroutes(struct command *cmd,
 	struct getroutes_info *info = tal(cmd, struct getroutes_info);
 	/* param functions require pointers */
 	struct node_id *source, *dest;
-	struct amount_msat *amount, *maxfee;
+	struct amount_msat *amount, *maxfee, *dustsize;
 	u32 *finalcltv, *maxdelay;
 	enum algorithm *dev_algo;
 	u32 *maxparts, *maxhops;
@@ -927,6 +929,7 @@ static struct command_result *json_getroutes(struct command *cmd,
 				   default_maxparts),
 			 p_opt_def("maxhops", param_u32, &maxhops,
 				   default_maxhops),
+			 p_opt("dustsize_msat", param_msat, &dustsize),
 			 p_opt_dev("dev_algorithm", param_algorithm,
 				   &dev_algo, ALGO_DEFAULT),
 			 NULL))
@@ -955,6 +958,10 @@ static struct command_result *json_getroutes(struct command *cmd,
 				    "source and destination must be different");
 	}
 
+	if (dustsize && amount_msat_is_zero(*dustsize))
+		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+				    "dustsize_msat must be non-zero");
+
 	if (command_check_only(cmd))
 		return command_check_done(cmd);
 
@@ -969,6 +976,7 @@ static struct command_result *json_getroutes(struct command *cmd,
 	info->additional_costs = new_htable(info, additional_cost_htable);
 	info->maxparts = *maxparts;
 	info->maxhops = *maxhops;
+	info->dustsize = tal_dup_or_null(info, struct amount_msat, dustsize);
 
 	if (askrene->num_live_requests >= askrene->max_children) {
 		cmd_log(tmpctx, cmd, LOG_INFORM,

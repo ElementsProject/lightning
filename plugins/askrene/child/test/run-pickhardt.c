@@ -94,7 +94,9 @@ const char *reduce_num_flows(const tal_t *ctx UNNEEDED,
 { fprintf(stderr, "reduce_num_flows called!\n"); abort(); }
 /* Generated stub for refine_flows */
 const char *refine_flows(const tal_t *ctx UNNEEDED, struct route_query *rq UNNEEDED,
-			 struct amount_msat deliver UNNEEDED, struct flow ***flows UNNEEDED)
+			 struct amount_msat deliver UNNEEDED,
+			 const struct amount_msat *dustsize UNNEEDED,
+			 struct flow ***flows UNNEEDED)
 { fprintf(stderr, "refine_flows called!\n"); abort(); }
 /* Generated stub for simple_feasibleflow */
 bool simple_feasibleflow(const tal_t *ctx UNNEEDED, const struct graph *graph UNNEEDED,
