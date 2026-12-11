@@ -252,6 +252,7 @@ receive_offer(struct per_peer_state *pps,
 	      enum side opener,
 	      struct amount_sat our_dust_limit,
 	      struct amount_sat min_fee_to_accept,
+	      struct amount_sat max_fee_to_accept,
 	      const struct bitcoin_outpoint *wrong_funding,
 	      struct bitcoin_txid *closing_txid,
 	      struct tlv_closing_signed_tlvs_fee_range **tlv_fees)
@@ -385,8 +386,10 @@ receive_offer(struct per_peer_state *pps,
 		       fmt_amount_sat(tmpctx, received_fee));
 	}
 
-	/* Master sorts out what is best offer, we just tell it any above min */
-	if (amount_sat_greater_eq(received_fee, min_fee_to_accept)) {
+	/* Only report offers within our acceptable bounds; intermediate
+	 * legacy offers outside [min, max] are still negotiated. */
+	if (amount_sat_greater_eq(received_fee, min_fee_to_accept)
+	    && amount_sat_less_eq(received_fee, max_fee_to_accept)) {
 		status_debug("...offer is reasonable");
 		/* Our own closing_signed for this round has usually gone
 		 * out by now (the opener sends first), so if their fee
@@ -492,36 +495,48 @@ static bool amount_in_range(struct amount_sat amount,
 static struct amount_sat
 adjust_offer(struct per_peer_state *pps, const struct channel_id *channel_id,
 	     const struct feerange *feerange, struct amount_sat remote_offer,
-	     struct amount_sat min_fee_to_accept, u64 fee_negotiation_step,
+	     struct amount_sat min_fee_to_accept,
+	     struct amount_sat max_fee_to_accept, u64 fee_negotiation_step,
 	     u8 fee_negotiation_step_unit)
 {
-	struct amount_sat min_plus_one, range_len, step_sat, result;
+	struct amount_sat min_plus_one, min_cand, max_cand, range_len, step_sat,
+		result;
 	struct amount_msat step_msat;
 
-	/* Within 1 satoshi?  Agree. */
+	/* Within 1 satoshi?  Agree if their offer is within our bounds. */
 	if (!amount_sat_add(&min_plus_one, feerange->min, AMOUNT_SAT(1)))
 		peer_failed_warn(pps, channel_id,
 				 "Fee offer %s min too large",
 				 fmt_amount_sat(tmpctx, feerange->min));
 
-	if (amount_sat_greater_eq(min_plus_one, feerange->max))
+	if (amount_sat_greater_eq(min_plus_one, feerange->max)
+	    && amount_sat_greater_eq(remote_offer, min_fee_to_accept)
+	    && amount_sat_less_eq(remote_offer, max_fee_to_accept))
 		return remote_offer;
 
-	/* feerange has already been adjusted so that our new offer is ok to be
-	 * any number in [feerange->min, feerange->max] and after the following
-	 * min_fee_to_accept is in that range. Thus, pick a fee in
-	 * [min_fee_to_accept, feerange->max]. */
-	if (amount_sat_greater(feerange->min, min_fee_to_accept))
-		min_fee_to_accept = feerange->min;
+	/* Restrict to the overlap of [feerange->min, feerange->max] and
+	 * [min_fee_to_accept, max_fee_to_accept]. */
+	min_cand = amount_sat_greater(feerange->min, min_fee_to_accept)
+		? feerange->min : min_fee_to_accept;
+	max_cand = amount_sat_less(feerange->max, max_fee_to_accept)
+		? feerange->max : max_fee_to_accept;
 
-	/* Max is below our minimum acceptable? */
-	if (!amount_sat_sub(&range_len, feerange->max, min_fee_to_accept))
+	if (!amount_sat_sub(&range_len, max_cand, min_cand)) {
+		if (amount_sat_less(feerange->max, min_fee_to_accept))
+			peer_failed_warn(pps, channel_id,
+					 "Feerange %s-%s"
+					 " below minimum acceptable %s",
+					 fmt_amount_sat(tmpctx, feerange->min),
+					 fmt_amount_sat(tmpctx, feerange->max),
+					 fmt_amount_sat(tmpctx,
+							min_fee_to_accept));
 		peer_failed_warn(pps, channel_id,
 				 "Feerange %s-%s"
-				 " below minimum acceptable %s",
+				 " above maximum acceptable %s",
 				 fmt_amount_sat(tmpctx, feerange->min),
 				 fmt_amount_sat(tmpctx, feerange->max),
-				 fmt_amount_sat(tmpctx, min_fee_to_accept));
+				 fmt_amount_sat(tmpctx, max_fee_to_accept));
+	}
 
 	if (fee_negotiation_step_unit ==
 	    CLOSING_FEE_NEGOTIATION_STEP_UNIT_SATOSHI) {
@@ -544,19 +559,19 @@ adjust_offer(struct per_peer_state *pps, const struct channel_id *channel_id,
 	step_sat = amount_msat_to_sat_round_down(step_msat);
 
 	if (feerange->higher_side == LOCAL) {
-		if (!amount_sat_sub(&result, feerange->max, step_sat))
-			/* step_sat > feerange->max, unlikely */
-			return min_fee_to_accept;
+		if (!amount_sat_sub(&result, max_cand, step_sat))
+			/* step_sat > max_cand, unlikely */
+			return min_cand;
 
-		if (amount_sat_less_eq(result, min_fee_to_accept))
-			return min_fee_to_accept;
+		if (amount_sat_less_eq(result, min_cand))
+			return min_cand;
 	} else {
-		if (!amount_sat_add(&result, min_fee_to_accept, step_sat))
+		if (!amount_sat_add(&result, min_cand, step_sat))
 			/* overflow, unlikely */
-			return feerange->max;
+			return max_cand;
 
-		if (amount_sat_greater_eq(result, feerange->max))
-			return feerange->max;
+		if (amount_sat_greater_eq(result, max_cand))
+			return max_cand;
 	}
 
 	return result;
@@ -809,6 +824,7 @@ static void do_quickclose(struct amount_sat offer[NUM_SIDES],
 						out, opener,
 						our_dust_limit,
 						our_feerange->min_fee_satoshis,
+						our_feerange->max_fee_satoshis,
 						wrong_funding,
 						closing_txid,
 						NULL);
@@ -996,6 +1012,7 @@ int main(int argc, char *argv[])
 						out, opener,
 						our_dust_limit,
 						min_fee_to_accept,
+						max_fee_to_accept,
 						wrong_funding,
 						&closing_txid,
 						their_feerange);
@@ -1036,6 +1053,7 @@ int main(int argc, char *argv[])
 						    &channel_id,
 						    &feerange, offer[REMOTE],
 						    min_fee_to_accept,
+						    max_fee_to_accept,
 						    fee_negotiation_step,
 						    fee_negotiation_step_unit);
 			send_offer(pps, chainparams, &channel_id,
@@ -1066,6 +1084,7 @@ int main(int argc, char *argv[])
 						out, opener,
 						our_dust_limit,
 						min_fee_to_accept,
+						max_fee_to_accept,
 						wrong_funding,
 						&closing_txid,
 						their_feerange);
