@@ -162,6 +162,8 @@ static const struct dependency feature_deps[] = {
 	 * `basic_mpp`         | ...          | ...      | `payment_secret` |
 	 */
 	{ OPT_BASIC_MPP, OPT_PAYMENT_SECRET },
+	{ OPT_ZEROCONF, OPT_SCID_ALIAS },
+	{ OPT_SIMPLE_CLOSE, OPT_SHUTDOWN_ANYSEGWIT },
 };
 
 static void trim_features(u8 **features)
