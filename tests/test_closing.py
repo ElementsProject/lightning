@@ -5524,14 +5524,14 @@ def test_closing_legacy_high_initial_peer_offer(node_factory, bitcoind):
                                                'dev-force-features': "-23"}])
 
     # Non-default fee_negotiation_step disables fee_range TLV on l2.
-    res = l2.rpc.close(l1.info['id'], fee_negotiation_step='30%', unilateraltimeout=10)
+    res = l2.rpc.close(l1.info['id'], fee_negotiation_step='30%',
+                       unilateraltimeout=TIMEOUT)
     assert res['type'] == 'mutual'
     bitcoind.generate_block(1, wait_for_mempool=1)
     l1.daemon.wait_for_log(' to ONCHAIN')
     l2.daemon.wait_for_log(' to ONCHAIN')
 
 
-@pytest.mark.xfail(strict=True, reason="opener force-closes instead of widening max fee up to commit fee")
 @unittest.skipIf(TEST_NETWORK == 'liquid-regtest', "Different anchor/closing fees")
 def test_closing_escalates_up_to_commit_fee(node_factory, bitcoind):
     """When closing without an explicit feerange and the peer's minimum fee
@@ -5549,11 +5549,64 @@ def test_closing_escalates_up_to_commit_fee(node_factory, bitcoind):
                                                'allow_warning': True}])
     l1.pay(l2, 100000000)
 
-    res = l1.rpc.close(l2.info['id'], unilateraltimeout=15)
+    res = l1.rpc.close(l2.info['id'], unilateraltimeout=TIMEOUT)
     assert res['type'] == 'mutual'
+    l1.daemon.wait_for_log(r'Escalating maximum closing fee up to commitment tx fee [0-9]+sat')
     bitcoind.generate_block(1, wait_for_mempool=1)
     l1.daemon.wait_for_log(' to ONCHAIN')
     l2.daemon.wait_for_log(' to ONCHAIN')
 
 
+@unittest.skipIf(TEST_NETWORK == 'liquid-regtest', "Different anchor/closing fees")
+def test_closing_explicit_feerange_does_not_escalate(node_factory, bitcoind):
+    """An explicit feerange passed to close must still be strictly respected
+    and never widened to the commitment tx fee."""
+    l1, l2 = node_factory.line_graph(2, opts=[{'feerates': (253, 253, 253, 253),
+                                               'may_reconnect': True},
+                                              {'feerates': (800, 800, 800, 800),
+                                               'may_reconnect': True,
+                                               'allow_warning': True}])
+    l1.pay(l2, 100000000)
 
+    res = l1.rpc.close(l2.info['id'], feerange=['253perkw', '253perkw'],
+                       unilateraltimeout=5)
+    assert res['type'] == 'unilateral'
+    assert not l1.daemon.is_in_log('Escalating maximum closing fee')
+
+
+@unittest.skipIf(TEST_NETWORK == 'liquid-regtest', "Different closing fees")
+def test_closing_legacy_escalates_up_to_commit_fee(node_factory, bitcoind, executor):
+    """In legacy negotiation without an explicit feerange, if the peer refuses
+    to drop below our initial max fee but is still below the commitment tx fee,
+    we widen max fee up to the commitment tx fee and complete a mutual close."""
+    # Open at 4000 perkw (commit tx fee ~2899 sat); freeze commit tx by
+    # entering CLOSINGD_SIGEXCHANGE, then drop l1's feerates to 1000 perkw
+    # (initial mutual close max ~771 sat) while l2 requires at least 2000 perkw
+    # (~1542 sat), above 771 sat but below 2899 sat.
+    l1, l2 = node_factory.line_graph(2, opts=[{'feerates': (4000, 4000, 4000, 4000),
+                                               'dev-force-features': "-23",
+                                               'disconnect': ['-WIRE_CLOSING_SIGNED'],
+                                               'dev-no-reconnect': None,
+                                               'may_reconnect': True},
+                                              {'feerates': (4000, 4000, 4000, 4000),
+                                               'dev-force-features': "-23",
+                                               'dev-no-reconnect': None,
+                                               'may_reconnect': True}])
+    l1.pay(l2, 100000000)
+
+    # Non-default fee_negotiation_step disables fee_range TLV on l2.
+    fut = executor.submit(l2.rpc.close, l1.info['id'], fee_negotiation_step='30%',
+                          unilateraltimeout=TIMEOUT)
+    l1.daemon.wait_for_log('dev_disconnect')
+
+    l1.set_feerates((1000, 1000, 1000, 1000), False)
+    l1.disconnect = None
+    l1.restart()
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+
+    res = fut.result(TIMEOUT)
+    assert res['type'] == 'mutual'
+    l1.daemon.wait_for_log(r'Escalating maximum closing fee up to commitment tx fee [0-9]+sat')
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    l1.daemon.wait_for_log(' to ONCHAIN')
+    l2.daemon.wait_for_log(' to ONCHAIN')

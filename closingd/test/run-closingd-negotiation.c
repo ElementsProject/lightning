@@ -8,6 +8,7 @@ int closingd_main(int argc, char *argv[]);
 #define status_failed test_status_failed
 #define peer_billboard test_peer_billboard
 #define peer_failed_warn test_peer_failed_warn
+#define peer_failed_connection_lost test_peer_failed_connection_lost
 #define peer_read test_peer_read
 #define peer_write test_peer_write
 #define wire_sync_read test_wire_sync_read
@@ -26,11 +27,13 @@ enum initial_offer { WIDE, ADJACENT, EQUAL, INITIAL_ZERO };
 static enum side funder;
 static enum reply reply;
 static enum initial_offer initial_offer;
-static bool expect_warning, high_remote, use_quickclose;
+static bool expect_warning, expect_conn_lost, high_remote, use_quickclose;
+static bool peer_sends_warning, test_fee_escalated;
 static const char *expected_warning_substr;
 static u32 test_max_feerate = 200000;
-static struct amount_sat test_max_fee;
-static size_t received, sent, completed;
+static struct amount_sat test_max_fee, test_max_fee_fallback;
+static size_t received, sent, completed, escalated;
+static struct per_peer_state *last_pps;
 static struct channel_id cid;
 static struct bitcoin_outpoint funding;
 static struct privkey privkey[NUM_SIDES];
@@ -102,6 +105,16 @@ void test_peer_failed_warn(struct per_peer_state *pps,
 	exit(0);
 }
 
+void test_peer_failed_connection_lost(void)
+{
+	assert(expect_conn_lost);
+	assert(escalated == 1);
+	assert(completed == 0);
+	tal_free(tal_parent(last_pps));
+	cleanup();
+	exit(0);
+}
+
 u8 *towire_hsmd_sign_mutual_close_tx(const tal_t *ctx,
 				    const struct bitcoin_tx *tx,
 				    const struct pubkey *remote_funding_key UNUSED)
@@ -145,6 +158,9 @@ bool test_wire_sync_write(int fd, const void *msg TAKES)
 		case WIRE_CLOSINGD_COMPLETE:
 			completed++;
 			goto handled;
+		case WIRE_CLOSINGD_ESCALATE_FEE:
+			escalated++;
+			goto handled;
 		case WIRE_CLOSINGD_NOTIFICATION:
 			goto handled;
 		case WIRE_CLOSINGD_INIT:
@@ -168,7 +184,8 @@ void test_peer_write(struct per_peer_state *pps UNUSED, const void *msg TAKES)
 	assert(fromwire_closing_signed(tmpctx, msg, &channel_id, &last_local,
 				      &sig, &tlvs));
 	assert((tlvs && tlvs->fee_range) == use_quickclose);
-	assert(amount_sat_less_eq(last_local, test_max_fee));
+	assert(amount_sat_less_eq(last_local,
+				  escalated ? test_max_fee_fallback : test_max_fee));
 	sent++;
 	tal_free_if_taken(msg);
 }
@@ -187,6 +204,10 @@ u8 *test_peer_read(const tal_t *ctx, struct per_peer_state *pps)
 	struct amount_sat fee;
 	struct bitcoin_signature sig;
 	struct bitcoin_tx *tx;
+
+	last_pps = pps;
+	if (peer_sends_warning)
+		return towire_warningfmt(ctx, &cid, "Unable to agree on a feerate");
 
 	assert(received < 3);
 	if (received == 0)
@@ -234,7 +255,8 @@ static void run_case(void)
 	calc_fee_bounds(closing_tx_weight_estimate(scripts, wscript, outputs,
 						 AMOUNT_SAT(1000000), AMOUNT_SAT(546),
 						 NULL, NULL),
-			1000, 3750, test_max_feerate, AMOUNT_SAT(1000000), funder,
+			1000, 3750, test_max_feerate, test_max_fee_fallback,
+			test_fee_escalated, AMOUNT_SAT(1000000), funder,
 			&min, &initial, &max);
 	test_max_fee = max;
 	first_remote = high_remote ? AMOUNT_SAT(50000) : AMOUNT_SAT(1000);
@@ -248,9 +270,11 @@ static void run_case(void)
 				      AMOUNT_SAT(1000000), &pubkey[LOCAL], &pubkey[REMOTE],
 				      funder, outputs[LOCAL], outputs[REMOTE], AMOUNT_SAT(546),
 				      1000, 3750, test_max_feerate, NULL, NULL, scripts[LOCAL], scripts[REMOTE],
-				      50, CLOSING_FEE_NEGOTIATION_STEP_UNIT_PERCENTAGE, use_quickclose, NULL);
+				      50, CLOSING_FEE_NEGOTIATION_STEP_UNIT_PERCENTAGE, use_quickclose, NULL,
+				      test_max_fee_fallback, test_fee_escalated);
 	assert(closingd_main(1, argv) == 0);
 	assert(!expect_warning);
+	assert(!expect_conn_lost);
 	assert(completed == 1);
 	assert(received >= 1 && sent >= 1);
 	if (funder == REMOTE && amount_sat_greater_eq(first_remote, initial)) {
@@ -335,6 +359,24 @@ int main(int argc UNUSED, char *argv[])
 	test_max_feerate = 3750;
 	expect_warning = true;
 	expected_warning_substr = "above maximum acceptable";
+	check_case();
+
+	/* With a higher fallback (commitment tx fee), receiving a peer warning
+	 * notifies master to escalate and drops the connection to reconnect. */
+	peer_sends_warning = true;
+	test_max_fee_fallback = AMOUNT_SAT(100000);
+	expect_warning = false;
+	expect_conn_lost = true;
+	check_case();
+
+	/* In legacy mode, hitting max_fee with a higher fallback escalates
+	 * in-place and converges instead of aborting. */
+	peer_sends_warning = false;
+	expect_conn_lost = false;
+	initial_offer = WIDE;
+	test_max_feerate = 3750;
+	test_max_fee_fallback = AMOUNT_SAT(100000);
+	reply = AGREE;
 	check_case();
 
 	cleanup();

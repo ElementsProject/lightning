@@ -2542,22 +2542,23 @@ def test_fee_limits(node_factory, bitcoind):
     # L1 asks for stupid low fee (will actually hit the floor of 253)
     l1.stop()
     l1.set_feerates((15, 15, 15, 15), False)
-    # We need to increase l2's floor, so it rejects l1.
-    l2.set_feerates((15000, 11000, 7500, 3750, 2000))
+    # We need to increase l2's floor, so it rejects l1 (and stays above l1's
+    # 1410sat anchor commit fee even after mutual-close fee escalation).
+    l2.set_feerates((15000, 11000, 7500, 3750, 3000))
     l1.start()
 
     if 'anchors/even' in only_one(l1.rpc.listpeerchannels()['channels'])['channel_type']['names']:
         fee = 1255
     else:
         fee = 258
-    l1.daemon.wait_for_log(f'Received WARNING .*: update_fee {fee} outside range 2000-75000')
+    l1.daemon.wait_for_log(f'Received WARNING .*: update_fee {fee} outside range 3000-75000')
     # They hang up on *us*
     l1.daemon.wait_for_log('Peer transient failure in CHANNELD_NORMAL: channeld: Owning subdaemon channeld died')
 
     # Disconnects, but does not error.  Make sure it's noted in their status though.
     # FIXME: does not happen for l1!
     # assert 'update_fee 253 outside range 1875-75000' in only_one(l1.rpc.listpeerchannels(l2.info['id'])['channels'])['status'][0]
-    assert f'update_fee {fee} outside range 2000-75000' in only_one(l2.rpc.listpeerchannels(l1.info['id'])['channels'])['status'][0]
+    assert f'update_fee {fee} outside range 3000-75000' in only_one(l2.rpc.listpeerchannels(l1.info['id'])['channels'])['status'][0]
 
     assert only_one(l2.rpc.listpeerchannels()['channels'])['feerate']['perkw'] != fee
     # Make l2 accept those fees, and it should recover.

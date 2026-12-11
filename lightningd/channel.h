@@ -287,6 +287,9 @@ struct channel {
 	/* optional feerate min/max for mutual close */
 	u32 *closing_feerate_range;
 
+	/* Have we widened default max closing fee up to commit tx fee? */
+	bool closing_fee_escalated;
+
 	/* Reestablishment stuff: last sent commit and revocation details. */
 	bool last_was_revoke;
 	struct changed_htlc *last_sent_commit;

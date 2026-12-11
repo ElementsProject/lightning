@@ -10,10 +10,10 @@
 #include <common/peer_failed.h>
 #include <common/peer_io.h>
 #include <common/per_peer_state.h>
-#include <common/read_peer_msg.h>
 #include <common/status.h>
 #include <common/subdaemon.h>
 #include <common/utils.h>
+#include <common/wire_error.h>
 #include <errno.h>
 #include <hsmd/hsmd_wiregen.h>
 #include <inttypes.h>
@@ -113,17 +113,60 @@ static struct bitcoin_tx *close_tx(const tal_t *ctx,
 	return tx;
 }
 
+static bool
+try_escalate_max_fee(struct amount_sat *max_fee_to_accept,
+		     struct amount_sat max_fee_fallback,
+		     struct tlv_closing_signed_tlvs_fee_range *our_feerange,
+		     bool *fee_escalated)
+{
+	if (*fee_escalated
+	    || !amount_sat_greater(max_fee_fallback, *max_fee_to_accept))
+		return false;
+
+	*fee_escalated = true;
+	*max_fee_to_accept = max_fee_fallback;
+	if (our_feerange)
+		our_feerange->max_fee_satoshis = max_fee_fallback;
+
+	notify(LOG_INFORM,
+	       "Widening maximum closing fee to commitment tx fee %s",
+	       fmt_amount_sat(tmpctx, max_fee_fallback));
+	if (!wire_sync_write(REQ_FD, take(towire_closingd_escalate_fee(NULL))))
+		status_failed(STATUS_FAIL_MASTER_IO,
+			      "Writing escalate_fee to master: %s",
+			      strerror(errno));
+	return true;
+}
+
 /* Handle random messages we might get, returning the first non-handled one. */
 static u8 *closing_read_peer_msg(const tal_t *ctx,
-				 struct per_peer_state *pps)
+				 struct per_peer_state *pps,
+				 struct amount_sat max_fee_to_accept,
+				 struct amount_sat max_fee_fallback,
+				 bool fee_escalated)
 {
 	for (;;) {
 		u8 *msg;
+		const char *err;
 
 		clean_tmpctx();
 		msg = peer_read(ctx, pps);
-		if (!handle_peer_error_or_warning(pps, msg))
-			return msg;
+		err = is_peer_error(tmpctx, msg);
+		if (err)
+			peer_failed_received_errmsg(pps, true, err);
+
+		err = is_peer_warning(tmpctx, msg);
+		if (err) {
+			tal_free(msg);
+			status_info("Received %s", err);
+			if (try_escalate_max_fee(&max_fee_to_accept,
+						 max_fee_fallback,
+						 NULL, &fee_escalated))
+				peer_failed_connection_lost();
+			continue;
+		}
+
+		return msg;
 	}
 }
 
@@ -253,6 +296,8 @@ receive_offer(struct per_peer_state *pps,
 	      struct amount_sat our_dust_limit,
 	      struct amount_sat min_fee_to_accept,
 	      struct amount_sat max_fee_to_accept,
+	      struct amount_sat max_fee_fallback,
+	      bool fee_escalated,
 	      const struct bitcoin_outpoint *wrong_funding,
 	      struct bitcoin_txid *closing_txid,
 	      struct tlv_closing_signed_tlvs_fee_range **tlv_fees)
@@ -266,7 +311,8 @@ receive_offer(struct per_peer_state *pps,
 
 	/* Wait for them to say something interesting */
 	do {
-		msg = closing_read_peer_msg(tmpctx, pps);
+		msg = closing_read_peer_msg(tmpctx, pps, max_fee_to_accept,
+					    max_fee_fallback, fee_escalated);
 
 		/* BOLT #2:
 		 *
@@ -496,7 +542,10 @@ static struct amount_sat
 adjust_offer(struct per_peer_state *pps, const struct channel_id *channel_id,
 	     const struct feerange *feerange, struct amount_sat remote_offer,
 	     struct amount_sat min_fee_to_accept,
-	     struct amount_sat max_fee_to_accept, u64 fee_negotiation_step,
+	     struct amount_sat *max_fee_to_accept,
+	     struct amount_sat max_fee_fallback,
+	     struct tlv_closing_signed_tlvs_fee_range *our_feerange,
+	     bool *fee_escalated, u64 fee_negotiation_step,
 	     u8 fee_negotiation_step_unit)
 {
 	struct amount_sat min_plus_one, min_cand, max_cand, range_len, step_sat,
@@ -511,31 +560,42 @@ adjust_offer(struct per_peer_state *pps, const struct channel_id *channel_id,
 
 	if (amount_sat_greater_eq(min_plus_one, feerange->max)
 	    && amount_sat_greater_eq(remote_offer, min_fee_to_accept)
-	    && amount_sat_less_eq(remote_offer, max_fee_to_accept))
+	    && amount_sat_less_eq(remote_offer, *max_fee_to_accept))
 		return remote_offer;
 
 	/* Restrict to the overlap of [feerange->min, feerange->max] and
-	 * [min_fee_to_accept, max_fee_to_accept]. */
+	 * [min_fee_to_accept, *max_fee_to_accept]. */
 	min_cand = amount_sat_greater(feerange->min, min_fee_to_accept)
 		? feerange->min : min_fee_to_accept;
-	max_cand = amount_sat_less(feerange->max, max_fee_to_accept)
-		? feerange->max : max_fee_to_accept;
+	max_cand = amount_sat_less(feerange->max, *max_fee_to_accept)
+		? feerange->max : *max_fee_to_accept;
 
 	if (!amount_sat_sub(&range_len, max_cand, min_cand)) {
-		if (amount_sat_less(feerange->max, min_fee_to_accept))
-			peer_failed_warn(pps, channel_id,
-					 "Feerange %s-%s"
-					 " below minimum acceptable %s",
-					 fmt_amount_sat(tmpctx, feerange->min),
-					 fmt_amount_sat(tmpctx, feerange->max),
-					 fmt_amount_sat(tmpctx,
-							min_fee_to_accept));
-		peer_failed_warn(pps, channel_id,
-				 "Feerange %s-%s"
-				 " above maximum acceptable %s",
-				 fmt_amount_sat(tmpctx, feerange->min),
-				 fmt_amount_sat(tmpctx, feerange->max),
-				 fmt_amount_sat(tmpctx, max_fee_to_accept));
+		if (!amount_sat_less(feerange->max, min_fee_to_accept)
+		    && try_escalate_max_fee(max_fee_to_accept, max_fee_fallback,
+					    our_feerange, fee_escalated)) {
+			max_cand = amount_sat_less(feerange->max,
+						   *max_fee_to_accept)
+				? feerange->max : *max_fee_to_accept;
+		}
+		if (!amount_sat_sub(&range_len, max_cand, min_cand)) {
+			if (amount_sat_less(feerange->max, min_fee_to_accept))
+				peer_failed_warn(
+					pps, channel_id,
+					"Feerange %s-%s"
+					" below minimum acceptable %s",
+					fmt_amount_sat(tmpctx, feerange->min),
+					fmt_amount_sat(tmpctx, feerange->max),
+					fmt_amount_sat(tmpctx,
+						       min_fee_to_accept));
+			peer_failed_warn(
+				pps, channel_id,
+				"Feerange %s-%s"
+				" above maximum acceptable %s",
+				fmt_amount_sat(tmpctx, feerange->min),
+				fmt_amount_sat(tmpctx, feerange->max),
+				fmt_amount_sat(tmpctx, *max_fee_to_accept));
+		}
 	}
 
 	if (fee_negotiation_step_unit ==
@@ -626,6 +686,8 @@ static void calc_fee_bounds(size_t expected_weight,
 			    u32 min_feerate,
 			    u32 desired_feerate,
 			    u32 max_feerate,
+			    struct amount_sat max_fee_fallback,
+			    bool fee_escalated,
 			    struct amount_sat funding,
 			    enum side opener,
 			    struct amount_sat *minfee,
@@ -662,6 +724,12 @@ static void calc_fee_bounds(size_t expected_weight,
 		status_debug("deriving max fee from rate %u -> %s",
 			     max_feerate,
 			     fmt_amount_sat(tmpctx, *maxfee));
+		if (fee_escalated
+		    && amount_sat_greater(max_fee_fallback, *maxfee)) {
+			*maxfee = max_fee_fallback;
+			status_debug("using escalated max fee %s",
+				     fmt_amount_sat(tmpctx, *maxfee));
+		}
 	}
 
 	/* Can't exceed maxfee. */
@@ -710,7 +778,9 @@ static void do_quickclose(struct amount_sat offer[NUM_SIDES],
 			  const struct bitcoin_outpoint *wrong_funding,
 			  struct bitcoin_txid *closing_txid,
 			  const struct tlv_closing_signed_tlvs_fee_range *our_feerange,
-			  const struct tlv_closing_signed_tlvs_fee_range *their_feerange)
+			  const struct tlv_closing_signed_tlvs_fee_range *their_feerange,
+			  struct amount_sat max_fee_fallback,
+			  bool fee_escalated)
 {
 	struct tlv_closing_signed_tlvs_fee_range overlap;
 
@@ -723,6 +793,13 @@ static void do_quickclose(struct amount_sat offer[NUM_SIDES],
 	 */
 	/* (Note we satisfy the "MUST fail" by our close command unilteraltimeout) */
 	if (!get_overlap(our_feerange, their_feerange, &overlap)) {
+		if (opener == LOCAL
+		    && amount_sat_greater(their_feerange->min_fee_satoshis,
+					  our_feerange->max_fee_satoshis)) {
+			struct amount_sat max_fee = our_feerange->max_fee_satoshis;
+			try_escalate_max_fee(&max_fee, max_fee_fallback,
+					     NULL, &fee_escalated);
+		}
 		peer_failed_warn(pps, channel_id,
 			       "Unable to agree on a feerate."
 			       " Our range %s-%s, other range %s-%s",
@@ -825,6 +902,8 @@ static void do_quickclose(struct amount_sat offer[NUM_SIDES],
 						our_dust_limit,
 						our_feerange->min_fee_satoshis,
 						our_feerange->max_fee_satoshis,
+						max_fee_fallback,
+						fee_escalated,
 						wrong_funding,
 						closing_txid,
 						NULL);
@@ -863,7 +942,7 @@ int main(int argc, char *argv[])
 	struct amount_sat funding_sats, out[NUM_SIDES];
 	struct amount_sat our_dust_limit;
 	struct amount_sat min_fee_to_accept, offer[NUM_SIDES],
-		max_fee_to_accept;
+		max_fee_to_accept, max_fee_fallback;
 	u32 min_feerate, initial_feerate, max_feerate;
 	struct feerange feerange;
 	enum side opener;
@@ -875,7 +954,7 @@ int main(int argc, char *argv[])
 	char fee_negotiation_step_str[32]; /* fee_negotiation_step + "sat" */
 	struct channel_id channel_id;
 	enum side whose_turn;
-	bool use_quickclose;
+	bool use_quickclose, fee_escalated;
 	struct tlv_closing_signed_tlvs_fee_range *our_feerange, **their_feerange;
 	struct bitcoin_outpoint *wrong_funding;
 	bool developer;
@@ -904,7 +983,9 @@ int main(int argc, char *argv[])
 				    &fee_negotiation_step,
 				    &fee_negotiation_step_unit,
 				    &use_quickclose,
-				    &wrong_funding))
+				    &wrong_funding,
+				    &max_fee_fallback,
+				    &fee_escalated))
 		master_badmsg(WIRE_CLOSINGD_INIT, msg);
 
 	/* stdin == requests, 3 == peer, 4 = hsmd */
@@ -923,6 +1004,7 @@ int main(int argc, char *argv[])
 						   local_wallet_index,
 						   local_wallet_ext_key),
 			min_feerate, initial_feerate, max_feerate,
+			max_fee_fallback, fee_escalated,
 			funding_sats, opener,
 			&min_fee_to_accept, &offer[LOCAL], &max_fee_to_accept);
 
@@ -1013,6 +1095,8 @@ int main(int argc, char *argv[])
 						our_dust_limit,
 						min_fee_to_accept,
 						max_fee_to_accept,
+						max_fee_fallback,
+						fee_escalated,
 						wrong_funding,
 						&closing_txid,
 						their_feerange);
@@ -1028,7 +1112,9 @@ int main(int argc, char *argv[])
 					      our_dust_limit,
 					      wrong_funding,
 					      &closing_txid,
-					      our_feerange, *their_feerange);
+					      our_feerange, *their_feerange,
+					      max_fee_fallback,
+					      fee_escalated);
 				goto exit_thru_the_giftshop;
 			}
 		}
@@ -1053,7 +1139,10 @@ int main(int argc, char *argv[])
 						    &channel_id,
 						    &feerange, offer[REMOTE],
 						    min_fee_to_accept,
-						    max_fee_to_accept,
+						    &max_fee_to_accept,
+						    max_fee_fallback,
+						    our_feerange,
+						    &fee_escalated,
 						    fee_negotiation_step,
 						    fee_negotiation_step_unit);
 			send_offer(pps, chainparams, &channel_id,
@@ -1085,6 +1174,8 @@ int main(int argc, char *argv[])
 						our_dust_limit,
 						min_fee_to_accept,
 						max_fee_to_accept,
+						max_fee_fallback,
+						fee_escalated,
 						wrong_funding,
 						&closing_txid,
 						their_feerange);
