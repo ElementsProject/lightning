@@ -5480,3 +5480,36 @@ def test_htlc_timeout_during_stfu(node_factory, bitcoind):
     assert blocks <= 0
     bitcoind.generate_block(1, wait_for_mempool=txid)
     l1.daemon.wait_for_log('Resolved OUR_UNILATERAL/OUR_HTLC by our proposal OUR_HTLC_TIMEOUT_TX')
+
+
+@pytest.mark.xfail(strict=True, reason="non-funder negotiates funder's higher closing fee down")
+@pytest.mark.parametrize("quickclose", [False, True])
+def test_closing_non_funder_accepts_higher_fee(node_factory, bitcoind, quickclose):
+    """When the peer funds the channel (and pays the closing fee), we should
+    immediately accept their offer if it is at least our desired fee rather
+    than negotiating it down."""
+    l1_opts = {'feerates': (8000, 8000, 8000, 8000)}
+    l2_opts = {'feerates': (1000, 1000, 1000, 1000)}
+    if not quickclose:
+        l1_opts['dev-force-features'] = "-23"
+        l2_opts['dev-force-features'] = "-23"
+
+    l1, l2 = node_factory.line_graph(2, opts=[l1_opts, l2_opts])
+
+    if quickclose:
+        res = l2.rpc.close(l1.info['id'])
+    else:
+        # Force legacy closing (no fee_range TLV) from the funder.
+        res = l1.rpc.close(l2.info['id'], fee_negotiation_step='30%')
+
+    assert res['type'] == 'mutual'
+
+    # l1 offered its 8000 perkw fee; l2 must accept it immediately in a single round.
+    l1_offer_log = l1.daemon.wait_for_log(r'sending fee offer ([0-9]+)sat')
+    l1_initial_fee = int(re.search(r'sending fee offer ([0-9]+)sat', l1_offer_log).group(1))
+    agreed_log = l2.daemon.wait_for_log(r'We agreed on a closing fee of ([0-9]+) satoshi')
+    agreed_fee = int(re.search(r'We agreed on a closing fee of ([0-9]+) satoshi', agreed_log).group(1))
+    assert agreed_fee == l1_initial_fee
+    l2.daemon.logs_catchup()
+    assert len([line for line in l2.daemon.logs if 'sending fee offer ' in line]) == 1
+
