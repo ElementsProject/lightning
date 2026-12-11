@@ -147,6 +147,8 @@ static struct state_transition allowed_transitions[] = {
 	  "Channel closed before 6 confirms, but now has 6 confirms so could be announced." },
 	{ CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH, CGOSSIP_CHANNEL_ANNOUNCED_DYING,
 	  "Channel hit announced depth, but closed" },
+	{ CGOSSIP_CHANNEL_ANNOUNCED_DYING, CGOSSIP_CHANNEL_UNANNOUNCED_DYING,
+	  "Closing channel's splice locked: new scid not announced" },
 };
 
 static void check_state_transition(const struct channel *channel,
@@ -1069,7 +1071,6 @@ void channel_gossip_scid_changed(struct channel *channel)
 	case CGOSSIP_PRIVATE_WAITING_FOR_USABLE:
 	case CGOSSIP_WAITING_FOR_USABLE:
 	case CGOSSIP_WAITING_FOR_SCID:
-	case CGOSSIP_CHANNEL_ANNOUNCED_DYING:
 	case CGOSSIP_CHANNEL_ANNOUNCED_DEAD:
 	case CGOSSIP_CHANNEL_DEAD:
 		/* Shouldn't happen. */
@@ -1080,6 +1081,10 @@ void channel_gossip_scid_changed(struct channel *channel)
 	case CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS:
 	case CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH:
 	case CGOSSIP_CHANNEL_UNANNOUNCED_DYING:
+	/* A splice can lock after we start closing (we don't send shutdown
+	 * until it does): the new scid isn't announced, and gossipd retires
+	 * the old one when it sees the splice spend it. */
+	case CGOSSIP_CHANNEL_ANNOUNCED_DYING:
 	case CGOSSIP_ANNOUNCED:
 		break;
 	}
