@@ -31,6 +31,8 @@ msgdata,closingd_init,fee_negotiation_step,u64,
 msgdata,closingd_init,fee_negotiation_step_unit,u8,
 msgdata,closingd_init,use_quickclose,bool,
 msgdata,closingd_init,shutdown_wrong_funding,?bitcoin_outpoint,
+msgdata,closingd_init,max_fee_fallback,amount_sat,
+msgdata,closingd_init,fee_escalated,bool,
 
 # Message for any commands waiting.
 msgtype,closingd_notification,2003
@@ -49,3 +51,6 @@ msgdata,closingd_received_signature_reply,acceptable,bool,
 
 # Negotiations complete, we're exiting.
 msgtype,closingd_complete,2004
+
+# Fee disagreement occurred: widen default max fee up to max_fee_fallback.
+msgtype,closingd_escalate_fee,2005
