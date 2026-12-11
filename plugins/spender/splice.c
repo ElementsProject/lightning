@@ -733,7 +733,7 @@ static struct command_result *onchain_wallet_fund(struct command *cmd,
 	const char *command;
 	bool addinginputs = !amount_sat_is_zero(action->out_sat);
 
-	pkg = tal(cmd->plugin, struct splice_index_pkg);
+	pkg = tal(cmd, struct splice_index_pkg);
 	pkg->splice_cmd = splice_cmd;
 	pkg->index = index;
 
@@ -1268,7 +1268,7 @@ static struct command_result *handle_wetrun(struct command *cmd,
 	struct abort_pkg *abort_pkg;
 	size_t added;
 
-	abort_pkg = tal(cmd->plugin, struct abort_pkg);
+	abort_pkg = tal(cmd, struct abort_pkg);
 	abort_pkg->splice_cmd = tal_steal(abort_pkg, splice_cmd);
 	abort_pkg->str = NULL;
 

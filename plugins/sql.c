@@ -512,6 +512,7 @@ static struct command_result *refresh_complete(struct command *cmd,
 				 sqlite3_errmsg(sql->db));
 
 	sqlite3_finalize(dbq->stmt);
+	dbq->stmt = NULL;
 
 
 	/* OK, did we hit some error during?  Simple if we didn't
@@ -866,6 +867,7 @@ static struct command_result *process_json_list(struct command *cmd,
 	if (update) {
 		err = sqlite3_prepare_v2(sql->db, td->delete_stmt, -1, &delete_stmt, NULL);
 		if (err != SQLITE_OK) {
+			sqlite3_finalize(insert_stmt);
 			return command_fail(cmd, LIGHTNINGD, "preparing '%s' failed: %s",
 					    td->delete_stmt,
 					    sqlite3_errmsg(sql->db));
@@ -887,11 +889,13 @@ static struct command_result *process_json_list(struct command *cmd,
 		} else {
 			if (!json_to_u64(buf,
 					 json_get_member(buf, t, "created_index"),
-					 &this_rowid))
-				return command_fail(cmd, LIGHTNINGD, "No created_index in %s? '%.*s'",
-						    td->cmdname,
-						    json_tok_full_len(t),
-						    json_tok_full(buf, t));
+					 &this_rowid)) {
+				ret = command_fail(cmd, LIGHTNINGD, "No created_index in %s? '%.*s'",
+						   td->cmdname,
+						   json_tok_full_len(t),
+						   json_tok_full(buf, t));
+				break;
+			}
 
 			/* For updates, we simply delete old entry: this
 			 * cascades to subtables.  We ignore updates on
@@ -902,10 +906,11 @@ static struct command_result *process_json_list(struct command *cmd,
 				sqlite3_bind_int64(delete_stmt, 1, this_rowid);
 				err = sqlite3_step(delete_stmt);
 				if (err != SQLITE_DONE) {
-					return command_fail(cmd, LIGHTNINGD,
-							    "Error executing %s on id %"PRIu64": %s",
-							    td->delete_stmt, this_rowid,
-							    sqlite3_errmsg(sql->db));
+					ret = command_fail(cmd, LIGHTNINGD,
+							   "Error executing %s on id %"PRIu64": %s",
+							   td->delete_stmt, this_rowid,
+							   sqlite3_errmsg(sql->db));
+					break;
 				}
 				sqlite3_reset(delete_stmt);
 			}
@@ -967,8 +972,11 @@ static struct command_result *default_list_done(struct command *cmd,
 	err = sqlite3_exec(sql->db, tal_fmt(tmpctx, "DELETE FROM %s;", td->name),
 			   NULL, NULL, &errmsg);
 	if (err != SQLITE_OK) {
-		return command_fail(cmd, LIGHTNINGD, "cleaning '%s' failed: %s",
-				    td->name, errmsg);
+		struct command_result *res;
+		res = command_fail(cmd, LIGHTNINGD, "cleaning '%s' failed: %s",
+				   td->name, errmsg);
+		sqlite3_free(errmsg);
+		return res;
 	}
 
 	ret = process_json_result(cmd, buf, result, td, false,
@@ -1409,6 +1417,12 @@ static struct command_result *refresh_tables(struct command *cmd,
 	return td->refresh(cmd, dbq->tables[0], dbq);
 }
 
+static void destroy_db_query(struct db_query *dbq)
+{
+	if (dbq->stmt)
+		sqlite3_finalize(dbq->stmt);
+}
+
 static struct command_result *json_sql(struct command *cmd,
 				       const char *buffer,
 				       const jsmntok_t *params)
@@ -1417,6 +1431,9 @@ static struct command_result *json_sql(struct command *cmd,
 	struct db_query *dbq = tal(cmd, struct db_query);
 	const char *query;
 	int err;
+
+	dbq->stmt = NULL;
+	tal_add_destructor(dbq, destroy_db_query);
 
 	if (!param(cmd, buffer, params,
 		   p_req("query", param_string, &query),

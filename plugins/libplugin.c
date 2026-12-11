@@ -1775,6 +1775,9 @@ static void call_plugin_timer(struct plugin *p, struct timer *timer)
 	timer_cmd = new_command(p, p, t->id, "timer", COMMAND_TYPE_TIMER);
 	tal_add_destructor2(timer_cmd, destroy_cmd_mark_freed, &cmd_freed);
 
+	/* If callback doesn't free it, clean_tmpctx() will. */
+	tal_steal(tmpctx, t);
+
 	res = t->cb(timer_cmd, t->cb_arg);
 	if (res == &pending) {
 		assert(!cmd_freed);
@@ -2132,14 +2135,18 @@ static void ld_command_handle(struct plugin *plugin,
 
 		if (streq(cmd->methodname, "deprecated_oneshot")) {
 			const char *err;
+			struct command_result *ret;
 
-			plugin->deprecated_ok_override = tal(plugin, bool);
+			if (!plugin->deprecated_ok_override)
+				plugin->deprecated_ok_override = tal(plugin, bool);
 			err = json_scan(tmpctx, buffer, paramstok,
 					"{deprecated_oneshot:{deprecated_ok:%}}",
 					JSON_SCAN(json_to_bool,
 						  plugin->deprecated_ok_override));
 			if (err)
 				plugin_err(plugin, "Parsing deprecated_oneshot notification: %s", err);
+			ret = notification_handled(cmd);
+			assert(ret == &complete);
 			return;
 		}
 		for (size_t i = 0; i < plugin->num_notif_subs; i++) {

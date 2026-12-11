@@ -182,7 +182,8 @@ void maybe_update_account(struct command *cmd,
 				if (e->splice_close)
 					break;
 				updated = true;
-				acct->closed_event_db_id = tal(acct, u64);
+				if (!acct->closed_event_db_id)
+					acct->closed_event_db_id = tal(acct, u64);
 				*acct->closed_event_db_id = e->db_id;
 				break;
 			case MVT_LEASED:

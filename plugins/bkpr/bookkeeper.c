@@ -1074,7 +1074,7 @@ static char *do_account_close_checks(struct command *cmd,
 		if (closeheight != 0) {
 			char *err;
 			account_update_closeheight(cmd, closed_acct, closeheight);
-			err = update_channel_onchain_fees(cmd, cmd, bkpr, closed_acct);
+			err = update_channel_onchain_fees(tmpctx, cmd, bkpr, closed_acct);
 			if (err) {
 				return err;
 			}
@@ -1092,14 +1092,14 @@ static char *fetch_out_desc_invstr(const tal_t *ctx, const char *buf,
 	const char *fail;
 
 	/* It's a bolt11! Parse it out to a desc */
-	if (!json_scan(ctx, buf, tok, "{bolt11:%}",
-		       JSON_SCAN_TAL(ctx, json_strdup, &bolt))) {
+	if (!json_scan(tmpctx, buf, tok, "{bolt11:%}",
+		       JSON_SCAN_TAL(tmpctx, json_strdup, &bolt))) {
 		struct bolt11 *bolt11;
 		const u5 *sigdata;
 		struct sha256 hash;
 		bool have_n;
 
-		bolt11 = bolt11_decode_nosig(ctx, bolt,
+		bolt11 = bolt11_decode_nosig(tmpctx, bolt,
 				       /* No desc/features/chain checks */
 				       NULL, NULL, NULL,
 				       &hash, &sigdata, &have_n,
@@ -1110,7 +1110,7 @@ static char *fetch_out_desc_invstr(const tal_t *ctx, const char *buf,
 				desc = tal_strdup(ctx, bolt11->description);
 			else if (bolt11->description_hash)
 				desc = tal_fmt(ctx, "%s",
-					       fmt_sha256(ctx,
+					       fmt_sha256(tmpctx,
 						      bolt11->description_hash));
 			else
 				desc = NULL;
@@ -1119,11 +1119,11 @@ static char *fetch_out_desc_invstr(const tal_t *ctx, const char *buf,
 				       bolt, fail);
 			return NULL;
 		}
-	} else if (!json_scan(ctx, buf, tok, "{bolt12:%}",
-			      JSON_SCAN_TAL(ctx, json_strdup, &bolt))) {
+	} else if (!json_scan(tmpctx, buf, tok, "{bolt12:%}",
+			      JSON_SCAN_TAL(tmpctx, json_strdup, &bolt))) {
 		struct tlv_invoice *bolt12;
 
-		bolt12 = invoice_decode_minimal(ctx, bolt, strlen(bolt),
+		bolt12 = invoice_decode_minimal(tmpctx, bolt, strlen(bolt),
 						/* No features/chain checks */
 						NULL, NULL,
 						&fail);
@@ -1172,12 +1172,12 @@ listinvoices_done(struct command *cmd,
 		char *err;
 
 		/* Found desc in "description" */
-		if (!json_scan(cmd, buf, inv_tok, "{description:%}",
-				JSON_SCAN_TAL(cmd, json_strdup, &desc)))
+		if (!json_scan(tmpctx, buf, inv_tok, "{description:%}",
+				JSON_SCAN_TAL(tmpctx, json_strdup, &desc)))
 			break;
 
 		/* if 'description' doesn't exist, try bolt11/bolt12 */
-		desc = fetch_out_desc_invstr(cmd, buf, inv_tok, &err);
+		desc = fetch_out_desc_invstr(tmpctx, buf, inv_tok, &err);
 		if (desc || err) {
 			if (err)
 				plugin_log(cmd->plugin,
@@ -1188,7 +1188,7 @@ listinvoices_done(struct command *cmd,
 
 	if (desc) {
 		add_payment_hash_description(cmd, bkpr, &phinfo->payment_hash,
-				      json_escape_unescape(cmd,
+				      json_escape_unescape(tmpctx,
 					      (struct json_escape *)desc));
 
 	} else
@@ -1221,7 +1221,7 @@ listsendpays_done(struct command *cmd,
 	json_for_each_arr(i, pays_tok, pays_arr_tok) {
 		char *err;
 
-		desc = fetch_out_desc_invstr(cmd, buf, pays_tok, &err);
+		desc = fetch_out_desc_invstr(tmpctx, buf, pays_tok, &err);
 		if (desc || err) {
 			if (err)
 				plugin_log(cmd->plugin,
@@ -1249,7 +1249,7 @@ static struct command_result *lookup_invoice_desc(struct command *cmd,
 	struct out_req *req;
 	struct payment_hash_info *phinfo;
 
-	phinfo = tal(cmd, struct payment_hash_info);
+	phinfo = tal(rinfo, struct payment_hash_info);
 	phinfo->payment_hash = *payment_hash;
 	phinfo->rinfo = use_rinfo(rinfo);
 
@@ -1295,7 +1295,7 @@ static struct command_result *currency_done(struct command *cmd,
 	double rate;
 	const char *err;
 
-	err = json_scan(cmd, buf, result, "{rate:%}",
+	err = json_scan(tmpctx, buf, result, "{rate:%}",
 			JSON_SCAN(json_to_double, &rate));
 	if (err) {
 		plugin_log(cmd->plugin, LOG_BROKEN,
@@ -1404,7 +1404,7 @@ static void lookup_currency(struct command *cmd,
 		return;
 	}
 
-	ctime = tal(cmd, struct currency_time);
+	ctime = tal(rinfo, struct currency_time);
 	ctime->timestamp = timestamp;
 	ctime->currency = bkpr->currency;
 	ctime->rinfo = use_rinfo(rinfo);
@@ -1437,9 +1437,9 @@ parse_and_log_chain_move(struct command *cmd,
 			 const jsmntok_t *chainmove,
 			 struct refresh_info *rinfo)
 {
-	struct chain_event *e = tal(cmd, struct chain_event);
-	struct sha256 *payment_hash = tal(cmd, struct sha256);
-	struct bitcoin_txid *spending_txid = tal(cmd, struct bitcoin_txid);
+	struct chain_event *e = tal(tmpctx, struct chain_event);
+	struct sha256 *payment_hash = tal(tmpctx, struct sha256);
+	struct bitcoin_txid *spending_txid = tal(tmpctx, struct bitcoin_txid);
 	struct node_id *peer_id;
 	struct account *acct;
 	u32 closed_count;
@@ -1515,7 +1515,7 @@ parse_and_log_chain_move(struct command *cmd,
 		err = tal_free(err);
 	}
 
-	peer_id = tal(cmd, struct node_id);
+	peer_id = tal(tmpctx, struct node_id);
 	err = json_scan(tmpctx, buf, chainmove,
 			"{peer_id:%}",
 			JSON_SCAN(json_to_node_id, peer_id));
@@ -1571,7 +1571,7 @@ parse_and_log_chain_move(struct command *cmd,
 			     peer_id);
 
 	/* Can we calculate any onchain fees now? */
-	err = maybe_update_onchain_fees(cmd, cmd, bkpr,
+	err = maybe_update_onchain_fees(tmpctx, cmd, bkpr,
 					e->spending_txid ?
 					e->spending_txid :
 					&e->outpoint.txid);
@@ -1619,7 +1619,7 @@ parse_and_log_channel_move(struct command *cmd,
 			   const jsmntok_t *channelmove,
 			   struct refresh_info *rinfo)
 {
-	struct channel_event *e = tal(cmd, struct channel_event);
+	struct channel_event *e = tal(tmpctx, struct channel_event);
 	struct account *acct;
 	const char *err;
 	char *acct_name;
@@ -1874,6 +1874,20 @@ static void memleak_scan_currencyrates(struct htable *memtable,
 	memleak_scan_uintmap(memtable, currency_rates);
 }
 
+static void destroy_currencyrates(currencymap_t *currency_rates)
+{
+	uintmap_clear(currency_rates);
+}
+
+static currencymap_t *new_currency_rates(const tal_t *ctx)
+{
+	currencymap_t *currency_rates = tal(ctx, currencymap_t);
+	uintmap_init(currency_rates);
+	tal_add_destructor(currency_rates, destroy_currencyrates);
+	memleak_add_helper(currency_rates, memleak_scan_currencyrates);
+	return currency_rates;
+}
+
 /* Whenever wait says the chainmoves or channelmoves fires, we refresh */
 
 /* Mutual recursion */
@@ -2070,9 +2084,7 @@ static char *option_currency(struct command *cmd,
 		bkpr->currency_cmds = tal_free(bkpr->currency_cmds);
 		/* Clear existing values and free contents.*/
 		tal_free(bkpr->currency_rates);
-		bkpr->currency_rates = tal(bkpr, currencymap_t);
-		uintmap_init(bkpr->currency_rates);
-		memleak_add_helper(bkpr->currency_rates, memleak_scan_currencyrates);
+		bkpr->currency_rates = new_currency_rates(bkpr);
 		bkpr->currency = NULL;
 	}
 
@@ -2102,10 +2114,8 @@ int main(int argc, char *argv[])
 	bkpr = tal(NULL, struct bkpr);
 	bkpr->currency = NULL;
 	bkpr->currencyrate_tolerance = CURRENCYRATE_TOLERANCE_SECONDS;
-	bkpr->currency_rates = tal(bkpr, currencymap_t);
+	bkpr->currency_rates = new_currency_rates(bkpr);
 	bkpr->accounts = NULL;
-	uintmap_init(bkpr->currency_rates);
-	memleak_add_helper(bkpr->currency_rates, memleak_scan_currencyrates);
 	plugin_main(argv, init, take(bkpr), PLUGIN_STATIC, true, NULL,
 		    commands, ARRAY_SIZE(commands),
 		    notifs, ARRAY_SIZE(notifs),
