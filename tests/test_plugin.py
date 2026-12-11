@@ -6601,3 +6601,39 @@ def test_peer_storage_refresh_three_peers(node_factory, bitcoind):
     wait_for(lambda: num_changed() >= 2)
     after = [stored_backup(peer) for peer in storage_peers]
     assert all(after)
+
+
+@pytest.mark.xfail(strict=True)
+def test_peer_storage_retrieval_and_limit(node_factory):
+    """peer_storage_retrieval must be sent even without option_provide_storage,
+    and outgoing peer_storage must enforce the 65531-byte BOLT #1 cap."""
+    l1, l2, l3 = node_factory.get_nodes(
+        3,
+        opts=[
+            {"may_reconnect": True, "dev-no-reconnect": None},
+            {"dev-force-features": "-43"},
+            {},
+        ],
+    )
+
+    # Seed l1's datastore with a backup for l2 and restart so chanbackup loads it.
+    l1.rpc.datastore(["chanbackup", "peers", l2.info["id"]], hex="01020304")
+    l1.restart()
+
+    # l2 does not offer OPT_PROVIDE_STORAGE, yet l1 must send its stored backup.
+    l2.rpc.connect(l1.info["id"], "localhost", l1.port)
+    l1.daemon.wait_for_log(r"peer_out WIRE_PEER_STORAGE_RETRIEVAL")
+    l2.daemon.wait_for_log(r"peer_in WIRE_PEER_STORAGE_RETRIEVAL")
+
+    # Oversized local backup (> 65531 bytes) must not be sent on peer_connected.
+    scb_path = os.path.join(l1.daemon.lightning_dir, TEST_NETWORK, "emergency.recover")
+    os.chmod(scb_path, 0o600)
+    with open(scb_path, "wb") as f:
+        f.write(b"\x00" * 65532)
+    os.chmod(scb_path, 0o400)
+
+    l1.rpc.connect(l3.info["id"], "localhost", l3.port)
+    l1.daemon.wait_for_log(
+        r"Peer backup would be 65532 bytes\.  That is too large: disabling peer backups!"
+    )
+    assert not l3.daemon.is_in_log(r"peer_in WIRE_PEER_STORAGE\b")
