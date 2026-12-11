@@ -5483,7 +5483,6 @@ def test_htlc_timeout_during_stfu(node_factory, bitcoind):
 
 
 @unittest.skipIf(TEST_NETWORK != "regtest", "elementsd anchors unsupported")
-@pytest.mark.xfail(strict=True)
 def test_onchaind_replay_chained_htlc_timeout(node_factory, bitcoind):
     """Replay must not unwatch a tx when one input is interesting and another is not."""
     l1, l2 = node_factory.line_graph(
