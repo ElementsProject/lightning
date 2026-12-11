@@ -5531,3 +5531,29 @@ def test_closing_legacy_high_initial_peer_offer(node_factory, bitcoind):
     l2.daemon.wait_for_log(' to ONCHAIN')
 
 
+@pytest.mark.xfail(strict=True, reason="opener force-closes instead of widening max fee up to commit fee")
+@unittest.skipIf(TEST_NETWORK == 'liquid-regtest', "Different anchor/closing fees")
+def test_closing_escalates_up_to_commit_fee(node_factory, bitcoind):
+    """When closing without an explicit feerange and the peer's minimum fee
+    exceeds our initial unilateral_feerate cap but is still below the actual
+    commitment tx fee, we must widen our max fee up to the commitment tx fee
+    rather than force-closing."""
+    # Anchor channel: l1's commitment tx uses the 1250 perkw anchor floor
+    # (1124 wu -> 1405 sat), while in a 253 perkw mempool its initial mutual
+    # close range collapses to [195sat, 195sat].  l2 requires at least 400
+    # perkw (~308 sat), which is above 195 sat but far below 1405 sat.
+    l1, l2 = node_factory.line_graph(2, opts=[{'feerates': (253, 253, 253, 253),
+                                               'may_reconnect': True},
+                                              {'feerates': (800, 800, 800, 800),
+                                               'may_reconnect': True,
+                                               'allow_warning': True}])
+    l1.pay(l2, 100000000)
+
+    res = l1.rpc.close(l2.info['id'], unilateraltimeout=15)
+    assert res['type'] == 'mutual'
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    l1.daemon.wait_for_log(' to ONCHAIN')
+    l2.daemon.wait_for_log(' to ONCHAIN')
+
+
+
