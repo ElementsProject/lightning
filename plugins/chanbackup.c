@@ -727,13 +727,11 @@ static struct command_result *peer_connected(struct command *cmd,
 {
 	struct node_id *node_id;
 	struct out_req *req;
-        u8 *serialise_scb;
+	u8 *data, *serialise_scb;
 	const char *err;
 	u8 *features;
 	struct chanbackup *cb = chanbackup(cmd->plugin);
 
-	serialise_scb = towire_peer_storage(cmd,
-					    get_file_data(tmpctx, cmd->plugin));
 	node_id = tal(cmd, struct node_id);
 	err = json_scan(cmd, buf, params,
 			"{peer:{id:%,features:%}}",
@@ -747,9 +745,8 @@ static struct command_result *peer_connected(struct command *cmd,
 	}
 
 	/* We shouldn't have to check, but LND hangs up? */
-	if (!feature_offered(features, OPT_PROVIDE_STORAGE)) {
-		return command_hook_success(cmd);
-	}
+	if (!feature_offered(features, OPT_PROVIDE_STORAGE))
+		return send_peers_scb(cmd, node_id);
 
 	/* Remember this peer for future sends */
 	if (!peer_map_get(cb->peers, node_id))
@@ -758,16 +755,26 @@ static struct command_result *peer_connected(struct command *cmd,
 	if (!cb->send_our_peer_backup)
 		return send_peers_scb(cmd, node_id);
 
-        req = jsonrpc_request_start(cmd,
-                                    "sendcustommsg",
-                                    peer_after_send_scb,
-                                    peer_after_send_scb_failed,
-                                    node_id);
+	data = get_file_data(tmpctx, cmd->plugin);
+	if (tal_bytelen(data) > 65531) {
+		plugin_log(cmd->plugin, LOG_UNUSUAL,
+			   "Peer backup would be %zu bytes.  That is too large: disabling peer backups!",
+			   tal_bytelen(data));
+		cb->send_our_peer_backup = false;
+		return send_peers_scb(cmd, node_id);
+	}
+	serialise_scb = towire_peer_storage(cmd, data);
 
-        json_add_node_id(req->js, "node_id", node_id);
+	req = jsonrpc_request_start(cmd,
+				    "sendcustommsg",
+				    peer_after_send_scb,
+				    peer_after_send_scb_failed,
+				    node_id);
+
+	json_add_node_id(req->js, "node_id", node_id);
 	json_add_hex_talarr(req->js, "msg", serialise_scb);
 
-        return send_outreq(req);
+	return send_outreq(req);
 }
 
 static struct command_result *failed_peer_restore(struct command *cmd,
