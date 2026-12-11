@@ -146,7 +146,7 @@ char *sanitize_error(const tal_t *ctx, const u8 *errmsg,
 	 *    - SHOULD NOT print out `data` verbatim.
 	 */
 	for (i = 0; i < tal_count(data); i++) {
-		if (data[i] < 32 || data[i] > 127) {
+		if (data[i] < 32 || data[i] > 126) {
 			/* Convert to hex, minus NUL term */
 			data = (u8 *)tal_hex(ctx, data);
 			tal_resize(&data, strlen((const char *)data));
