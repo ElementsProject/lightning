@@ -42,6 +42,11 @@
  * to prune? */
 #define UTXO_PRUNE_DEPTH 144
 
+/* At most this many blocks' worth of spent UTXO entries are pruned at once, so
+ * a backlog (e.g. after catching up a long offline gap) drains over several
+ * blocks instead of in one huge transaction. */
+#define UTXO_PRUNE_MAX_BLOCKS 10
+
 /* 12 hours is usually enough reservation time */
 #define RESERVATION_INC (6 * 12)
 
@@ -4910,11 +4915,22 @@ bool wallet_sanity_check(struct wallet *w)
 void wallet_utxoset_prune(struct wallet *w, u32 blockheight)
 {
 	struct db_stmt *stmt;
+	u32 oldest, prune_below;
+
+	if (blockheight < UTXO_PRUNE_DEPTH)
+		return;
+
+	oldest = wallet_utxoset_oldest_spentheight(tmpctx, w);
+	prune_below = blockheight - UTXO_PRUNE_DEPTH;
+	if (oldest == 0 || oldest >= prune_below)
+		return;
+	if (prune_below - oldest > UTXO_PRUNE_MAX_BLOCKS)
+		prune_below = oldest + UTXO_PRUNE_MAX_BLOCKS;
 
 	stmt = db_prepare_v2(
 	    w->db,
 	    SQL("SELECT txid, outnum FROM utxoset WHERE spendheight < ?"));
-	db_bind_int(stmt, blockheight - UTXO_PRUNE_DEPTH);
+	db_bind_int(stmt, prune_below);
 	db_query_prepared(stmt);
 
 	while (db_step(stmt)) {
@@ -4927,7 +4943,7 @@ void wallet_utxoset_prune(struct wallet *w, u32 blockheight)
 
 	stmt = db_prepare_v2(w->db,
 			     SQL("DELETE FROM utxoset WHERE spendheight < ?"));
-	db_bind_int(stmt, blockheight - UTXO_PRUNE_DEPTH);
+	db_bind_int(stmt, prune_below);
 	db_exec_prepared_v2(take(stmt));
 }
 

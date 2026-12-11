@@ -1262,7 +1262,8 @@ void wallet_utxoset_add(struct wallet *w,
 const struct short_channel_id *
 wallet_utxoset_get_spent(const tal_t *ctx, struct wallet *w, u32 blockheight);
 
-/* Prune all UTXO entries spent (far) below this block height */
+/* Prune UTXO entries spent (far) below this block height, at most
+ * UTXO_PRUNE_MAX_BLOCKS blocks' worth per call. */
 void wallet_utxoset_prune(struct wallet *w, u32 blockheight);
 
 /* Get oldest spendheight (or 0 if none), to catch up */
