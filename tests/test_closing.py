@@ -5480,3 +5480,141 @@ def test_htlc_timeout_during_stfu(node_factory, bitcoind):
     assert blocks <= 0
     bitcoind.generate_block(1, wait_for_mempool=txid)
     l1.daemon.wait_for_log('Resolved OUR_UNILATERAL/OUR_HTLC by our proposal OUR_HTLC_TIMEOUT_TX')
+
+
+@unittest.skipIf(TEST_NETWORK != "regtest", "elementsd anchors unsupported")
+@pytest.mark.xfail(strict=True)
+def test_onchaind_replay_chained_htlc_timeout(node_factory, bitcoind):
+    """Replay must not unwatch a tx when one input is interesting and another is not."""
+    l1, l2 = node_factory.line_graph(
+        2,
+        fundamount=10**6,
+        opts=[
+            {"watchtime-blocks": 30, "feerates": (7500, 7500, 7500, 7500)},
+            {"watchtime-blocks": 30, "feerates": (7500, 7500, 7500, 7500)},
+        ],
+    )
+
+    assert (
+        "anchors/even"
+        in only_one(l1.rpc.listpeerchannels()["channels"])["channel_type"]["names"]
+    )
+
+    # Keep only the anchor reserve UTXO so htlc2 must spend htlc1's change.
+    l1.rpc.withdraw(bitcoind.rpc.getnewaddress(), "all")
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    sync_blockheight(bitcoind, [l1])
+    assert len(l1.rpc.listfunds()["outputs"]) == 1
+
+    l2.rpc.dev_ignore_htlcs(id=l1.info["id"], ignore=True)
+    scid = first_scid(l1, l2)
+
+    inv1 = l2.rpc.invoice(20000000, "htlc1", "desc")
+    l1.rpc.sendpay(
+        [{"amount_msat": 20000000, "id": l2.info["id"], "delay": 8, "channel": scid}],
+        inv1["payment_hash"],
+        payment_secret=inv1["payment_secret"],
+    )
+    l2.daemon.wait_for_log("htlc 0: SENT_ADD_ACK_COMMIT->RCVD_ADD_ACK_REVOCATION")
+
+    inv2 = l2.rpc.invoice(30000000, "htlc2", "desc")
+    l1.rpc.sendpay(
+        [{"amount_msat": 30000000, "id": l2.info["id"], "delay": 14, "channel": scid}],
+        inv2["payment_hash"],
+        payment_secret=inv2["payment_secret"],
+    )
+    l2.daemon.wait_for_log("htlc 1: SENT_ADD_ACK_COMMIT->RCVD_ADD_ACK_REVOCATION")
+
+    l2.stop()
+    l1.rpc.dev_fail(l2.info["id"])
+    l1.wait_for_channel_onchain(l2.info["id"])
+    bitcoind.generate_block(1)
+    l1.daemon.wait_for_log(" to ONCHAIN")
+
+    commit_txid = only_one(l1.rpc.listpeerchannels()["channels"])["scratch_txid"]
+
+    _, htlc_txid_a, blocks_a = l1.wait_for_onchaind_tx(
+        "OUR_HTLC_TIMEOUT_TX", "OUR_UNILATERAL/OUR_HTLC"
+    )
+    _, htlc_txid_b, blocks_b = l1.wait_for_onchaind_tx(
+        "OUR_HTLC_TIMEOUT_TX", "OUR_UNILATERAL/OUR_HTLC"
+    )
+    if blocks_a <= blocks_b:
+        htlc1_txid, htlc1_blocks = htlc_txid_a, blocks_a
+        htlc2_txid, htlc2_blocks = htlc_txid_b, blocks_b
+    else:
+        htlc1_txid, htlc1_blocks = htlc_txid_b, blocks_b
+        htlc2_txid, htlc2_blocks = htlc_txid_a, blocks_a
+    assert htlc1_blocks < htlc2_blocks
+
+    bitcoind.generate_block(htlc1_blocks)
+    htlc1_txid = l1.mine_txid_or_rbf(htlc1_txid)
+    l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+
+    bitcoind.generate_block(htlc2_blocks - htlc1_blocks - 1)
+    htlc2_txid = l1.mine_txid_or_rbf(htlc2_txid)
+    htlc2_inputs = {
+        vin["txid"] for vin in bitcoind.rpc.getrawtransaction(htlc2_txid, True)["vin"]
+    }
+    assert commit_txid in htlc2_inputs
+    assert htlc1_txid in htlc2_inputs
+    l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+
+    # Restart with htlc2 at tip so replay must not drop its live watch on reply.
+    l1.restart()
+    assert l1.daemon.is_in_log(r"Restarting onchaind \(ONCHAIN\)")
+
+    needle = l1.daemon.logsearch_start
+    _, to_local_txid, to_local_blocks = l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET", "OUR_UNILATERAL/DELAYED_OUTPUT_TO_US"
+    )
+    l1.daemon.logsearch_start = needle
+    _, htlc1_sweep, htlc1_sweep_blocks = l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+    _, htlc2_sweep, htlc2_sweep_blocks = l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+    assert not l1.daemon.is_in_log("Can't unwatch txid")
+
+    cur = bitcoind.rpc.getblockcount()
+    commit_h = bitcoind.rpc.getblock(
+        bitcoind.rpc.getrawtransaction(commit_txid, True)["blockhash"]
+    )["height"]
+    htlc1_h = bitcoind.rpc.getblock(
+        bitcoind.rpc.getrawtransaction(htlc1_txid, True)["blockhash"]
+    )["height"]
+    htlc2_h = bitcoind.rpc.getblock(
+        bitcoind.rpc.getrawtransaction(htlc2_txid, True)["blockhash"]
+    )["height"]
+
+    bitcoind.generate_block(commit_h + to_local_blocks - cur)
+    l1.mine_txid_or_rbf(to_local_txid)
+
+    cur = bitcoind.rpc.getblockcount()
+    bitcoind.generate_block(htlc1_h + htlc1_sweep_blocks - cur)
+    l1.mine_txid_or_rbf(htlc1_sweep)
+
+    cur = bitcoind.rpc.getblockcount()
+    bitcoind.generate_block(htlc2_h + htlc2_sweep_blocks - cur)
+    htlc2_sweep_mined = l1.mine_txid_or_rbf(htlc2_sweep)
+    l1.daemon.wait_for_log(
+        f"Resolved OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US by our proposal OUR_DELAYED_RETURN_TO_WALLET \\({htlc2_sweep_mined}\\)"
+    )
+
+    # Restart before IRREVOCABLE_DEPTH (100) to force onchaind replay.
+    l1.restart()
+    assert l1.daemon.is_in_log(r"Restarting onchaind \(ONCHAIN\)")
+
+    bitcoind.generate_block(100)
+    l1.daemon.wait_for_log("onchaind complete, forgetting peer")
+    wait_for(lambda: l1.rpc.listpeerchannels()["channels"] == [])
+    assert not l1.daemon.is_in_log("Can't unwatch txid")
