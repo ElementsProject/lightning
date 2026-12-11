@@ -156,7 +156,6 @@ def test_short_and_truncated_frames_disconnect(node_factory):
         assert closed, f"expected connection close for {label}"
 
 
-@pytest.mark.xfail(strict=True)
 def test_init_reject_warning_noise_framing(node_factory):
     """Rejection warning on init feature mismatch must use Noise framing."""
     l1 = node_factory.get_node()
