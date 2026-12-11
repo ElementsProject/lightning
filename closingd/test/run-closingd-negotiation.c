@@ -245,6 +245,10 @@ static void run_case(void)
 	assert(!expect_warning);
 	assert(completed == 1);
 	assert(received >= 1 && sent >= 1);
+	if (funder == REMOTE && amount_sat_greater_eq(first_remote, initial)) {
+		assert(received == 1 && sent == 1);
+		assert(amount_sat_eq(last_local, first_remote));
+	}
 }
 
 static void check_case_once(void)
@@ -290,9 +294,15 @@ int main(int argc UNUSED, char *argv[])
 		for (size_t high = 0; high < 2; high++) {
 			high_remote = (high == 0);
 			initial_offer = WIDE;
-			for (reply = ZERO; reply <= AGREE; reply++) {
-				expect_warning = reply <= CROSS;
+			if (funder == REMOTE && high_remote) {
+				reply = AGREE;
+				expect_warning = false;
 				check_case();
+			} else {
+				for (reply = ZERO; reply <= AGREE; reply++) {
+					expect_warning = reply <= CROSS;
+					check_case();
+				}
 			}
 			reply = AGREE;
 			expect_warning = false;
