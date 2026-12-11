@@ -671,6 +671,8 @@ int main(int argc, char *argv[])
 	while (!got_peer_complete || !got_our_sig) {
 		clean_tmpctx();
 		msg = peer_read(tmpctx, pps);
+		if (handle_peer_error_or_warning(pps, msg))
+			continue;
 
 		switch (fromwire_peektype(msg)) {
 		case WIRE_CLOSING_COMPLETE:
@@ -727,8 +729,6 @@ int main(int argc, char *argv[])
         case WIRE_REPLY_SHORT_CHANNEL_IDS_END:
         case WIRE_PING:
         case WIRE_PONG:
-        case WIRE_WARNING:
-        case WIRE_ERROR:
         case WIRE_ONION_MESSAGE:
         case WIRE_PEER_STORAGE:
         case WIRE_PEER_STORAGE_RETRIEVAL:
@@ -736,6 +736,11 @@ int main(int argc, char *argv[])
 			status_debug("Ignoring message type %d in simple close",
 				fromwire_peektype(msg));
 			break;
+
+		case WIRE_WARNING:
+		case WIRE_ERROR:
+			/* Already handled by handle_peer_error_or_warning(). */
+			abort();
 
 		/* These are unexpected messages. Warn the peer */
         case WIRE_INIT:
