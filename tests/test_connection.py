@@ -84,6 +84,79 @@ def test_connect_basic(node_factory):
     assert l1.rpc.listpeers(l2id)['peers'][0]['num_channels'] == 2
 
 
+@pytest.mark.xfail(strict=True)
+def test_short_and_truncated_frames_disconnect(node_factory):
+    """Short (<2-byte) frames and truncated known messages must close the peer."""
+    l1 = node_factory.get_node(options={"dev-no-ping-timer": None})
+
+    WIRE_ONION_MESSAGE = 513
+    WIRE_QUERY_SHORT_CHANNEL_IDS = 261
+    WIRE_QUERY_CHANNEL_RANGE = 263
+
+    cases = [
+        ("empty", b""),
+        ("1-byte", b"\x01"),
+        ("truncated pong", struct.pack(">H", WIRE_PONG)),
+        ("truncated onion_message", struct.pack(">H", WIRE_ONION_MESSAGE)),
+        (
+            "truncated query_short_channel_ids",
+            struct.pack(">H", WIRE_QUERY_SHORT_CHANNEL_IDS),
+        ),
+        (
+            "truncated query_channel_range",
+            struct.pack(">H", WIRE_QUERY_CHANNEL_RANGE),
+        ),
+    ]
+
+    for idx, (label, payload) in enumerate(cases):
+        lconn = wire.connect(
+            wire.PrivateKey(bytes([0x30 + idx] * 32)),
+            wire.PublicKey(bytes.fromhex(l1.info["id"])),
+            "127.0.0.1",
+            l1.port,
+        )
+        lconn.connection.settimeout(3)
+        msg = lconn.read_message()
+        assert struct.unpack(">H", msg[:2])[0] == WIRE_INIT
+        body = msg[2:]
+        glen = struct.unpack(">H", body[0:2])[0]
+        off = 2 + glen
+        fstart = off + 2
+        flen = struct.unpack(">H", body[off:fstart])[0]
+        fend = fstart + flen
+        theirs = body[fstart:fend]
+        lconn.send_message(
+            struct.pack(">HH", WIRE_INIT, 0) + struct.pack(">H", len(theirs)) + theirs
+        )
+
+        # Wait until connectd finishes init before sending malformed frame.
+        lconn.send_message(struct.pack(">HHH", WIRE_PING, 1, 0))
+        while True:
+            m = lconn.read_message()
+            if struct.unpack(">H", m[:2])[0] == WIRE_PONG:
+                break
+
+        lconn.send_message(payload)
+
+        # Expect a warning followed by EOF / connection close.
+        saw_warning = False
+        closed = False
+        try:
+            while True:
+                m = lconn.read_message()
+                if not m:
+                    closed = True
+                    break
+                if struct.unpack(">H", m[:2])[0] == WIRE_WARNING:
+                    saw_warning = True
+        except (EOFError, OSError, ValueError):
+            closed = True
+
+        lconn.connection.close()
+        assert saw_warning, f"expected warning for {label}"
+        assert closed, f"expected connection close for {label}"
+
+
 def test_remote_addr(node_factory, bitcoind):
     """Check address discovery (BOLT1 #917) init remote_addr works as designed:
 
