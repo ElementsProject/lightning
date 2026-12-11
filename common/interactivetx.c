@@ -896,8 +896,11 @@ char *process_interactivetx_updates(const tal_t *ctx,
 				       tal_hex(ctx, msg));
 		}
 
-		if (!(we_complete && they_complete))
-			send_next(ctx, ictx, &we_complete);
+		if (!(we_complete && they_complete)) {
+			error = send_next(ctx, ictx, &we_complete);
+			if (error)
+				return error;
+		}
 	}
 
 	/* Sort psbt! */
