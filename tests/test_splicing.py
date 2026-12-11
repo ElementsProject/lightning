@@ -5,7 +5,12 @@ import pytest
 import threading
 import unittest
 from utils import (
-    sync_blockheight, wait_for, TEST_NETWORK, first_scid, only_one
+    sync_blockheight,
+    wait_for,
+    TEST_NETWORK,
+    first_scid,
+    only_one,
+    serialize_payload_tlv,
 )
 
 # The DB version right before the two channel_funding_inflights.funding_feerate
@@ -1025,3 +1030,330 @@ def test_splice_tx_add_output_sum_above_max_supply(node_factory, bitcoind):
 
     # l2 run the checks and fails the splice producing the rpc error above
     l2.daemon.is_in_log(error_match)
+
+
+def _splice_in_and_confirm(
+    bitcoind, initiator, peer, chan_id, amount_sat, confirm=True, sync_nodes=None
+):
+    psbt_amount = f"{amount_sat + 20000}sat"
+    funds_result = initiator.rpc.fundpsbt(psbt_amount, 0, 0, excess_as_change=True)
+    result = initiator.rpc.splice_init(chan_id, amount_sat, funds_result["psbt"])
+    result = initiator.rpc.splice_update(chan_id, result["psbt"])
+    assert result["commitments_secured"] is False
+    result = initiator.rpc.splice_update(chan_id, result["psbt"])
+    assert result["commitments_secured"] is True
+    result = initiator.rpc.signpsbt(result["psbt"])
+    result = initiator.rpc.splice_signed(chan_id, result["signed_psbt"])
+
+    wait_for(
+        lambda: (
+            only_one(initiator.rpc.listpeerchannels(peer.info["id"])["channels"])[
+                "state"
+            ]
+            == "CHANNELD_AWAITING_SPLICE"
+        )
+    )
+    wait_for(
+        lambda: (
+            only_one(peer.rpc.listpeerchannels(initiator.info["id"])["channels"])[
+                "state"
+            ]
+            == "CHANNELD_AWAITING_SPLICE"
+        )
+    )
+    wait_for(lambda: result["txid"] in bitcoind.rpc.getrawmempool())
+
+    if confirm:
+        bitcoind.generate_block(1, wait_for_mempool=result["txid"])
+        # Sync before announcing so peers don't reject the new SCID as future.
+        sync_blockheight(bitcoind, sync_nodes or [initiator, peer])
+        bitcoind.generate_block(5)
+        wait_for(
+            lambda: (
+                only_one(initiator.rpc.listpeerchannels(peer.info["id"])["channels"])[
+                    "state"
+                ]
+                == "CHANNELD_NORMAL"
+            )
+        )
+        wait_for(
+            lambda: (
+                only_one(peer.rpc.listpeerchannels(initiator.info["id"])["channels"])[
+                    "state"
+                ]
+                == "CHANNELD_NORMAL"
+            )
+        )
+    return result["txid"]
+
+
+@pytest.mark.openchannel("v1")
+@pytest.mark.openchannel("v2")
+@unittest.skipIf(
+    TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
+)
+def test_splice_forward_held_htlc(node_factory, bitcoind):
+    """Hold an incoming HTLC in htlc_accepted, splice the outgoing channel, and forward it."""
+    hold_plugin = os.path.join(os.getcwd(), "tests/plugins/htlc_accepted-hold.py")
+    l1, l2, l3 = node_factory.line_graph(
+        3,
+        fundamount=1000000,
+        wait_for_announce=True,
+        opts=[{"allow_warning": True}, {"plugin": hold_plugin}, {}],
+    )
+    l2.fundwallet(1000000)
+    chan_id = l2.get_channel_id(l3)
+    old_scid = only_one(l2.rpc.listpeerchannels(l3.info["id"])["channels"])[
+        "short_channel_id"
+    ]
+
+    # 1. Held HTLC targeting pre-splice SCID, continued after splice confirms.
+    inv1 = l3.rpc.invoice(10000000, "held_pre_scid", "desc")
+    route1 = l1.single_route(l3.info["id"], 10000000, cltv=24)
+    l1.rpc.sendpay(route1, inv1["payment_hash"], payment_secret=inv1["payment_secret"])
+    l2.daemon.wait_for_log(f"holding htlc {inv1['payment_hash']}")
+
+    _splice_in_and_confirm(bitcoind, l2, l3, chan_id, 100000, sync_nodes=[l1, l2, l3])
+    chan = only_one(l2.rpc.listpeerchannels(l3.info["id"])["channels"])
+    assert chan["channel_id"] == chan_id
+    assert chan["short_channel_id"] != old_scid
+    wait_for(
+        lambda: len(l1.rpc.listchannels(chan["short_channel_id"])["channels"]) == 2
+    )
+
+    l2.rpc.releasehtlc(payment_hash=inv1["payment_hash"])
+    l1.rpc.waitsendpay(inv1["payment_hash"])
+
+    # 2. Held HTLC with dummy SCID (LSP style), continued after splice with forward_to + payload.
+    inv2 = l3.rpc.invoice(10000000, "held_dummy_scid", "desc")
+    route2 = l1.single_route(l3.info["id"], 10000000, cltv=24)
+    route2[1]["short_channel_id_dir"] = "1x0x0/0"
+    l1.rpc.sendpay(route2, inv2["payment_hash"], payment_secret=inv2["payment_secret"])
+    l2.daemon.wait_for_logs(
+        [r"No peer channel with scid=1x0x0", f"holding htlc {inv2['payment_hash']}"]
+    )
+    held_onion = l2.rpc.listheldhtlcs()["htlcs"][inv2["payment_hash"]]
+
+    _splice_in_and_confirm(bitcoind, l2, l3, chan_id, 100000, sync_nodes=[l1, l2, l3])
+    new_scid = only_one(l2.rpc.listpeerchannels(l3.info["id"])["channels"])[
+        "short_channel_id"
+    ]
+    wait_for(lambda: len(l1.rpc.listchannels(new_scid)["channels"]) == 2)
+
+    # Strip leading bigsize length byte: htlc_accepted payload takes raw TLV bytes.
+    new_payload = serialize_payload_tlv(
+        held_onion["forward_msat"], 0, new_scid, held_onion["outgoing_cltv_value"]
+    )[1:].hex()
+    l2.rpc.releasehtlc(
+        payment_hash=inv2["payment_hash"], forward_to=chan_id, payload=new_payload
+    )
+    l1.rpc.waitsendpay(inv2["payment_hash"])
+
+    # 3. Held HTLC forwarded while the splice is still unconfirmed (CHANNELD_AWAITING_SPLICE).
+    inv3 = l3.rpc.invoice(10000000, "held_unconfirmed_splice", "desc")
+    route3 = l1.single_route(l3.info["id"], 10000000, cltv=24)
+    l1.rpc.sendpay(route3, inv3["payment_hash"], payment_secret=inv3["payment_secret"])
+    l2.daemon.wait_for_log(f"holding htlc {inv3['payment_hash']}")
+
+    txid3 = _splice_in_and_confirm(bitcoind, l2, l3, chan_id, 100000, confirm=False)
+    l2.rpc.releasehtlc(payment_hash=inv3["payment_hash"])
+    l1.rpc.waitsendpay(inv3["payment_hash"])
+
+    bitcoind.generate_block(1, wait_for_mempool=txid3)
+    sync_blockheight(bitcoind, [l1, l2, l3])
+    bitcoind.generate_block(5)
+    wait_for(
+        lambda: (
+            only_one(l2.rpc.listpeerchannels(l3.info["id"])["channels"])["state"]
+            == "CHANNELD_NORMAL"
+        )
+    )
+    wait_for(
+        lambda: (
+            only_one(l3.rpc.listpeerchannels(l2.info["id"])["channels"])["state"]
+            == "CHANNELD_NORMAL"
+        )
+    )
+    sync_blockheight(bitcoind, [l1, l2, l3])
+    assert l2.db_query("SELECT count(*) as c FROM channeltxs;")[0]["c"] == 0
+
+
+@pytest.mark.openchannel("v1")
+@pytest.mark.openchannel("v2")
+@unittest.skipIf(
+    TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
+)
+def test_splice_with_pending_htlc_settle(node_factory, bitcoind):
+    """Committed HTLCs on the spliced channel itself can be fulfilled and failed after lock-in."""
+    hold_plugin = os.path.join(os.getcwd(), "tests/plugins/htlc_accepted-hold.py")
+    l1, l2 = node_factory.line_graph(
+        2,
+        fundamount=1000000,
+        wait_for_announce=True,
+        opts=[{}, {"plugin": hold_plugin, "htlc-hold-all": True}],
+    )
+    chan_id = l1.get_channel_id(l2)
+
+    inv_ok = l2.rpc.invoice(10000000, "settle_ok", "desc")
+    inv_fail = l2.rpc.invoice(10000000, "settle_fail", "desc")
+    route = l1.single_route(l2.info["id"], 10000000, cltv=24)
+
+    l1.rpc.sendpay(
+        route, inv_ok["payment_hash"], payment_secret=inv_ok["payment_secret"]
+    )
+    l1.rpc.sendpay(
+        route, inv_fail["payment_hash"], payment_secret=inv_fail["payment_secret"]
+    )
+    wait_for(lambda: len(only_one(l2.rpc.listpeerchannels()["channels"])["htlcs"]) == 2)
+    l2.daemon.wait_for_logs(
+        [
+            f"holding htlc {inv_ok['payment_hash']}",
+            f"holding htlc {inv_fail['payment_hash']}",
+        ]
+    )
+
+    _splice_in_and_confirm(bitcoind, l1, l2, chan_id, 100000)
+
+    # Both HTLCs must still be pending on the locked spliced channel.
+    assert len(only_one(l1.rpc.listpeerchannels()["channels"])["htlcs"]) == 2
+    assert len(only_one(l2.rpc.listpeerchannels()["channels"])["htlcs"]) == 2
+
+    l2.rpc.releasehtlc(payment_hash=inv_ok["payment_hash"], result="continue")
+    l2.rpc.releasehtlc(
+        payment_hash=inv_fail["payment_hash"], result="fail", failure_message="2002"
+    )
+
+    res = l1.rpc.waitsendpay(inv_ok["payment_hash"])
+    paid_inv = only_one(l2.rpc.listinvoices(label="settle_ok")["invoices"])
+    assert paid_inv["status"] == "paid"
+    assert res["payment_preimage"] == paid_inv["payment_preimage"]
+    with pytest.raises(RpcError, match="WIRE_TEMPORARY_NODE_FAILURE"):
+        l1.rpc.waitsendpay(inv_fail["payment_hash"])
+
+    wait_for(lambda: only_one(l1.rpc.listpeerchannels()["channels"])["htlcs"] == [])
+    wait_for(lambda: only_one(l2.rpc.listpeerchannels()["channels"])["htlcs"] == [])
+    sync_blockheight(bitcoind, [l1, l2])
+    assert l1.db_query("SELECT count(*) as c FROM channeltxs;")[0]["c"] == 0
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.openchannel("v1")
+@pytest.mark.openchannel("v2")
+@unittest.skipIf(
+    TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
+)
+def test_splice_in_forward_above_initial_capacity(node_factory, bitcoind):
+    """Forwarding a held HTLC larger than pre-splice capacity after JIT splice-in."""
+    hold_plugin = os.path.join(os.getcwd(), "tests/plugins/htlc_accepted-hold.py")
+    l1 = node_factory.get_node(allow_warning=True)
+    l2 = node_factory.get_node(options={"plugin": hold_plugin})
+    l3 = node_factory.get_node()
+    node_factory.join_nodes([l1, l2], fundamount=1000000, wait_for_announce=True)
+    node_factory.join_nodes([l2, l3], fundamount=100000, wait_for_announce=True)
+
+    l2.fundwallet(1000000)
+    chan_id = l2.get_channel_id(l3)
+
+    # 150k sat exceeds l2-l3's initial 100k sat capacity.
+    amount_msat = 150000000
+    inv = l3.rpc.invoice(amount_msat, "jit_splice_in", "desc")
+    scid_12 = only_one(l1.rpc.listpeerchannels(l2.info["id"])["channels"])[
+        "short_channel_id"
+    ]
+    scid_23 = only_one(l2.rpc.listpeerchannels(l3.info["id"])["channels"])[
+        "short_channel_id"
+    ]
+    # Fee on l2->l3 defaults to base=1000 msat, ppm=10.
+    fee_msat = 1000 + (amount_msat * 10) // 1000000
+    route = [
+        {
+            "id": l2.info["id"],
+            "channel": scid_12,
+            "direction": 1 if l1.info["id"] > l2.info["id"] else 0,
+            "amount_msat": amount_msat + fee_msat,
+            "delay": 30,
+            "style": "tlv",
+        },
+        {
+            "id": l3.info["id"],
+            "channel": scid_23,
+            "direction": 1 if l2.info["id"] > l3.info["id"] else 0,
+            "amount_msat": amount_msat,
+            "delay": 24,
+            "style": "tlv",
+        },
+    ]
+
+    l1.rpc.sendpay(route, inv["payment_hash"], payment_secret=inv["payment_secret"])
+    l2.daemon.wait_for_log(f"holding htlc {inv['payment_hash']}")
+
+    _splice_in_and_confirm(bitcoind, l2, l3, chan_id, 200000, sync_nodes=[l1, l2, l3])
+
+    l2.rpc.releasehtlc(payment_hash=inv["payment_hash"])
+    l1.rpc.waitsendpay(inv["payment_hash"])
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.openchannel("v1")
+@pytest.mark.openchannel("v2")
+@unittest.skipIf(
+    TEST_NETWORK != "regtest", "elementsd doesnt yet support PSBT features we need"
+)
+def test_splice_updates_htlc_maximum_msat(node_factory, bitcoind):
+    """Splice-in raises default htlc_maximum_msat (respecting caps) and splice-out clamps it."""
+    # l2 caps htlc_maximum_msat globally at 250k sat; l1 has no global cap.
+    l1, l2 = node_factory.line_graph(
+        2,
+        fundamount=100000,
+        wait_for_announce=True,
+        opts=[{}, {"htlc-maximum-msat": "250000sat"}],
+    )
+    l1.fundwallet(1000000)
+    chan_id = l1.get_channel_id(l2)
+
+    def htlc_max(node):
+        return int(
+            only_one(node.rpc.listpeerchannels()["channels"])["maximum_htlc_out_msat"]
+        )
+
+    # Initial 100k sat channel: 1% reserve = 1k sat -> 99k sat max on both sides.
+    assert htlc_max(l1) == 99000000
+    assert htlc_max(l2) == 99000000
+
+    # Splice in +200k sat -> 300k sat total (1% reserve = 3k sat -> 297k sat possible).
+    _splice_in_and_confirm(bitcoind, l1, l2, chan_id, 200000)
+    assert htlc_max(l1) == 297000000
+    # l2 must still respect its global --htlc-maximum-msat cap.
+    assert htlc_max(l2) == 250000000
+
+    # Explicit per-channel cap via setchannel must survive a splice-in.
+    l1.rpc.setchannel(chan_id, htlcmax="150000sat")
+    assert htlc_max(l1) == 150000000
+    _splice_in_and_confirm(bitcoind, l1, l2, chan_id, 100000)
+    assert htlc_max(l1) == 150000000
+
+    # Splice out below l1's 150k cap (400k -> ~100k): both sides must clamp to new capacity.
+    out_psbt = l1.rpc.addpsbtoutput(290000)["psbt"]
+    res = l1.rpc.splice_init(chan_id, -300000, out_psbt)
+    res = l1.rpc.splice_update(chan_id, res["psbt"])
+    assert res["commitments_secured"] is False
+    res = l1.rpc.splice_update(chan_id, res["psbt"])
+    assert res["commitments_secured"] is True
+    res = l1.rpc.splice_signed(chan_id, res["psbt"])
+    wait_for(lambda: res["txid"] in bitcoind.rpc.getrawmempool())
+    bitcoind.generate_block(6, wait_for_mempool=res["txid"])
+    wait_for(
+        lambda: (
+            only_one(l1.rpc.listpeerchannels()["channels"])["state"]
+            == "CHANNELD_NORMAL"
+        )
+    )
+    wait_for(
+        lambda: (
+            only_one(l2.rpc.listpeerchannels()["channels"])["state"]
+            == "CHANNELD_NORMAL"
+        )
+    )
+
+    assert htlc_max(l1) == 99000000
+    assert htlc_max(l2) == 99000000
