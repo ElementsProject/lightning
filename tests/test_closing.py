@@ -5510,7 +5510,6 @@ def test_closing_non_funder_accepts_higher_fee(node_factory, bitcoind, quickclos
     assert len([line for line in l2.daemon.logs if 'sending fee offer ' in line]) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="legacy closingd aborts on initial peer offer above max fee")
 def test_closing_legacy_high_initial_peer_offer(node_factory, bitcoind):
     """In legacy negotiation (without fee_range), an opener must negotiate
     down a peer's initial offer that exceeds our max fee rather than

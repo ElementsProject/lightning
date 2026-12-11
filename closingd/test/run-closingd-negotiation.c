@@ -27,6 +27,9 @@ static enum side funder;
 static enum reply reply;
 static enum initial_offer initial_offer;
 static bool expect_warning, high_remote, use_quickclose;
+static const char *expected_warning_substr;
+static u32 test_max_feerate = 200000;
+static struct amount_sat test_max_fee;
 static size_t received, sent, completed;
 static struct channel_id cid;
 static struct bitcoin_outpoint funding;
@@ -88,8 +91,11 @@ void test_peer_failed_warn(struct per_peer_state *pps,
 {
 	assert(expect_warning);
 	assert(memcmp(channel_id, &cid, sizeof(cid)) == 0);
-	assert(strstr(fmt, "outside negotiation range"));
-	assert(received == 2);
+	assert(strstr(fmt, expected_warning_substr
+			   ? expected_warning_substr
+			   : "outside negotiation range"));
+	if (!expected_warning_substr)
+		assert(received == 2);
 	assert(completed == 0);
 	tal_free(tal_parent(pps));
 	cleanup();
@@ -162,6 +168,7 @@ void test_peer_write(struct per_peer_state *pps UNUSED, const void *msg TAKES)
 	assert(fromwire_closing_signed(tmpctx, msg, &channel_id, &last_local,
 				      &sig, &tlvs));
 	assert((tlvs && tlvs->fee_range) == use_quickclose);
+	assert(amount_sat_less_eq(last_local, test_max_fee));
 	sent++;
 	tal_free_if_taken(msg);
 }
@@ -227,8 +234,9 @@ static void run_case(void)
 	calc_fee_bounds(closing_tx_weight_estimate(scripts, wscript, outputs,
 						 AMOUNT_SAT(1000000), AMOUNT_SAT(546),
 						 NULL, NULL),
-			1000, 3750, 200000, AMOUNT_SAT(1000000), funder,
+			1000, 3750, test_max_feerate, AMOUNT_SAT(1000000), funder,
 			&min, &initial, &max);
+	test_max_fee = max;
 	first_remote = high_remote ? AMOUNT_SAT(50000) : AMOUNT_SAT(1000);
 	if (initial_offer == ADJACENT)
 		first_remote = offset(initial, high_remote);
@@ -239,7 +247,7 @@ static void run_case(void)
 	initmsg = towire_closingd_init(NULL, chainparams, &cid, &funding,
 				      AMOUNT_SAT(1000000), &pubkey[LOCAL], &pubkey[REMOTE],
 				      funder, outputs[LOCAL], outputs[REMOTE], AMOUNT_SAT(546),
-				      1000, 3750, 200000, NULL, NULL, scripts[LOCAL], scripts[REMOTE],
+				      1000, 3750, test_max_feerate, NULL, NULL, scripts[LOCAL], scripts[REMOTE],
 				      50, CLOSING_FEE_NEGOTIATION_STEP_UNIT_PERCENTAGE, use_quickclose, NULL);
 	assert(closingd_main(1, argv) == 0);
 	assert(!expect_warning);
@@ -310,6 +318,25 @@ int main(int argc UNUSED, char *argv[])
 				check_case();
 		}
 	}
+
+	/* Legacy peer initially offering above our max fee must be negotiated
+	 * down without exceeding max_fee_to_accept. */
+	funder = LOCAL;
+	high_remote = true;
+	initial_offer = WIDE;
+	test_max_feerate = 6000;
+	reply = AGREE;
+	expect_warning = false;
+	check_case();
+
+	/* If peer's offer stays above our max fee with no room to step,
+	 * closingd fails with a warning instead of exceeding max_fee. */
+	initial_offer = ADJACENT;
+	test_max_feerate = 3750;
+	expect_warning = true;
+	expected_warning_substr = "above maximum acceptable";
+	check_case();
+
 	cleanup();
 	return 0;
 }
