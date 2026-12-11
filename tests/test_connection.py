@@ -156,6 +156,52 @@ def test_short_and_truncated_frames_disconnect(node_factory):
         assert closed, f"expected connection close for {label}"
 
 
+@pytest.mark.xfail(strict=True)
+def test_init_reject_warning_noise_framing(node_factory):
+    """Rejection warning on init feature mismatch must use Noise framing."""
+    l1 = node_factory.get_node()
+
+    # Unknown compulsory (even) feature bit 200 -> "Unsupported feature 200"
+    lconn = wire.connect(
+        wire.PrivateKey(bytes([0x21] * 32)),
+        wire.PublicKey(bytes.fromhex(l1.info["id"])),
+        "127.0.0.1",
+        l1.port,
+    )
+    lconn.connection.settimeout(5)
+    msg = lconn.read_message()
+    assert struct.unpack(">H", msg[:2])[0] == WIRE_INIT
+
+    feats = featurebits(200)
+    lconn.send_message(
+        struct.pack(">HH", WIRE_INIT, 0) + struct.pack(">H", len(feats)) + feats
+    )
+    reply = lconn.read_message()
+    assert struct.unpack(">H", reply[:2])[0] == WIRE_WARNING
+    assert b"Unsupported feature 200" in reply
+    lconn.connection.close()
+
+    # Missing dependency: basic_mpp (17) without payment_secret (15)
+    lconn = wire.connect(
+        wire.PrivateKey(bytes([0x22] * 32)),
+        wire.PublicKey(bytes.fromhex(l1.info["id"])),
+        "127.0.0.1",
+        l1.port,
+    )
+    lconn.connection.settimeout(5)
+    msg = lconn.read_message()
+    assert struct.unpack(">H", msg[:2])[0] == WIRE_INIT
+
+    feats = featurebits(17)
+    lconn.send_message(
+        struct.pack(">HH", WIRE_INIT, 0) + struct.pack(">H", len(feats)) + feats
+    )
+    reply = lconn.read_message()
+    assert struct.unpack(">H", reply[:2])[0] == WIRE_WARNING
+    assert b"Feature 16 requires feature 14" in reply
+    lconn.connection.close()
+
+
 def test_remote_addr(node_factory, bitcoind):
     """Check address discovery (BOLT1 #917) init remote_addr works as designed:
 
