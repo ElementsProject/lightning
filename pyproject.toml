@@ -61,6 +61,7 @@ members = [
   "contrib/pyln-spec/bolt4",
   "contrib/pyln-spec/bolt7",
   "contrib/pytest-trackflaky",
+  "contrib/pytest-globalfixtures",
 ]
 
 [tool.uv.sources]
@@ -73,4 +74,5 @@ pyln-bolt2 = { workspace = true }
 pyln-bolt4 = { workspace = true }
 pyln-bolt7 = { workspace = true }
 pytest-trackflaky = { workspace = true }
+pytest-globalfixtures = { workspace = true }
 pyln-testing = { workspace = true }
