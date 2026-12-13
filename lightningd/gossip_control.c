@@ -354,16 +354,16 @@ static struct command_result *json_setleaserates(struct command *cmd,
 	struct json_stream *res;
 	struct lease_rates *rates;
 	struct amount_msat *channel_fee_base_msat, *lease_base_msat;
-	u32 *lease_basis, *channel_fee_max_ppt, *funding_weight;
+	u16 *lease_basis, *channel_fee_max_ppt, *funding_weight;
 
 	if (!param_check(cmd, buffer, params,
 			 p_req("lease_fee_base_msat", param_msat, &lease_base_msat),
-			 p_req("lease_fee_basis", param_number, &lease_basis),
-			 p_req("funding_weight", param_number, &funding_weight),
+			 p_req("lease_fee_basis", param_u16, &lease_basis),
+			 p_req("funding_weight", param_u16, &funding_weight),
 			 p_req("channel_fee_max_base_msat", param_msat,
 			       &channel_fee_base_msat),
 			 p_req("channel_fee_max_proportional_thousandths",
-			       param_number, &channel_fee_max_ppt),
+			       param_u16, &channel_fee_max_ppt),
 			 NULL))
 		return command_param_failed();
 
