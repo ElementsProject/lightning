@@ -1,151 +1,171 @@
 #define NDEBUG 1
 #include "config.h"
+#include <assert.h>
 #include <plugins/askrene/child/priorityqueue.h>
+#include <stdint.h>
+#include <string.h>
 
-/* priorityqueue: a data structure for pairs (key, value) with
- * 0<=key<max_num_elements, with easy access to elements by key and the pair
- * with the smallest value. */
-struct priorityqueue {
-	s64 *value;
-	u32 *base;
-	u32 **heapptr;
-	size_t heapsize;
-	struct gheap_ctx gheap_ctx;
-};
+#define PQ_NOT_IN_HEAP UINT32_MAX
 
 static const s64 INFINITE = INT64_MAX;
 
-/* Required a global priorityqueue for gheap. */
-static struct priorityqueue *global_priorityqueue;
+struct pq_entry {
+	s64 value;
+	u32 key;
+};
 
-/* The heap comparer for priorityqueue search. Since the top element must be the
- * one with the smallest value, we use the operator >, rather than <. */
-static int priorityqueue_less_comparer(const void *const ctx UNUSED,
-				       const void *const a,
-				       const void *const b) {
-	return global_priorityqueue->value[*(u32 *)a] >
-	       global_priorityqueue->value[*(u32 *)b];
+/* Indexed binary min-heap for pairs (key, value) with 0 <= key < maxsize. */
+struct priorityqueue {
+	s64 *value;
+	struct pq_entry *heap;
+	u32 *pos;
+	u32 *touched;
+	size_t num_touched;
+	size_t heapsize;
+	size_t maxsize;
+};
+
+static void sift_up(struct priorityqueue *q, size_t root, size_t idx,
+		    struct pq_entry e)
+{
+	while (idx > root) {
+		size_t parent = (idx - 1) >> 2;
+		if (q->heap[parent].value <= e.value)
+			break;
+		q->heap[idx] = q->heap[parent];
+		q->pos[q->heap[idx].key] = idx;
+		idx = parent;
+	}
+	q->heap[idx] = e;
+	q->pos[e.key] = idx;
 }
 
-/* The heap move operator for priorityqueue search. */
-static void priorityqueue_item_mover(void *const dst, const void *const src) {
-	u32 src_idx = *(u32 *)src;
-	*(u32 *)dst = src_idx;
+static void sift_down(struct priorityqueue *q, size_t root, struct pq_entry e)
+{
+	const size_t n = q->heapsize;
+	size_t idx = root;
 
-	/* we keep track of the pointer position of each element in the heap,
-	 * for easy update. */
-	global_priorityqueue->heapptr[src_idx] = dst;
+	for (;;) {
+		size_t c = (idx << 2) + 1;
+		if (c >= n)
+			break;
+		size_t best = c;
+		s64 best_val = q->heap[c].value;
+		size_t end = c + 4;
+		if (end > n)
+			end = n;
+		for (size_t j = c + 1; j < end; j++) {
+			if (q->heap[j].value < best_val) {
+				best = j;
+				best_val = q->heap[j].value;
+			}
+		}
+		if (e.value <= best_val)
+			break;
+		q->heap[idx] = q->heap[best];
+		q->pos[q->heap[idx].key] = idx;
+		idx = best;
+	}
+	q->heap[idx] = e;
+	q->pos[e.key] = idx;
 }
 
-/* Allocation of resources for the heap. */
 struct priorityqueue *priorityqueue_new(const tal_t *ctx,
-					size_t max_num_nodes) {
+					size_t max_num_nodes)
+{
 	struct priorityqueue *q = tal(ctx, struct priorityqueue);
-	/* check allocation */
-	if (!q) return NULL;
+	if (!q)
+		return NULL;
 
 	q->value = tal_arr(q, s64, max_num_nodes);
-	q->base = tal_arr(q, u32, max_num_nodes);
-	q->heapptr = tal_arrz(q, u32 *, max_num_nodes);
+	q->heap = tal_arr(q, struct pq_entry, max_num_nodes);
+	q->pos = tal_arr(q, u32, max_num_nodes);
+	q->touched = tal_arr(q, u32, max_num_nodes);
+	if (!q->value || !q->heap || !q->pos || !q->touched)
+		return tal_free(q);
 
-	/* check allocation */
-	if (!q->value || !q->base || !q->heapptr) return tal_free(q);
+	for (size_t i = 0; i < max_num_nodes; ++i)
+		q->value[i] = INFINITE;
+	memset(q->pos, 0xff, max_num_nodes * sizeof(u32));
 
+	q->num_touched = 0;
 	q->heapsize = 0;
-	q->gheap_ctx.fanout = 2;
-	q->gheap_ctx.page_chunks = 1024;
-	q->gheap_ctx.item_size = sizeof(q->base[0]);
-	q->gheap_ctx.less_comparer = priorityqueue_less_comparer;
-	q->gheap_ctx.less_comparer_ctx = NULL;
-	q->gheap_ctx.item_mover = priorityqueue_item_mover;
+	q->maxsize = max_num_nodes;
 	return q;
 }
 
-void priorityqueue_init(struct priorityqueue *q) {
-	const size_t max_num_nodes = tal_count(q->value);
-	q->heapsize = 0;
-	for (size_t i = 0; i < max_num_nodes; ++i) {
-		q->value[i] = INFINITE;
-		q->heapptr[i] = NULL;
+void priorityqueue_init(struct priorityqueue *q)
+{
+	for (size_t i = 0; i < q->heapsize; i++)
+		q->pos[q->heap[i].key] = PQ_NOT_IN_HEAP;
+	for (size_t i = 0; i < q->num_touched; i++) {
+		u32 k = q->touched[i];
+		q->value[k] = INFINITE;
+		q->pos[k] = PQ_NOT_IN_HEAP;
 	}
-}
-size_t priorityqueue_size(const struct priorityqueue *q) { return q->heapsize; }
-
-size_t priorityqueue_maxsize(const struct priorityqueue *q) {
-	return tal_count(q->value);
+	q->num_touched = 0;
+	q->heapsize = 0;
 }
 
-static void priorityqueue_append(struct priorityqueue *q, u32 key, s64 value) {
-	assert(priorityqueue_size(q) < priorityqueue_maxsize(q));
-	assert(key < priorityqueue_maxsize(q));
-
-	const size_t pos = q->heapsize;
-
-	q->base[pos] = key;
-	q->value[key] = value;
-	q->heapptr[key] = &(q->base[pos]);
-	q->heapsize++;
+size_t priorityqueue_size(const struct priorityqueue *q)
+{
+	return q->heapsize;
 }
 
-void priorityqueue_update(struct priorityqueue *q, u32 key, s64 value) {
-	assert(key < priorityqueue_maxsize(q));
+size_t priorityqueue_maxsize(const struct priorityqueue *q)
+{
+	return q->maxsize;
+}
 
-	if (!q->heapptr[key]) {
-		/* not in the heap */
-		priorityqueue_append(q, key, value);
-		global_priorityqueue = q;
-		gheap_restore_heap_after_item_increase(
-		    &q->gheap_ctx, q->base, q->heapsize,
-		    q->heapptr[key] - q->base);
-		global_priorityqueue = NULL;
+void priorityqueue_update(struct priorityqueue *q, u32 key, s64 value)
+{
+	assert(key < q->maxsize);
+
+	if (q->value[key] == INFINITE && value != INFINITE)
+		q->touched[q->num_touched++] = key;
+
+	u32 p = q->pos[key];
+	struct pq_entry e = {.value = value, .key = key};
+	if (p == PQ_NOT_IN_HEAP) {
+		size_t idx = q->heapsize++;
+		assert(idx < q->maxsize);
+		q->value[key] = value;
+		sift_up(q, 0, idx, e);
 		return;
 	}
 
-	if (q->value[key] > value) {
-		/* value decrease */
-		q->value[key] = value;
-
-		global_priorityqueue = q;
-		gheap_restore_heap_after_item_increase(
-		    &q->gheap_ctx, q->base, q->heapsize,
-		    q->heapptr[key] - q->base);
-		global_priorityqueue = NULL;
-	} else {
-		/* value increase */
-		q->value[key] = value;
-
-		global_priorityqueue = q;
-		gheap_restore_heap_after_item_decrease(
-		    &q->gheap_ctx, q->base, q->heapsize,
-		    q->heapptr[key] - q->base);
-		global_priorityqueue = NULL;
-	}
-	/* assert(gheap_is_heap(&q->gheap_ctx,
-	 *                      q->base,
-	 * 		        priorityqueue_size())); */
+	s64 old = q->value[key];
+	q->value[key] = value;
+	if (value < old)
+		sift_up(q, 0, p, e);
+	else if (value > old)
+		sift_down(q, p, e);
 }
 
-u32 priorityqueue_top(const struct priorityqueue *q) {
+u32 priorityqueue_top(const struct priorityqueue *q)
+{
 	assert(!priorityqueue_empty(q));
-	return q->base[0];
+	return q->heap[0].key;
 }
 
-bool priorityqueue_empty(const struct priorityqueue *q) {
+bool priorityqueue_empty(const struct priorityqueue *q)
+{
 	return q->heapsize == 0;
 }
 
-void priorityqueue_pop(struct priorityqueue *q) {
-	if (q->heapsize == 0) return;
+void priorityqueue_pop(struct priorityqueue *q)
+{
+	if (q->heapsize == 0)
+		return;
 
-	const u32 top = priorityqueue_top(q);
-	assert(q->heapptr[top] == q->base);
-
-	global_priorityqueue = q;
-	gheap_pop_heap(&q->gheap_ctx, q->base, q->heapsize--);
-	global_priorityqueue = NULL;
-	q->heapptr[top] = NULL;
+	const u32 top = q->heap[0].key;
+	q->pos[top] = PQ_NOT_IN_HEAP;
+	q->heapsize--;
+	if (q->heapsize > 0)
+		sift_down(q, 0, q->heap[q->heapsize]);
 }
 
-const s64 *priorityqueue_value(const struct priorityqueue *q) {
+const s64 *priorityqueue_value(const struct priorityqueue *q)
+{
 	return q->value;
 }
