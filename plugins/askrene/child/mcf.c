@@ -1,12 +1,11 @@
 #include "config.h"
 #include <assert.h>
-#include <ccan/asort/asort.h>
+#include <ccan/array_size/array_size.h>
 #include <ccan/bitmap/bitmap.h>
 #include <ccan/list/list.h>
 #include <ccan/tal/str/str.h>
 #include <ccan/tal/tal.h>
 #include <common/utils.h>
-#include <float.h>
 #include <inttypes.h>
 #include <math.h>
 #include <plugins/askrene/child/algorithm.h>
@@ -19,6 +18,7 @@
 #include <plugins/askrene/child/refine.h>
 #include <plugins/askrene/child/route_query.h>
 #include <stdint.h>
+#include <string.h>
 
 /* # Optimal payments
  *
@@ -233,52 +233,10 @@ static const struct amount_msat SINGLE_PATH_THRESHOLD = AMOUNT_MSAT(1000000);
  * */
 
 /*
- * We want to use the whole number here for convenience, but
- * we can't us a union, since bit order is implementation-defined and
- * we want chanidx on the highest bits:
- *
- * [ 0       1 2     3            4 5 6 ... 31 ]
- *   dual    part    chandir      chanidx
+ * Active forward arcs are densely indexed at even indices (0, 2, 4, ...) with
+ * each arc's residual dual at arc.idx ^ 1 (bit 0).
  */
 #define ARC_DUAL_BITOFF (0)
-#define ARC_PART_BITOFF (1)
-#define ARC_CHANDIR_BITOFF (1 + PARTS_BITS)
-#define ARC_CHANIDX_BITOFF (1 + PARTS_BITS + 1)
-#define ARC_CHANIDX_BITS  (32 - ARC_CHANIDX_BITOFF)
-
-/* How many arcs can we have for a single channel?
- * linearization parts, both directions, and dual */
-#define ARCS_PER_CHANNEL ((size_t)1 << (PARTS_BITS + 1 + 1))
-
-static inline void arc_to_parts(struct arc arc,
-				u32 *chanidx,
-				int *chandir,
-				u32 *part,
-				bool *dual)
-{
-	if (chanidx)
-		*chanidx = (arc.idx >> ARC_CHANIDX_BITOFF);
-	if (chandir)
-		*chandir = (arc.idx >> ARC_CHANDIR_BITOFF) & 1;
-	if (part)
-		*part = (arc.idx >> ARC_PART_BITOFF) & ((1 << PARTS_BITS)-1);
-	if (dual)
-		*dual = (arc.idx >> ARC_DUAL_BITOFF) & 1;
-}
-
-static inline struct arc arc_from_parts(u32 chanidx, int chandir, u32 part, bool dual)
-{
-	struct arc arc;
-
-	assert(part < CHANNEL_PARTS);
-	assert(chandir == 0 || chandir == 1);
-	assert(chanidx < (1U << ARC_CHANIDX_BITS));
-	arc.idx = ((u32)dual << ARC_DUAL_BITOFF)
-		| (part << ARC_PART_BITOFF)
-		| ((u32)chandir << ARC_CHANDIR_BITOFF)
-		| (chanidx << ARC_CHANIDX_BITOFF);
-	return arc;
-}
 
 #define MAX(x, y) (((x) > (y)) ? (x) : (y))
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
@@ -323,20 +281,39 @@ struct pay_parameters {
 	/* An homogeneous (same for every channel) constant (does not depend on
 	 * the amount we forward) probability of success. */
 	double const_success_probability;
+
+	/* Loop-invariant quantities precomputed once per network build */
+	u64 pay_amount;
+	double k;
+	double linear_const_cost;
 };
 
-/* Helper function.
- * Given an arc of the network (not residual) give me the flow. */
-static s64 get_arc_flow(
-		const s64 *arc_residual_capacity,
-		const struct graph *graph,
-		const struct arc arc)
-{
-	assert(!arc_is_dual(graph, arc));
-	struct arc dual = arc_dual(graph, arc);
-	assert(dual.idx < tal_count(arc_residual_capacity));
-	return arc_residual_capacity[dual.idx];
-}
+struct arc_features {
+	double prob;
+	double fee;
+	u32 delay;
+	u32 chan_dir;
+};
+
+struct linear_network {
+	struct graph *graph;
+	size_t num_fwd_arcs;
+	/* Indexed by fwd_idx = arc.idx >> 1 */
+	struct arc_features *features;
+	/* Indexed by arc.idx (0..2*num_fwd_arcs-1) */
+	s64 *arc_capacity;
+	double median_fee;
+	double median_prob;
+	double median_delay;
+	/* Reusable solver work buffers */
+	s64 *arc_cost;
+	s64 *work_capacity;
+	s64 *node_potential;
+	s64 *node_excess;
+	struct arc *prev;
+	struct pay_parameters params;
+	bool single_path;
+};
 
 /* Set *capacity to value, up to *cap_on_capacity.  Reduce cap_on_capacity */
 static void set_capacity(s64 *capacity, u64 value, u64 *cap_on_capacity)
@@ -370,165 +347,125 @@ double pickhardt_richter_probability(struct amount_msat low,
 	return amount_msat_ratio(good_states, all_states);
 }
 
-// TODO(eduardo): unit test this
+/* Fast constraints lookup: inline common path when capacities[chan_id] is cached. */
+static inline void get_constraints_fast(const struct route_query *rq,
+					const struct gossmap_chan *c,
+					u32 chan_id, int dir, size_t num_caps,
+					struct amount_msat *min,
+					struct amount_msat *max)
+{
+	if (chan_id < num_caps && rq->capacities[chan_id] != 0) {
+		*min = AMOUNT_MSAT(0);
+		*max = amount_msat(fp16_to_u64(rq->capacities[chan_id]) * 1000);
+		return;
+	}
+	get_constraints(rq, c, dir, min, max);
+}
+
 /* Split a directed channel into parts with linear cost function. */
 static void linearize_channel(const struct pay_parameters *params,
-			      const struct gossmap_chan *c, const int dir,
+			      const struct gossmap_chan *c,
+			      u32 chan_id, const int dir, size_t num_caps,
 			      s64 *capacity, double *cost,
 			      double flow_fee_adjustment)
 {
 	struct amount_msat mincap, maxcap;
 
 	/* This takes into account any payments in progress. */
-	get_constraints(params->rq, c, dir, &mincap, &maxcap);
+	get_constraints_fast(params->rq, c, chan_id, dir, num_caps,
+			     &mincap, &maxcap);
 
 	/* Assume if min > max, min is wrong */
 	if (amount_msat_greater(mincap, maxcap))
 		mincap = maxcap;
 
-	/* Allow headroom for fees */
-	if (!amount_msat_scale(&mincap, mincap, flow_fee_adjustment)) {
-		child_log(tmpctx, LOG_UNUSUAL,
-			  "%s: Couldn't scale down mincap=%s by %lf", __func__,
-			  fmt_amount_msat(tmpctx, mincap), flow_fee_adjustment);
+	u64 acc = params->accuracy.millisatoshis; /* Raw: flow unit division */
+	u64 a = 0;
+	if (!amount_msat_is_zero(mincap)) {
+		u64 min_msat = mincap.millisatoshis; /* Raw: fee headroom scaling */
+		if (flow_fee_adjustment != 1.0)
+			min_msat = (u64)(min_msat * flow_fee_adjustment);
+		a = min_msat / acc;
 	}
-	if (!amount_msat_scale(&maxcap, maxcap, flow_fee_adjustment)) {
-		child_log(tmpctx, LOG_UNUSUAL,
-			  "%s: Couldn't scale down maxcap=%s by %lf", __func__,
-			  fmt_amount_msat(tmpctx, maxcap), flow_fee_adjustment);
-	}
+	u64 max_msat = maxcap.millisatoshis; /* Raw: fee headroom scaling */
+	if (flow_fee_adjustment != 1.0)
+		max_msat = (u64)(max_msat * flow_fee_adjustment);
+	u64 b = 1 + max_msat / acc;
 
-	u64 a = amount_msat_ratio_floor(mincap, params->accuracy),
-	    b = 1 + amount_msat_ratio_floor(maxcap, params->accuracy);
+	u64 htlc_max_msat = gossmap_chan_htlc_max(c, dir).millisatoshis; /* Raw: cap */
+	u64 cap_on_capacity = MIN(htlc_max_msat / acc, params->pay_amount);
 
-	/* An extra bound on capacity, here we use it to reduce the flow such
-	 * that it does not exceed htlcmax.
-	 * The cap con capacity is not greater than the amount of payment units
-	 * (msat/accuracy). The way a channel is decomposed into linear cost
-	 * arcs (code below) in ascending cost order ensures that the only the
-	 * necessary capacity to forward the payment is allocated in the lower
-	 * cost arcs. This may lead to some arcs in the decomposition (at the
-	 * high cost end) to have a capacity of 0, and we can prune them while
-	 * keeping the solution optimal. */
-	u64 cap_on_capacity =
-	    MIN(amount_msat_ratio_floor(gossmap_chan_htlc_max(c, dir),
-					params->accuracy),
-		amount_msat_ratio_ceil(params->amount, params->accuracy));
-
-	const double flow_units = amount_msat_ratio(params->amount, params->accuracy);
-	const double k = 1000 * flow_units;
-
-	assert(params->const_success_probability > 0);
-	assert(params->const_success_probability <= 1.0);
-	/* Moving the entire payment through */
-	const double linear_const_cost =
-	    -log(params->const_success_probability) / flow_units;
+	const double k = params->k;
+	const double linear_const_cost = params->linear_const_cost;
 
 	set_capacity(&capacity[0], a, &cap_on_capacity);
 	cost[0] = k * linear_const_cost;
-	for(size_t i=1;i<CHANNEL_PARTS;++i)
-	{
-		set_capacity(&capacity[i], params->cap_fraction[i]*(b-a), &cap_on_capacity);
-
-		/* We have
-		 * 	cost(x) = - k log P_pickhardt(x)
-		 * where k is an arbitrary constant and P_pickhardt(x) is the probability
-		 * of success.  In the range a <= x < b
-		 * 	P_pickhardt(x) = 1 - (x-a)/(b-a) = 1 - t
-		 * t is the probability of failure and a convenient variable to
-		 * write down the piecewise linearization of -log P. In terms of
-		 * t the linearization of -log P in the ranges [0, 0.5, 0.8, 0.95]
-		 * produces the t-space slopes [0, 1.38, 3.05, 9.24], therefore the
-		 * slopes for cost(x) are
-		 * 	m_0 = 0
-		 * 	m_1 = 1.38 * k / (b-a)
-		 * 	m_2 = 3.05 * k / (b-a)
-		 * 	m_3 = 9.24 * k / (b-a)
-		 *
-		 * In the formula below cost_fraction[] corresponds to the
-		 * t-space slopes and k = T * 1000, being T the total payment
-		 * amount.
-		 *
-		 * The choice of k is based on the fact that cost[] is integer.
-		 * Simply letting k=1 makes the slopes zero for most of useful
-		 * arcs, eg. 1.38/(b-a) = 0. Since the slope has inverse units
-		 * of msats the natural choice of k is to have equivalent msats
-		 * units. With k = T * 1000 we neutralize the units of the slope
-		 * and we lift from zero a whole range of useful arc costs.
-		 * A linear arc will have a zero cost if (b-a) > 1000 * T
-		 * that is roughly an arc that can carry 1000T above the `a`
-		 * lower bound, therefore a probability of failure less than 1
-		 * in 1000.
-		 *
-		 * Introducing a constant probability of success factor works as
-		 * follows:
-		 * 	P_success(x) = P_const * P_pickhardt(x)
-		 *
-		 * 	cost(x) = -k log P_success(x)
-		 * 		= -k log P_const - k log P_pickhardt(x)
-		 *
-		 * A simple linearization strategy for a constant factor f is
-		 * simply consider linear_cost(x) = x * f / T, therefore
-		 * 	linear_cost(x) = (-k log P_const / T) * x + linear_pickhardt(x)
-		 * */
+	for (size_t i = 1; i < CHANNEL_PARTS; ++i) {
+		set_capacity(&capacity[i], params->cap_fraction[i] * (b - a),
+			     &cap_on_capacity);
 		cost[i] = k * (params->cost_fraction[i] / (b - a) +
 			       linear_const_cost);
 	}
 }
 
-static int cmp_double(const double *a, const double *b, void *unused)
+/* Hoare quickselect for the k-th smallest element in arr[0..n-1] (0-indexed).
+ * Stopping both pointers on equal elements keeps duplicate-heavy arrays O(n). */
+static double quickselect_double(double *arr, size_t n, size_t k)
 {
-	if (*a < *b)
-		return -1;
-	if (*a > *b)
-		return 1;
-	return 0;
+	size_t lo = 0, hi = n - 1;
+
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		double a = arr[lo], b = arr[mid], c = arr[hi];
+		double pivot;
+
+		if ((a <= b && b <= c) || (c <= b && b <= a))
+			pivot = b;
+		else if ((b <= a && a <= c) || (c <= a && a <= b))
+			pivot = a;
+		else
+			pivot = c;
+
+		size_t i = lo, j = hi;
+		for (;;) {
+			while (arr[i] < pivot)
+				i++;
+			while (arr[j] > pivot)
+				j--;
+			if (i >= j)
+				break;
+			double tmp = arr[i];
+			arr[i] = arr[j];
+			arr[j] = tmp;
+			i++;
+			j--;
+		}
+
+		if (k <= j)
+			hi = j;
+		else
+			lo = j + 1;
+	}
+	return arr[lo];
 }
 
-static double get_median(const tal_t *working_ctx,
-			 const struct graph *graph,
-			 const double *arc_cost)
+static double get_median_inplace(double *vals, size_t n)
 {
-	const size_t max_num_arcs = graph_max_num_arcs(graph);
-	double *cost_arr = tal_arr(working_ctx, double, max_num_arcs);
-	double result;
-	size_t n = 0;
-
-	for (struct arc arc = {.idx=0};arc.idx < max_num_arcs; ++arc.idx) {
-		/* scan real arcs, not unused id slots or dual arcs */
-		if (arc_is_dual(graph, arc) || !arc_enabled(graph, arc))
-			continue;
-		assert(n < max_num_arcs/2);
-		cost_arr[n] = arc_cost[arc.idx];
-		n++;
-	}
-
-	asort(cost_arr, n, cmp_double, NULL);
-
-	/* Empty network or too small value. */
 	if (n == 0)
-		result = 1;
-	else
-		result = cost_arr[n / 2];
+		return 1;
 
+	double result = quickselect_double(vals, n, n / 2);
 	if (result < 1e-6)
 		result = 1;
-
-	tal_free(cost_arr);
 	return result;
 }
 
-static void combine_cost_function(const tal_t *working_ctx,
-				  const struct graph *graph,
-				  const double *arc_prob_cost,
-				  const double *arc_fee_cost,
-				  const double *arc_delay_cost,
+static void combine_cost_function(struct linear_network *net,
 				  const s8 *biases,
 				  double fee_dial,
 				  double delay_dial,
 				  double per_hop_dial,
-				  double prob_dial,
-				  s64 *arc_cost)
+				  double prob_dial)
 {
 	assert(prob_dial >= 0);
 	assert(fee_dial >= 0);
@@ -537,61 +474,35 @@ static void combine_cost_function(const tal_t *working_ctx,
 	const double total_dial = prob_dial + fee_dial + delay_dial + per_hop_dial;
 	assert(fabs(total_dial - 1.0) < 1e-9);
 
-	/* probabilty and fee costs are not directly comparable!
-	 * Scale by ratio of (positive) medians. */
-	const double median_fee = get_median(working_ctx, graph, arc_fee_cost);
-	const double median_prob = get_median(working_ctx, graph, arc_prob_cost);
-	const double median_delay = get_median(working_ctx, graph, arc_delay_cost);
-	const double ln_30 = log(30);
-	const size_t max_num_arcs = graph_max_num_arcs(graph);
+	const double inv_median_fee = fee_dial / net->median_fee;
+	const double inv_median_delay = delay_dial / net->median_delay;
+	const double inv_median_prob = prob_dial / net->median_prob;
+	const double up_scale = net->median_fee * 100.0;
+	const double bias_scale = log(30) / 100.0;
 
-	for(struct arc arc = {.idx=0};arc.idx < max_num_arcs; ++arc.idx)
-	{
-		if (arc_is_dual(graph, arc) || !arc_enabled(graph, arc))
-			continue;
+	const struct arc_features *features = net->features;
+	s64 *arc_cost = net->arc_cost;
+	const size_t n = net->num_fwd_arcs;
 
-		const double pcost = arc_prob_cost[arc.idx];
-		const double fcost = arc_fee_cost[arc.idx];
-		const double dcost = arc_delay_cost[arc.idx];
-		double combined;
-		u32 chanidx;
-		int chandir;
-		s32 bias;
+	for (size_t i = 0; i < n; ++i) {
+		double combined = (features[i].fee * inv_median_fee +
+				   features[i].delay * inv_median_delay +
+				   per_hop_dial +
+				   features[i].prob * inv_median_prob) *
+				  up_scale;
 
-		assert(fcost != DBL_MAX);
-		assert(pcost != DBL_MAX);
-		combined = fcost / median_fee * fee_dial +
-			   dcost / median_delay * delay_dial +
-			   /* per-hop cost is 1 for every arc */
-			   1.0 * per_hop_dial +
-			   pcost / median_prob * prob_dial;
-
-		/* The median costs corresponds to the normalize value 1.0.
-		 * An arbitrary up-scale is used here to capture values below
-		 * the median when converting costs from double to u64.
-		 * To match the rough values of the previous version
-		 * (see commit 2a0f09fc2d79c636817d610e529c3160b531d51e)
-		 * we use the median of the fee times the old MU_MAX (100).
-		 *  */
-		combined *= median_fee * 100;
-
-		/* Bias is in human scale, where "bigger is better" */
-		arc_to_parts(arc, &chanidx, &chandir, NULL, NULL);
-		bias = biases[(chanidx << 1) | chandir];
+		s32 bias = biases[features[i].chan_dir];
 		if (bias != 0) {
 			/* After some trial and error, this gives a nice
 			 * dynamic range (25 seems to be "infinite" in
 			 * practice):
 			 *    e^(-bias / (100/ln(30)))
 			 */
-			double bias_factor = exp(-bias / (100 / ln_30));
-			arc_cost[arc.idx] = combined * bias_factor;
+			arc_cost[2 * i] = combined * exp(-bias * bias_scale);
 		} else {
-			arc_cost[arc.idx] = combined;
+			arc_cost[2 * i] = combined;
 		}
-		/* and the respective dual */
-		struct arc dual = arc_dual(graph, arc);
-		arc_cost[dual.idx] = -arc_cost[arc.idx];
+		arc_cost[2 * i + 1] = -arc_cost[2 * i];
 	}
 }
 
@@ -623,108 +534,258 @@ static double base_fee_penalty_estimate(struct amount_msat amount)
 	return amount_msat_ratio(AMOUNT_MSAT(10000000), amount);
 }
 
-static void init_linear_network(const tal_t *ctx,
-				const struct pay_parameters *params,
-				struct graph **graph, double **arc_prob_cost,
-				double **arc_fee_cost,
-				double **arc_delay_cost,
-				s64 **arc_capacity)
+static struct linear_network *
+build_linear_network(const tal_t *ctx,
+		     const struct route_query *rq,
+		     const struct gossmap_node *source,
+		     const struct gossmap_node *target,
+		     struct amount_msat amount,
+		     double flow_fee_adjustment,
+		     double per_hop_probability,
+		     bool single_path)
 {
-	const struct gossmap *gossmap = params->rq->gossmap;
-	const size_t max_num_chans = gossmap_max_chan_idx(gossmap);
-	const size_t max_num_arcs = max_num_chans * ARCS_PER_CHANNEL;
+	struct linear_network *net = tal(ctx, struct linear_network);
+	struct pay_parameters *params = &net->params;
+	const struct gossmap *gossmap = rq->gossmap;
 	const size_t max_num_nodes = gossmap_max_node_idx(gossmap);
+	const size_t num_caps = tal_count(rq->capacities);
 
-	*graph = graph_new(ctx, max_num_nodes, max_num_arcs, ARC_DUAL_BITOFF);
-	*arc_prob_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_prob_cost)[i] = DBL_MAX;
+	net->single_path = single_path;
+	params->rq = rq;
+	params->source = source;
+	params->target = target;
+	params->amount = amount;
+	params->flow_fee_adjustment = flow_fee_adjustment;
+	params->base_fee_penalty = base_fee_penalty_estimate(amount);
+	assert(per_hop_probability > 0 && per_hop_probability <= 1);
+	params->const_success_probability = per_hop_probability;
 
-	*arc_fee_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_fee_cost)[i] = DBL_MAX;
+	if (single_path) {
+		params->accuracy = amount;
+		params->pay_amount = 1;
+	} else {
+		/* Limit payment subdivision to 1000 units of flow. */
+		params->accuracy = amount_msat_max(
+		    AMOUNT_MSAT(1), amount_msat_div_ceil(amount, 1000));
+		params->cap_fraction[0] = 0;
+		params->cost_fraction[0] = 0;
+		for (size_t i = 1; i < CHANNEL_PARTS; ++i) {
+			params->cap_fraction[i] =
+			    CHANNEL_PIVOTS[i] - CHANNEL_PIVOTS[i - 1];
+			params->cost_fraction[i] =
+			    log((1 - CHANNEL_PIVOTS[i - 1]) /
+				(1 - CHANNEL_PIVOTS[i])) /
+			    params->cap_fraction[i];
+		}
+		const double flow_units =
+		    amount_msat_ratio(params->amount, params->accuracy);
+		params->k = 1000 * flow_units;
+		params->linear_const_cost =
+		    -log(params->const_success_probability) / flow_units;
+		params->pay_amount =
+		    amount_msat_ratio_ceil(params->amount, params->accuracy);
+	}
 
-	*arc_delay_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_delay_cost)[i] = DBL_MAX;
+	/* Collect only active forward arcs densely in a single sequential pass
+	 * over channels. */
+	size_t cap_arcs = gossmap_num_chans(gossmap) * 2 + 16;
+	size_t n = 0;
 
-	*arc_capacity = tal_arrz(ctx, s64, max_num_arcs);
+	tal_t *build_ctx = tal(net, char);
+	u32 *arc_from = tal_arr(build_ctx, u32, cap_arcs);
+	u32 *arc_to = tal_arr(build_ctx, u32, cap_arcs);
+	s64 *fwd_capacity = tal_arr(build_ctx, s64, cap_arcs);
+	u32 *tmp_chan_dir = tal_arr(build_ctx, u32, cap_arcs);
+	u32 *tmp_delay = tal_arr(build_ctx, u32, cap_arcs);
+	double *tmp_prob_cost = tal_arr(build_ctx, double, cap_arcs);
+	double *tmp_fee_cost = tal_arr(build_ctx, double, cap_arcs);
+	u32 delay_hist[2048] = {0};
 
-	for(struct gossmap_node *node = gossmap_first_node(gossmap);
-	    node;
-	    node=gossmap_next_node(gossmap,node))
-	{
-		const u32 node_id = gossmap_node_idx(gossmap,node);
+	for (struct gossmap_chan *c = gossmap_first_chan(gossmap);
+	     c;
+	     c = gossmap_next_chan(gossmap, c)) {
+		const u32 n0 = c->half[0].nodeidx;
+		const u32 n1 = c->half[1].nodeidx;
+		if (n0 == n1)
+			continue;
 
-		for(size_t j=0;j<node->num_chans;++j)
-		{
-			int half;
-			const struct gossmap_chan *c = gossmap_nth_chan(gossmap,
-			                                                node, j, &half);
+		const u32 chan_id = gossmap_chan_idx(gossmap, c);
 
-			if (!channel_is_available(params->rq, c, half))
+		for (int half = 0; half < 2; ++half) {
+			if (!gossmap_chan_set(c, half) ||
+			    !c->half[half].enabled ||
+			    bitmap_test_bit(rq->disabled_chans,
+					    chan_id * 2 + half))
 				continue;
 
-			/* If a channel insists on more than our total, remove it */
-			if (amount_msat_less(params->amount, gossmap_chan_htlc_min(c, half)))
-				continue;
+			const u32 node_id = half == 0 ? n0 : n1;
+			const u32 next_id = half == 0 ? n1 : n0;
 
-			const u32 chan_id = gossmap_chan_idx(gossmap, c);
+			if (n + CHANNEL_PARTS > cap_arcs) {
+				cap_arcs *= 2;
+				tal_resize(&arc_from, cap_arcs);
+				tal_resize(&arc_to, cap_arcs);
+				tal_resize(&fwd_capacity, cap_arcs);
+				tal_resize(&tmp_chan_dir, cap_arcs);
+				tal_resize(&tmp_delay, cap_arcs);
+				tal_resize(&tmp_prob_cost, cap_arcs);
+				tal_resize(&tmp_fee_cost, cap_arcs);
+			}
 
-			const struct gossmap_node *next = gossmap_nth_node(gossmap,
-									   c,!half);
+			if (single_path) {
+				struct amount_msat mincap, maxcap, fee;
 
-			const u32 next_id = gossmap_node_idx(gossmap,next);
-
-			if(node_id==next_id)
-				continue;
-
-			// `cost` is the word normally used to denote cost per
-			// unit of flow in the context of MCF.
-			double prob_cost[CHANNEL_PARTS];
-			s64 capacity[CHANNEL_PARTS];
-
-			// split this channel direction to obtain the arcs
-			// that are outgoing to `node`
-			linearize_channel(params, c, half, capacity, prob_cost,
-					  params->flow_fee_adjustment);
-
-			/* linear fee_cost per unit of flow */
-			const double fee_cost = linear_fee_cost(
-				c->half[half].base_fee,
-				c->half[half].proportional_fee,
-				params->base_fee_penalty);
-
-			// let's subscribe the 4 parts of the channel direction
-			// (c,half), the dual of these guys will be subscribed
-			// when the `i` hits the `next` node.
-			for(size_t k=0;k<CHANNEL_PARTS;++k)
-			{
-				/* prune arcs with 0 capacity */
-				if (capacity[k] == 0)
+				if (amount_msat_less(
+					params->amount,
+					gossmap_chan_htlc_min(c, half)) ||
+				    amount_msat_greater(
+					params->amount,
+					gossmap_chan_htlc_max(c, half)))
 					continue;
 
-				struct arc arc = arc_from_parts(chan_id, half, k, false);
+				get_constraints_fast(rq, c, chan_id, half,
+						     num_caps, &mincap,
+						     &maxcap);
+				if (amount_msat_greater(mincap, maxcap))
+					mincap = maxcap;
+				if (!amount_msat_accumulate(&maxcap,
+							    amount_msat(1)))
+					abort();
+				if (amount_msat_greater_eq(params->amount,
+							   maxcap))
+					continue;
 
-				graph_add_arc(*graph, arc,
-					      node_obj(node_id),
-					      node_obj(next_id));
+				const double probability =
+				    pickhardt_richter_probability(
+					mincap, maxcap, params->amount) *
+				    params->const_success_probability;
+				if (probability < 1e-6)
+					continue;
 
-				(*arc_capacity)[arc.idx] = capacity[k];
-				(*arc_prob_cost)[arc.idx] = prob_cost[k];
-				(*arc_fee_cost)[arc.idx] = fee_cost;
-				(*arc_delay_cost)[arc.idx] = c->half[half].delay;
+				if (!amount_msat_fee(
+					&fee, params->amount,
+					c->half[half].base_fee,
+					c->half[half].proportional_fee))
+					abort();
 
-				// + the respective dual
-				struct arc dual = arc_dual(*graph, arc);
+				u32 d = c->half[half].delay;
+				arc_from[n] = node_id;
+				arc_to[n] = next_id;
+				fwd_capacity[n] = 1;
+				tmp_chan_dir[n] = (chan_id << 1) | half;
+				tmp_delay[n] = d;
+				tmp_prob_cost[n] = -log(probability);
+				tmp_fee_cost[n] = fee.millisatoshis; /* Raw: fee cost */
+				if (d < ARRAY_SIZE(delay_hist))
+					delay_hist[d]++;
+				n++;
+			} else {
+				double prob_cost[CHANNEL_PARTS];
+				s64 capacity[CHANNEL_PARTS];
 
-				(*arc_capacity)[dual.idx] = 0;
-				(*arc_prob_cost)[dual.idx] = -prob_cost[k];
-				(*arc_fee_cost)[dual.idx] = -fee_cost;
-				(*arc_delay_cost)[dual.idx] = -c->half[half].delay;
+				if (amount_msat_less(
+					params->amount,
+					gossmap_chan_htlc_min(c, half)))
+					continue;
+
+				linearize_channel(params, c, chan_id, half,
+						  num_caps, capacity, prob_cost,
+						  params->flow_fee_adjustment);
+
+				const double fee_cost = linear_fee_cost(
+				    c->half[half].base_fee,
+				    c->half[half].proportional_fee,
+				    params->base_fee_penalty);
+				const u32 d = c->half[half].delay;
+				const u32 cd = (chan_id << 1) | half;
+
+				/* Emit high-to-low so filling CSR buckets from
+				 * the back puts cheaper parts first while
+				 * keeping channel order. */
+				for (int k = CHANNEL_PARTS - 1; k >= 0; --k) {
+					if (capacity[k] == 0)
+						continue;
+					arc_from[n] = node_id;
+					arc_to[n] = next_id;
+					fwd_capacity[n] = capacity[k];
+					tmp_chan_dir[n] = cd;
+					tmp_delay[n] = d;
+					tmp_prob_cost[n] = prob_cost[k];
+					tmp_fee_cost[n] = fee_cost;
+					if (d < ARRAY_SIZE(delay_hist))
+						delay_hist[d]++;
+					n++;
+				}
 			}
 		}
 	}
+
+	net->num_fwd_arcs = n;
+	net->features = tal_arr(net, struct arc_features, n);
+
+	const size_t max_num_arcs = n * 2;
+	net->graph = graph_new_csr(net, max_num_nodes, max_num_arcs);
+	net->arc_capacity = tal_arrz(net, s64, max_num_arcs);
+
+	u32 *fwd_start = net->graph->fwd_start;
+	for (size_t i = 0; i < n; ++i)
+		fwd_start[arc_from[i] + 1]++;
+	for (size_t u = 0; u < max_num_nodes; ++u)
+		fwd_start[u + 1] += fwd_start[u];
+
+	u32 *write_pos = tal_dup_talarr(build_ctx, u32, fwd_start);
+	for (size_t i = 0; i < n; ++i) {
+		u32 pos = --write_pos[arc_from[i] + 1];
+		net->features[pos].chan_dir = tmp_chan_dir[i];
+		net->features[pos].delay = tmp_delay[i];
+		net->features[pos].prob = tmp_prob_cost[i];
+		net->features[pos].fee = tmp_fee_cost[i];
+		net->arc_capacity[pos * 2] = fwd_capacity[i];
+		net->graph->arc_tail[pos * 2] = node_obj(arc_from[i]);
+		net->graph->arc_tail[pos * 2 + 1] = node_obj(arc_to[i]);
+	}
+
+	net->median_fee = get_median_inplace(tmp_fee_cost, n);
+	net->median_prob = get_median_inplace(tmp_prob_cost, n);
+
+	/* Fast histogram median for delays < 2048, fallback to quickselect. */
+	if (n == 0) {
+		net->median_delay = 1;
+	} else {
+		size_t target_idx = n / 2;
+		size_t acc_cnt = 0;
+		double dmed = -1;
+		for (size_t d = 0; d < ARRAY_SIZE(delay_hist); d++) {
+			acc_cnt += delay_hist[d];
+			if (acc_cnt > target_idx) {
+				dmed = d;
+				break;
+			}
+		}
+		if (dmed < 0) {
+			double *tmp_d = tal_arr(build_ctx, double, n);
+			for (size_t i = 0; i < n; ++i)
+				tmp_d[i] = tmp_delay[i];
+			dmed = get_median_inplace(tmp_d, n);
+		}
+		net->median_delay = dmed < 1e-6 ? 1 : dmed;
+	}
+
+	tal_free(build_ctx);
+
+	net->arc_cost = tal_arr(net, s64, max_num_arcs);
+	net->node_potential = tal_arrz(net, s64, max_num_nodes);
+	if (single_path) {
+		net->work_capacity = NULL;
+		net->node_excess = NULL;
+		net->prev = tal_arr(net, struct arc, max_num_nodes);
+	} else {
+		net->work_capacity = tal_arr(net, s64, max_num_arcs);
+		net->node_excess = tal_arr(net, s64, max_num_nodes);
+		net->prev = NULL;
+	}
+
+	return net;
 }
 
 // flow on directed channels
@@ -743,7 +804,7 @@ static struct node find_path_or_cycle(
 		const struct chan_flow *chan_flow,
 		const struct node source,
 		const s64 *balance,
-
+		u32 *next_chan_pos,
 		const struct gossmap_chan **prev_chan,
 		int *prev_dir,
 		u32 *prev_idx)
@@ -762,7 +823,8 @@ static struct node find_path_or_cycle(
 		struct gossmap_node *cur =
 		    gossmap_node_byidx(gossmap, final_idx);
 
-		for (size_t i = 0; i < cur->num_chans; ++i) {
+		for (size_t i = next_chan_pos[final_idx]; i < cur->num_chans;
+		     ++i) {
 			int dir;
 			const struct gossmap_chan *c =
 			    gossmap_nth_chan(gossmap, cur, i, &dir);
@@ -778,6 +840,7 @@ static struct node find_path_or_cycle(
 				    gossmap_nth_node(gossmap, c, !dir);
 				u32 next_idx = gossmap_node_idx(gossmap, n);
 
+				next_chan_pos[final_idx] = i;
 				prev_dir[next_idx] = dir;
 				prev_chan[next_idx] = c;
 				prev_idx[next_idx] = final_idx;
@@ -919,50 +982,43 @@ static void substract_cycle(const struct gossmap *gossmap,
 static struct flow **
 get_flow_paths(const tal_t *ctx,
 	       const tal_t *working_ctx,
-	       const struct pay_parameters *params,
-	       const struct graph *graph,
+	       const struct linear_network *net,
 	       const s64 *arc_residual_capacity)
 {
-	struct flow **flows = tal_arr(ctx,struct flow*,0);
+	const struct pay_parameters *params = &net->params;
+	const struct graph *graph = net->graph;
+	struct flow **flows = tal_arr(ctx, struct flow *, 0);
 
 	const size_t max_num_chans = gossmap_max_chan_idx(params->rq->gossmap);
-	struct chan_flow *chan_flow = tal_arrz(working_ctx,struct chan_flow,max_num_chans);
+	struct chan_flow *chan_flow =
+	    tal_arrz(working_ctx, struct chan_flow, max_num_chans);
 
 	const size_t max_num_nodes = gossmap_max_node_idx(params->rq->gossmap);
-	s64 *balance = tal_arrz(working_ctx,s64,max_num_nodes);
+	s64 *balance = tal_arrz(working_ctx, s64, max_num_nodes);
 
-	const struct gossmap_chan **prev_chan
-		= tal_arr(working_ctx,const struct gossmap_chan *,max_num_nodes);
+	const struct gossmap_chan **prev_chan =
+	    tal_arr(working_ctx, const struct gossmap_chan *, max_num_nodes);
 
-
-	int *prev_dir = tal_arr(working_ctx,int,max_num_nodes);
+	int *prev_dir = tal_arr(working_ctx, int, max_num_nodes);
 	u32 *prev_idx = tal_arr(working_ctx, u32, max_num_nodes);
+	u32 *next_chan_pos = tal_arrz(working_ctx, u32, max_num_nodes);
 
-	for (u32 node_idx = 0; node_idx < max_num_nodes; node_idx++)
-		prev_idx[node_idx] = INVALID_INDEX;
+	memset(prev_idx, 0xff, max_num_nodes * sizeof(*prev_idx));
 
 	// Convert the arc based residual network flow into a flow in the
-	// directed channel network.
-	// Compute balance on the nodes.
-	for (struct node n = {.idx = 0}; n.idx < max_num_nodes; n.idx++) {
-		for(struct arc arc = node_adjacency_begin(graph,n);
-		        !node_adjacency_end(arc);
-			arc = node_adjacency_next(graph,arc))
-		{
-			if(arc_is_dual(graph, arc))
-				continue;
-			struct node m = arc_head(graph,arc);
-			s64 flow = get_arc_flow(arc_residual_capacity,
-						graph, arc);
-			u32 chanidx;
-			int chandir;
+	// directed channel network and compute balance on the nodes.
+	for (size_t i = 0; i < net->num_fwd_arcs; ++i) {
+		s64 flow = arc_residual_capacity[2 * i + 1];
+		if (flow == 0)
+			continue;
+		struct arc arc = arc_obj(2 * i);
+		struct node n = arc_tail(graph, arc);
+		struct node m = arc_head(graph, arc);
+		u32 cd = net->features[i].chan_dir;
 
-			balance[n.idx] -= flow;
-			balance[m.idx] += flow;
-
-			arc_to_parts(arc, &chanidx, &chandir, NULL, NULL);
-			chan_flow[chanidx].half[chandir] +=flow;
-		}
+		balance[n.idx] -= flow;
+		balance[m.idx] += flow;
+		chan_flow[cd >> 1].half[cd & 1] += flow;
 	}
 
 	// Select all nodes with negative balance and find a flow that reaches a
@@ -974,7 +1030,8 @@ get_flow_paths(const tal_t *ctx,
 			prev_chan[source.idx] = NULL;
 			struct node sink = find_path_or_cycle(
 			    working_ctx, params->rq, chan_flow, source,
-			    balance, prev_chan, prev_dir, prev_idx);
+			    balance, next_chan_pos, prev_chan, prev_dir,
+			    prev_idx);
 
 			if (balance[sink.idx] > 0)
 			/* case 1. found a path */
@@ -997,11 +1054,12 @@ get_flow_paths(const tal_t *ctx,
 
 /* Given a single path build a flow set. */
 static struct flow **
-get_flow_singlepath(const tal_t *ctx, const struct pay_parameters *params,
-		    const struct graph *graph, const struct gossmap *gossmap,
+get_flow_singlepath(const tal_t *ctx, const struct linear_network *net,
+		    const struct gossmap *gossmap,
 		    const struct node source, const struct node destination,
-		    const u64 pay_amount, const struct arc *prev)
+		    const struct arc *prev)
 {
+	const struct graph *graph = net->graph;
 	struct flow **flows, *f;
 	flows = tal_arr(ctx, struct flow *, 1);
 	f = flows[0] = tal(flows, struct flow);
@@ -1019,144 +1077,59 @@ get_flow_singlepath(const tal_t *ctx, const struct pay_parameters *params,
 	f->dirs = tal_arr(f, int, length);
 
 	for (u32 cur_idx = destination.idx; cur_idx != source.idx;) {
-		int chandir;
-		u32 chanidx;
 		struct arc arc = prev[cur_idx];
-		arc_to_parts(arc, &chanidx, &chandir, NULL, NULL);
+		u32 cd = net->features[arc.idx >> 1].chan_dir;
 
 		length--;
-		f->path[length] = gossmap_chan_byidx(gossmap, chanidx);
-		f->dirs[length] = chandir;
+		f->path[length] = gossmap_chan_byidx(gossmap, cd >> 1);
+		f->dirs[length] = cd & 1;
 
 		struct node next = arc_tail(graph, arc);
 		cur_idx = next.idx;
 	}
-	f->delivers = params->amount;
+	f->delivers = net->params.amount;
 	return flows;
 }
 
-// TODO(eduardo): choose some default values for the minflow parameters
-/* eduardo: I think it should be clear that this module deals with linear
- * flows, ie. base fees are not considered. Hence a flow along a path is
- * described with a sequence of directed channels and one amount.
- * In the `pay_flow` module there are dedicated routes to compute the actual
- * amount to be forward on each hop.
- *
- * TODO(eduardo): notice that we don't pay fees to forward payments with local
- * channels and we can tell with absolute certainty the liquidity on them.
- * Check that local channels have fee costs = 0 and bounds with certainty (min=max). */
-// TODO(eduardo): we should LOG_DBG the process of finding the MCF while
-// adjusting the frugality factor.
-static struct flow **minflow(const tal_t *ctx,
-			     const struct route_query *rq,
-			     const struct gossmap_node *source,
-			     const struct gossmap_node *target,
-			     struct amount_msat amount,
-			     double flow_fee_adjustment,
-			     double mu,
-			     double delay_dial,
-			     double per_hop_dial,
-			     double prob_dial,
-			     double per_hop_probability)
+static struct flow **solve_minflow(const tal_t *ctx,
+				   struct linear_network *net,
+				   double mu,
+				   double delay_dial,
+				   double per_hop_dial,
+				   double prob_dial)
 {
-	struct flow **flow_paths;
-	/* We allocate everything off this, and free it at the end,
-	 * as we can be called multiple times without cleaning tmpctx! */
+	struct flow **flow_paths = NULL;
 	tal_t *working_ctx = tal(NULL, char);
-	struct pay_parameters *params = tal(working_ctx, struct pay_parameters);
+	const struct route_query *rq = net->params.rq;
+	const size_t max_num_arcs = graph_max_num_arcs(net->graph);
+	const size_t max_num_nodes = graph_max_num_nodes(net->graph);
+	const struct node dst = {
+	    .idx = gossmap_node_idx(rq->gossmap, net->params.target)};
+	const struct node src = {
+	    .idx = gossmap_node_idx(rq->gossmap, net->params.source)};
 
-	params->rq = rq;
-	params->source = source;
-	params->target = target;
-	params->amount = amount;
-	params->flow_fee_adjustment = flow_fee_adjustment;
-	/* -> We reduce the granularity of the flow by limiting the subdivision
-	 * of the payment amount into 1000 units of flow. That reduces the
-	 * computational burden for algorithms that depend on it, eg. "capacity
-	 * scaling" and "successive shortest path".
-	 * -> Using Ceil operation instead of Floor so that
-	 *      accuracy x 1000 >= amount
-	 * */
-	params->accuracy =
-	    amount_msat_max(AMOUNT_MSAT(1), amount_msat_div_ceil(amount, 1000));
+	combine_cost_function(net, rq->biases, mu, delay_dial, per_hop_dial,
+			      prob_dial);
 
-	// template the channel partition into linear arcs
-	params->cap_fraction[0]=0;
-	params->cost_fraction[0]=0;
-	for(size_t i =1;i<CHANNEL_PARTS;++i)
-	{
-		params->cap_fraction[i]=CHANNEL_PIVOTS[i]-CHANNEL_PIVOTS[i-1];
-		params->cost_fraction[i]=
-			log((1-CHANNEL_PIVOTS[i-1])/(1-CHANNEL_PIVOTS[i]))
-			/params->cap_fraction[i];
-	}
+	if (max_num_arcs > 0)
+		memcpy(net->work_capacity, net->arc_capacity,
+		       max_num_arcs * sizeof(s64));
+	memset(net->node_potential, 0, max_num_nodes * sizeof(s64));
+	memset(net->node_excess, 0, max_num_nodes * sizeof(s64));
 
-	params->base_fee_penalty = base_fee_penalty_estimate(amount);
-	assert(per_hop_probability > 0 && per_hop_probability <= 1);
-	params->const_success_probability = per_hop_probability;
+	net->node_excess[src.idx] = net->params.pay_amount;
+	net->node_excess[dst.idx] = -(s64)net->params.pay_amount;
 
-	// build the uncertainty network with linearization and residual arcs
-	struct graph *graph;
-	double *arc_prob_cost;
-	double *arc_fee_cost;
-	double *arc_delay_cost;
-	s64 *arc_capacity;
-	init_linear_network(working_ctx, params, &graph, &arc_prob_cost,
-			    &arc_fee_cost,
-			    &arc_delay_cost,
-			    &arc_capacity);
-
-	const size_t max_num_arcs = graph_max_num_arcs(graph);
-	const size_t max_num_nodes = graph_max_num_nodes(graph);
-	s64 *arc_cost;
-	s64 *node_potential;
-	s64 *node_excess;
-	arc_cost = tal_arrz(working_ctx, s64, max_num_arcs);
-	node_potential = tal_arrz(working_ctx, s64, max_num_nodes);
-	node_excess = tal_arrz(working_ctx, s64, max_num_nodes);
-
-	const struct node dst = {.idx = gossmap_node_idx(rq->gossmap, target)};
-	const struct node src = {.idx = gossmap_node_idx(rq->gossmap, source)};
-
-
-	/* Since we have constraint accuracy, ask to find a payment solution
-	 * that can pay a bit more than the actual value rathen than undershoot it.
-	 * That's why we use the ceil function here. */
-	const u64 pay_amount =
-	    amount_msat_ratio_ceil(params->amount, params->accuracy);
-
-	if (!simple_feasibleflow(working_ctx, graph, src, dst,
-				 arc_capacity, pay_amount)) {
+	if (!mcf_refinement(working_ctx, net->graph, net->node_excess,
+			    net->work_capacity, net->arc_cost,
+			    net->node_potential)) {
 		child_log(tmpctx, LOG_INFORM,
-			  "%s failed: unable to find a feasible flow.", __func__);
-		goto fail;
-	}
-	combine_cost_function(working_ctx, graph, arc_prob_cost, arc_fee_cost,
-			      arc_delay_cost,
-			      rq->biases,
-			      mu,
-			      delay_dial,
-			      per_hop_dial,
-			      prob_dial,
-			      arc_cost);
-
-	/* We solve a linear MCF problem. */
-	if (!mcf_refinement(working_ctx,
-			    graph,
-			    node_excess,
-			    arc_capacity,
-			    arc_cost,
-			    node_potential)) {
-		child_log(tmpctx, LOG_BROKEN,
-			  "%s: MCF optimization step failed", __func__);
+			  "%s failed: unable to find a feasible flow.",
+			  __func__);
 		goto fail;
 	}
 
-	/* We dissect the solution of the MCF into payment routes.
-	 * Actual amounts considering fees are computed for every
-	 * channel in the routes. */
-	flow_paths = get_flow_paths(ctx, working_ctx, params,
-				    graph, arc_capacity);
+	flow_paths = get_flow_paths(ctx, working_ctx, net, net->work_capacity);
 	if (!flow_paths) {
 		child_log(tmpctx, LOG_BROKEN,
 			  "%s: failed to extract flow paths from the MCF solution",
@@ -1171,195 +1144,36 @@ fail:
 	return NULL;
 }
 
-/* Initialize the data vectors for the single-path solver. */
-static void init_linear_network_single_path(
-    const tal_t *ctx, const struct pay_parameters *params, struct graph **graph,
-    double **arc_prob_cost, double **arc_fee_cost, double **arc_delay_cost,
-    s64 **arc_capacity)
+static struct flow **solve_single_path(const tal_t *ctx,
+				       struct linear_network *net,
+				       double mu,
+				       double delay_dial,
+				       double per_hop_dial,
+				       double prob_dial)
 {
-	const size_t max_num_chans = gossmap_max_chan_idx(params->rq->gossmap);
-	const size_t max_num_arcs = max_num_chans * ARCS_PER_CHANNEL;
-	const size_t max_num_nodes = gossmap_max_node_idx(params->rq->gossmap);
-
-	*graph = graph_new(ctx, max_num_nodes, max_num_arcs, ARC_DUAL_BITOFF);
-	*arc_prob_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_prob_cost)[i] = DBL_MAX;
-
-	*arc_fee_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_fee_cost)[i] = DBL_MAX;
-
-	*arc_delay_cost = tal_arr(ctx, double, max_num_arcs);
-	for (size_t i = 0; i < max_num_arcs; ++i)
-		(*arc_delay_cost)[i] = DBL_MAX;
-	*arc_capacity = tal_arrz(ctx, s64, max_num_arcs);
-
-	const struct gossmap *gossmap = params->rq->gossmap;
-
-	for (struct gossmap_node *node = gossmap_first_node(gossmap); node;
-	     node = gossmap_next_node(gossmap, node)) {
-		const u32 node_id = gossmap_node_idx(gossmap, node);
-
-		for (size_t j = 0; j < node->num_chans; ++j) {
-			int half;
-			const struct gossmap_chan *c =
-			    gossmap_nth_chan(gossmap, node, j, &half);
-                        struct amount_msat mincap, maxcap;
-
-			if (!channel_is_available(params->rq, c, half))
-				continue;
-
-			/* If a channel cannot forward the total amount we don't
-			 * use it. */
-			if (amount_msat_less(params->amount,
-					     gossmap_chan_htlc_min(c, half)) ||
-			    amount_msat_greater(params->amount,
-						gossmap_chan_htlc_max(c, half)))
-				continue;
-
-			get_constraints(params->rq, c, half, &mincap, &maxcap);
-			/* Assume if min > max, min is wrong */
-			if (amount_msat_greater(mincap, maxcap))
-				mincap = maxcap;
-			/* It is preferable to work on 1msat past the known
-			 * bound. */
-			if (!amount_msat_accumulate(&maxcap, amount_msat(1)))
-				abort();
-
-			/* If amount is greater than the known liquidity upper
-			 * bound we get infinite probability cost. */
-			if (amount_msat_greater_eq(params->amount, maxcap))
-				continue;
-
-			const double probability =
-			    pickhardt_richter_probability(mincap, maxcap,
-							  params->amount) *
-			    params->const_success_probability;
-
-			/* too unlikely it is not worth considering */
-			if (probability < 1e-6)
-				continue;
-
-			const u32 chan_id = gossmap_chan_idx(gossmap, c);
-
-			const struct gossmap_node *next =
-			    gossmap_nth_node(gossmap, c, !half);
-
-			const u32 next_id = gossmap_node_idx(gossmap, next);
-
-			/* channel to self? */
-			if (node_id == next_id)
-				continue;
-
-			struct arc arc =
-			    arc_from_parts(chan_id, half, 0, false);
-
-			graph_add_arc(*graph, arc, node_obj(node_id),
-				      node_obj(next_id));
-
-			(*arc_capacity)[arc.idx] = 1;
-			(*arc_prob_cost)[arc.idx] =
-			    (-1.0) * log(probability);
-
-			struct amount_msat fee;
-			if (!amount_msat_fee(&fee, params->amount,
-					     c->half[half].base_fee,
-					     c->half[half].proportional_fee))
-				abort();
-			(*arc_fee_cost)[arc.idx] = fee.millisatoshis; /* Raw: fee cost */
-			(*arc_delay_cost)[arc.idx] = c->half[half].delay;
-		}
-	}
-}
-
-/**
- * API for min cost single path.
- * @ctx: context to allocate returned flows from
- * @rq: the route_query we're processing (for logging)
- * @source: the source to start from
- * @target: the target to pay
- * @amount: the amount we want to reach @target
- * @maxfee: fee constraint
- * @mu: 0 = corresponds to only probabilities, 1 corresponds to only fee.
- * @delay_dial: same as mu but for delays.
- * @prob_dial: same as mu but for probabilities.
- *
- * Returns an array with one flow which deliver amount to target, or NULL.
- */
-static struct flow **single_path_flow(const tal_t *ctx, const struct route_query *rq,
-				      const struct gossmap_node *source,
-				      const struct gossmap_node *target,
-				      struct amount_msat amount,
-				      double flow_fee_adjustment UNUSED,
-				      double mu,
-				      double delay_dial,
-				      double per_hop_dial,
-				      double prob_dial,
-				      double per_hop_probability)
-{
-	struct flow **flow_paths;
-	/* We allocate everything off this, and free it at the end,
-	 * as we can be called multiple times without cleaning tmpctx! */
+	struct flow **flow_paths = NULL;
 	tal_t *working_ctx = tal(NULL, char);
-	struct pay_parameters *params = tal(working_ctx, struct pay_parameters);
+	const struct route_query *rq = net->params.rq;
+	const struct node dst = {
+	    .idx = gossmap_node_idx(rq->gossmap, net->params.target)};
+	const struct node src = {
+	    .idx = gossmap_node_idx(rq->gossmap, net->params.source)};
 
-	params->rq = rq;
-	params->source = source;
-	params->target = target;
-	params->amount = amount;
-	/* for the single-path solver the accuracy does not detriment
-	 * performance */
-	params->accuracy = amount;
-	params->base_fee_penalty = base_fee_penalty_estimate(amount);
-	assert(per_hop_probability > 0 && per_hop_probability <= 1);
-	params->const_success_probability = per_hop_probability;
+	combine_cost_function(net, rq->biases, mu, delay_dial, per_hop_dial,
+			      prob_dial);
 
-	struct graph *graph;
-	double *arc_prob_cost;
-	double *arc_fee_cost;
-	double *arc_delay_cost;
-	s64 *arc_capacity;
-
-	init_linear_network_single_path(working_ctx, params, &graph,
-					&arc_prob_cost, &arc_fee_cost,
-					&arc_delay_cost,
-					&arc_capacity);
-
-	const struct node dst = {.idx = gossmap_node_idx(rq->gossmap, target)};
-	const struct node src = {.idx = gossmap_node_idx(rq->gossmap, source)};
-
-	const size_t max_num_nodes = graph_max_num_nodes(graph);
-	const size_t max_num_arcs = graph_max_num_arcs(graph);
-
-	s64 *potential = tal_arrz(working_ctx, s64, max_num_nodes);
-	s64 *distance = tal_arrz(working_ctx, s64, max_num_nodes);
-	s64 *arc_cost = tal_arrz(working_ctx, s64, max_num_arcs);
-	struct arc *prev = tal_arrz(working_ctx, struct arc, max_num_nodes);
-
-	combine_cost_function(working_ctx, graph, arc_prob_cost, arc_fee_cost,
-			      arc_delay_cost, rq->biases, mu, delay_dial,
-			      per_hop_dial, prob_dial, arc_cost);
-
-	/* We solve a linear cost flow problem. */
-	if (!dijkstra_path(working_ctx, graph, src, dst,
-			   /* prune = */ true, arc_capacity,
-			   /*threshold = */ 1, arc_cost, potential, prev,
-			   distance)) {
-                /* This might fail if we are unable to find a suitable route, it
-                 * doesn't mean the plugin is broken, that's why we LOG_INFORM. */
+	if (!dijkstra_path(working_ctx, net->graph, src, dst,
+			   /* prune = */ true, net->arc_capacity,
+			   /* threshold = */ 1, net->arc_cost,
+			   net->node_potential, net->prev, NULL)) {
 		child_log(tmpctx, LOG_INFORM,
-			  "%s: could not find a feasible single path", __func__);
+			  "%s: could not find a feasible single path",
+			  __func__);
 		goto fail;
 	}
-	const u64 pay_amount =
-	    amount_msat_ratio_ceil(params->amount, params->accuracy);
 
-	/* We dissect the flow into payment routes.
-	 * Actual amounts considering fees are computed for every
-	 * channel in the routes. */
-	flow_paths = get_flow_singlepath(ctx, params, graph, rq->gossmap,
-					 src, dst, pay_amount, prev);
+	flow_paths = get_flow_singlepath(ctx, net, rq->gossmap, src, dst,
+					 net->prev);
 	if (!flow_paths) {
 		child_log(tmpctx, LOG_BROKEN,
 			  "%s: failed to extract flow paths from the single-path "
@@ -1488,16 +1302,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 	      u32 maxhops,
 	      struct flow ***flows, double *probability,
 	      enum jsonrpc_errcode *ecode,
-	      struct flow **(*solver)(const tal_t *, const struct route_query *,
-				      const struct gossmap_node *,
-				      const struct gossmap_node *,
-				      struct amount_msat,
-				      double,
-				      double,
-				      double,
-				      double,
-				      double,
-				      double))
+	      bool single_path)
 {
 	/* Almost 1 to limit the dials' iterations. */
 	const double near_one = 1. - 1e-6;
@@ -1551,6 +1356,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 	double per_hop_probability = 0.99;
 
 	struct flow **new_flows = NULL;
+	struct linear_network *net = NULL;
 	struct amount_msat all_deliver;
 
 	*flows = tal_arr(working_ctx, struct flow *, 0);
@@ -1599,39 +1405,26 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 
 		new_flows = tal_free(new_flows);
 
-		/* If the amount_to_deliver is very small we better use a single
-		 * path computation because:
-		 * 1. we save cpu cycles
-		 * 2. we have better control over htlc_min violations.
-                 * We need to make the distinction here because after
-                 * refine_with_fees_and_limits we might have a set of flows that
-                 * do not deliver the entire payment amount by just a small
-                 * amount. */
-		if (amount_msat_less_eq(amount_to_deliver,
-					SINGLE_PATH_THRESHOLD)) {
-			new_flows = single_path_flow(working_ctx,
-						     rq,
-						     srcnode,
-						     dstnode,
-						     amount_to_deliver,
-						     flow_fee_adjustment,
-						     mu,
-						     delay_dial,
-						     per_hop_dial,
-						     prob_dial,
-						     per_hop_probability);
+		/* Route small remainders via single-path to save work and
+		 * avoid htlc_min violations after refinement. */
+		bool use_single_path =
+		    single_path ||
+		    amount_msat_less_eq(amount_to_deliver,
+					SINGLE_PATH_THRESHOLD);
+		if (!net) {
+			net = build_linear_network(
+			    working_ctx, rq, srcnode, dstnode,
+			    amount_to_deliver, flow_fee_adjustment,
+			    per_hop_probability, use_single_path);
+		}
+		if (use_single_path) {
+			new_flows = solve_single_path(working_ctx, net, mu,
+						      delay_dial, per_hop_dial,
+						      prob_dial);
 		} else {
-			new_flows = solver(working_ctx,
-					   rq,
-					   srcnode,
-					   dstnode,
-					   amount_to_deliver,
-					   flow_fee_adjustment,
-					   mu,
-					   delay_dial,
-					   per_hop_dial,
-					   prob_dial,
-					   per_hop_probability);
+			new_flows = solve_minflow(working_ctx, net, mu,
+						  delay_dial, per_hop_dial,
+						  prob_dial);
 		}
 
 		if (!new_flows) {
@@ -1639,6 +1432,7 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			 * flow_fee_adjustment? */
 			if (flow_fee_adjustment < near_one) {
 				flow_fee_adjustment = 1;
+				net = tal_free(net);
 				child_log(tmpctx, LOG_INFORM,
 					  "Could not find routes with enough "
 					  "capacity, retrying without a "
@@ -1651,12 +1445,16 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			goto fail;
 		}
 
+		size_t orig_num_flows = tal_count(new_flows);
 		error_message =
 			refine_flows(ctx, rq, amount_to_deliver, &new_flows);
 		if (error_message) {
 			*ecode = PAY_ROUTE_NOT_FOUND;
 			goto fail;
 		}
+		/* refine_flows may disable channels when dropping flows. */
+		if (tal_count(new_flows) != orig_num_flows)
+			net = tal_free(net);
 
 		/* we finished removing flows and excess */
 		all_deliver = flowset_delivers(new_flows);
@@ -1822,6 +1620,8 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			*ecode = PAY_ROUTE_NOT_FOUND;
 			goto fail;
 		}
+		/* Reservations and amount_to_deliver changed; rebuild network if more remains. */
+		net = tal_free(net);
 	}
 	/* transfer ownership */
 	*flows = tal_steal(ctx, *flows);
@@ -1915,7 +1715,7 @@ const char *default_routes(const tal_t *ctx, struct route_query *rq,
 {
 	return linear_routes(ctx, rq, deadline, srcnode, dstnode, amount,
 			     maxfee, finalcltv, maxdelay, maxparts, maxhops,
-			     flows, probability, ecode, minflow);
+			     flows, probability, ecode, false);
 }
 
 const char *single_path_routes(const tal_t *ctx, struct route_query *rq,
@@ -1932,5 +1732,5 @@ const char *single_path_routes(const tal_t *ctx, struct route_query *rq,
 {
 	return linear_routes(ctx, rq, deadline, srcnode, dstnode, amount,
 			     maxfee, finalcltv, maxdelay, 1, maxhops, flows,
-			     probability, ecode, single_path_flow);
+			     probability, ecode, true);
 }
