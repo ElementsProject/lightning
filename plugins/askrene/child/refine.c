@@ -441,6 +441,124 @@ static bool flows_short(struct flow **flows,
 		&& !amount_msat_is_zero(*shortage);
 }
 
+struct edge_cap {
+	u32 chan_dir;
+	struct amount_msat known_max;
+	struct amount_msat htlc_max;
+	struct amount_msat per_htlc;
+	struct amount_msat used;
+};
+
+static size_t get_or_add_edge(const struct route_query *rq,
+			      struct edge_cap **edges,
+			      const struct gossmap_chan *c, int dir)
+{
+	u32 chan_idx = gossmap_chan_idx(rq->gossmap, c);
+	u32 cd = (chan_idx << 1) | dir;
+
+	for (size_t i = 0; i < tal_count(*edges); i++) {
+		if ((*edges)[i].chan_dir == cd)
+			return i;
+	}
+
+	struct edge_cap e;
+	struct amount_msat unused;
+	struct short_channel_id_dir scidd = {
+	    .scid = gossmap_chan_scid(rq->gossmap, c),
+	    .dir = dir,
+	};
+
+	/* Match add_reservation: bypass fp16 cache for exact capacity. */
+	if (chan_idx < tal_count(rq->capacities))
+		rq->capacities[chan_idx] = 0;
+
+	e.chan_dir = cd;
+	get_constraints(rq, c, dir, &unused, &e.known_max);
+	e.htlc_max = get_chan_htlc_max(rq, c, dir);
+	e.per_htlc = get_additional_per_htlc_cost(rq, &scidd);
+	e.used = AMOUNT_MSAT(0);
+
+	size_t idx = tal_count(*edges);
+	tal_arr_expand(edges, e);
+	return idx;
+}
+
+static void update_flow_edge_usage(const struct flow *flow,
+				   struct edge_cap *edges,
+				   const size_t *hop_edges,
+				   struct amount_msat *hop_res,
+				   bool add)
+{
+	struct amount_msat msat = flow->delivers;
+	const size_t pathlen = tal_count(flow->path);
+
+	for (int i = (int)pathlen - 1; i >= 0; i--) {
+		const struct half_chan *h = flow_edge(flow, i);
+		struct edge_cap *e = &edges[hop_edges[i]];
+
+		if (add) {
+			struct amount_msat to_res;
+			if (!amount_msat_add(&to_res, msat, e->per_htlc))
+				abort();
+			hop_res[i] = to_res;
+			if (!amount_msat_accumulate(&e->used, to_res))
+				abort();
+		} else {
+			if (!amount_msat_deduct(&e->used, hop_res[i]))
+				abort();
+		}
+		if (!amount_msat_add_fee(&msat, h->base_fee,
+					 h->proportional_fee))
+			child_err("Adding fee to amount");
+	}
+}
+
+static struct amount_msat
+flow_remaining_local(const struct route_query *rq,
+		     const struct flow *flow,
+		     const struct edge_cap *edges,
+		     const size_t *hop_edges,
+		     const struct amount_msat *hop_res,
+		     struct amount_msat ceiling)
+{
+	struct amount_msat deliver = AMOUNT_MSAT(-1), remaining;
+
+	if (amount_msat_greater_eq(flow->delivers, ceiling))
+		return AMOUNT_MSAT(0);
+
+	for (size_t i = 0; i < tal_count(flow->path); i++) {
+		const struct half_chan *hc = &flow->path[i]->half[flow->dirs[i]];
+		const struct edge_cap *e = &edges[hop_edges[i]];
+		struct amount_msat other_used, avail;
+
+		deliver = amount_msat_sub_fee(deliver, hc->base_fee,
+					      hc->proportional_fee);
+		if (amount_msat_greater(deliver, e->htlc_max))
+			deliver = e->htlc_max;
+
+		if (!amount_msat_sub(&other_used, e->used, hop_res[i]))
+			abort();
+		if (!amount_msat_sub(&avail, e->known_max, other_used))
+			avail = AMOUNT_MSAT(0);
+		if (amount_msat_greater(deliver, avail))
+			deliver = avail;
+	}
+
+	if (amount_msat_greater(deliver, ceiling))
+		deliver = ceiling;
+
+	if (!amount_msat_sub(&remaining, deliver, flow->delivers)) {
+		child_log(rq, LOG_BROKEN,
+			  "%s: flow %s delivers %s which is more than the path's capacity %s",
+			  __func__,
+			  fmt_flow_full(tmpctx, rq, flow),
+			  fmt_amount_msat(tmpctx, flow->delivers),
+			  fmt_amount_msat(tmpctx, deliver));
+		return AMOUNT_MSAT(0);
+	}
+	return remaining;
+}
+
 /* It increases the flows to meet the deliver target. It does not increase any
  * flow beyond the tolerance fraction (unless negative).
  * Returns true if it managed to increase total amount to "deliver". */
@@ -450,72 +568,63 @@ static bool increase_flows(const struct route_query *rq,
 			   double tolerance)
 {
 	const tal_t *working_ctx = tal(NULL, tal_t);
-	struct amount_msat shortage, *ceiling;
+	const size_t nflows = tal_count(flows);
+	struct amount_msat shortage, *ceiling, *remaining;
 
 	/* Record max we can deliver for each flow, so we don't exceed it */
-	ceiling = tal_arr(working_ctx, struct amount_msat, tal_count(flows));
-	for (size_t i = 0; i < tal_count(flows); i++) {
+	ceiling = tal_arr(working_ctx, struct amount_msat, nflows);
+	remaining = tal_arr(working_ctx, struct amount_msat, nflows);
+	for (size_t i = 0; i < nflows; i++) {
 		if (tolerance < 0)
 			ceiling[i] = deliver;
 		else if (!amount_msat_scale(&ceiling[i], flows[i]->delivers, 1.0 + tolerance))
 			abort();
 	}
 
-	/* This is naive, but since flows can overlap, increasing one
-	 * can alter the remaining capacity of the others! */
-	while (flows_short(flows, deliver, &shortage)) {
+	if (!flows_short(flows, deliver, &shortage)) {
+		tal_free(working_ctx);
+		return true;
+	}
+
+	/* Track per-edge usage locally instead of repeatedly mutating the
+	 * global reservation hash table. */
+	struct edge_cap *edges = tal_arr(working_ctx, struct edge_cap, 0);
+	size_t **hop_edges = tal_arr(working_ctx, size_t *, nflows);
+	struct amount_msat **hop_res =
+	    tal_arr(working_ctx, struct amount_msat *, nflows);
+
+	for (size_t i = 0; i < nflows; i++) {
+		size_t pathlen = tal_count(flows[i]->path);
+		hop_edges[i] = tal_arr(working_ctx, size_t, pathlen);
+		hop_res[i] = tal_arr(working_ctx, struct amount_msat, pathlen);
+		for (size_t j = 0; j < pathlen; j++)
+			hop_edges[i][j] = get_or_add_edge(
+			    rq, &edges, flows[i]->path[j], flows[i]->dirs[j]);
+		update_flow_edge_usage(flows[i], edges, hop_edges[i],
+				       hop_res[i], true);
+	}
+
+	for (size_t i = 0; i < nflows; i++)
+		remaining[i] = flow_remaining_local(
+		    rq, flows[i], edges, hop_edges[i], hop_res[i], ceiling[i]);
+
+	while (!amount_msat_is_zero(shortage)) {
 		size_t best_flownum = 0;
 		struct amount_msat best_remaining = AMOUNT_MSAT(0);
-		struct reserve_hop **reservations;
 		struct amount_msat addition;
 
-		/* Because flows can interact, we reserve them all, removing one at a time. */
-		reservations = tal_arr(NULL, struct reserve_hop *, tal_count(flows));
-		for (size_t i = 0; i < tal_count(flows); i++) {
-			reservations[i] = new_reservations(reservations, rq);
-			create_flow_reservations(rq, &reservations[i], flows[i]);
-		}
-
-		/* Find flow with most excess capacity. */
-		for (size_t i = 0; i < tal_count(flows); i++) {
-			struct amount_msat capacity, remaining;
-
-			/* flow_max_deliverable considers reservations *and*
-			 * htlc_max.  So remove this reservation, to get the
-			 * real maximum for one flow, then replace it. */
-			tal_free(reservations[i]);
-			capacity = flow_max_deliverable(rq, flows[i]);
-			reservations[i] = new_reservations(reservations, rq);
-			create_flow_reservations(rq, &reservations[i], flows[i]);
-
-			/* Don't go above our tolerance */
-			if (amount_msat_greater(capacity, ceiling[i]))
-				capacity = ceiling[i];
-
-			/* We've had a report that this subtract can fail:
-			 * that implies we've pushed a flow past its estimated
-			 * capacity.  That shouldn't happen, but if it does,
-			 * we don't crash */
-			if (!amount_msat_sub(&remaining, capacity, flows[i]->delivers)) {
-			        child_log(rq, LOG_BROKEN,
-					  "%s: flow %s delivers %s which is more than the path's capacity %s", __func__,
-					  fmt_flow_full(tmpctx, rq, flows[i]),
-					  fmt_amount_msat(tmpctx, flows[i]->delivers),
-					  fmt_amount_msat(tmpctx, capacity));
-				continue;
-			}
-			if (amount_msat_greater(remaining, best_remaining)) {
+		for (size_t i = 0; i < nflows; i++) {
+			if (amount_msat_greater(remaining[i], best_remaining)) {
 				best_flownum = i;
-				best_remaining = remaining;
+				best_remaining = remaining[i];
 			}
 		}
-		tal_free(reservations);
 
 		/* Add 1/n of the remainder, or all we can if that's less than 10 sats. */
 		if (amount_msat_less_sat(shortage, AMOUNT_SAT(10)))
 			addition = shortage;
 		else
-			addition = amount_msat_div_ceil(shortage, tal_count(flows));
+			addition = amount_msat_div_ceil(shortage, nflows);
 
 		/* Can't add it? */
 		if (amount_msat_less(best_remaining, addition)) {
@@ -523,10 +632,26 @@ static bool increase_flows(const struct route_query *rq,
 			return false;
 		}
 
+		update_flow_edge_usage(flows[best_flownum], edges,
+				       hop_edges[best_flownum],
+				       hop_res[best_flownum], false);
 		if (!amount_msat_accumulate(&flows[best_flownum]->delivers, addition))
 			abort();
 		if (!amount_msat_deduct(&shortage, addition))
 			abort();
+
+		if (amount_msat_is_zero(shortage))
+			break;
+
+		update_flow_edge_usage(flows[best_flownum], edges,
+				       hop_edges[best_flownum],
+				       hop_res[best_flownum], true);
+
+		for (size_t i = 0; i < nflows; i++) {
+			remaining[i] = flow_remaining_local(
+			    rq, flows[i], edges, hop_edges[i], hop_res[i],
+			    ceiling[i]);
+		}
 	}
 	tal_free(working_ctx);
 	return true;
