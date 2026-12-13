@@ -54,6 +54,11 @@ struct graph {
 
 	/* Bit that must be flipped to obtain the dual of an arc. */
 	size_t arc_dual_bit;
+
+	/* Optional CSR forward-arc index (NULL unless built with graph_new_csr).
+	 * Forward arcs exiting node u are even indices 2*k for
+	 * k in [fwd_start[u], fwd_start[u + 1]), with dual at 2*k + 1. */
+	u32 *fwd_start;
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -167,5 +172,11 @@ bool graph_add_arc(struct graph *graph, const struct arc arc,
  * Idual<max_num_arcs. */
 struct graph *graph_new(const tal_t *ctx, const size_t max_num_nodes,
 			const size_t max_num_arcs, const size_t arc_dual_bit);
+
+/* Creates a CSR graph with densely packed forward arcs at even indices (dual
+ * bit 0) grouped by tail node. Caller populates arc_tail[2*k] (from),
+ * arc_tail[2*k+1] (to), and fwd_start[0..max_num_nodes]. */
+struct graph *graph_new_csr(const tal_t *ctx, const size_t max_num_nodes,
+			    const size_t max_num_arcs);
 
 #endif /* LIGHTNING_PLUGINS_ASKRENE_CHILD_GRAPH_H */

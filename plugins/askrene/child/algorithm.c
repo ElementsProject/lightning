@@ -3,6 +3,7 @@
 #include <ccan/tal/tal.h>
 #include <plugins/askrene/child/algorithm.h>
 #include <plugins/askrene/child/priorityqueue.h>
+#include <string.h>
 
 static const s64 INFINITE = INT64_MAX;
 
@@ -26,8 +27,7 @@ bool BFS_path(const tal_t *ctx, const struct graph *graph,
 	assert(tal_count(capacity) == max_num_arcs);
 	assert(tal_count(prev) == max_num_nodes);
 
-	for (size_t i = 0; i < max_num_nodes; i++)
-		prev[i].idx = INVALID_INDEX;
+	memset(prev, 0xff, max_num_nodes * sizeof(*prev));
 
 	/* A minimalistic queue is implemented here. Nodes are not visited more
 	 * than once, therefore a maximum size of max_num_nodes is sufficient.
@@ -71,6 +71,30 @@ bool BFS_path(const tal_t *ctx, const struct graph *graph,
 	return target_found;
 }
 
+static inline bool relax_arc(struct priorityqueue *q,
+			     const s64 *dijkstra_distance,
+			     const s64 *cost,
+			     const s64 *potential,
+			     struct arc *prev,
+			     u32 arc_idx, u32 next_idx,
+			     s64 d_cur, s64 pot_cur)
+{
+#ifndef ASKRENE_UNITTEST
+	if (dijkstra_distance[next_idx] <= d_cur)
+		return true;
+#endif
+	const s64 cij = cost[arc_idx] - pot_cur + potential[next_idx];
+	if (cij < 0)
+		return false;
+
+	const s64 new_dist = d_cur + cij;
+	if (dijkstra_distance[next_idx] > new_dist) {
+		priorityqueue_update(q, next_idx, new_dist);
+		prev[next_idx] = arc_obj(arc_idx);
+	}
+	return true;
+}
+
 bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 		   const struct node source, const struct node destination,
 		   bool prune, const s64 *capacity, const s64 cap_threshold,
@@ -88,7 +112,6 @@ bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 	assert(cost);
 	assert(capacity);
 	assert(prev);
-	assert(distance);
 
 	/* if prune is true then the destination cannot be invalid */
 	assert(destination.idx < max_num_nodes || !prune);
@@ -96,14 +119,9 @@ bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 	assert(tal_count(cost) == max_num_arcs);
 	assert(tal_count(capacity) == max_num_arcs);
 	assert(tal_count(prev) == max_num_nodes);
-	assert(tal_count(distance) == max_num_nodes);
+	assert(!distance || tal_count(distance) == max_num_nodes);
 
-	/* FIXME: maybe this is unnecessary */
-	bitmap *visited = tal_arrz(this_ctx, bitmap,
-				   BITMAP_NWORDS(max_num_nodes));
-
-	for (size_t i = 0; i < max_num_nodes; ++i)
-		prev[i].idx = INVALID_INDEX;
+	memset(prev, 0xff, max_num_nodes * sizeof(*prev));
 
 	struct priorityqueue *q;
 	q = priorityqueue_new(this_ctx, max_num_nodes);
@@ -116,44 +134,50 @@ bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 		const u32 cur = priorityqueue_top(q);
 		priorityqueue_pop(q);
 
-		/* FIXME: maybe this is unnecessary */
-		if (bitmap_test_bit(visited, cur))
-			continue;
-		bitmap_set_bit(visited, cur);
-
 		if (cur == destination.idx) {
 			target_found = true;
 			if (prune)
 				break;
 		}
 
-		for (struct arc arc =
-			 node_adjacency_begin(graph, node_obj(cur));
-		     !node_adjacency_end(arc);
-		     arc = node_adjacency_next(graph, arc)) {
-			/* check if this arc is traversable */
-			if (capacity[arc.idx] < cap_threshold)
-				continue;
+		const s64 d_cur = dijkstra_distance[cur];
+		const s64 pot_cur = potential[cur];
 
-			const struct node next = arc_head(graph, arc);
+		if (graph->fwd_start) {
+			const u32 start = graph->fwd_start[cur];
+			const u32 end = graph->fwd_start[cur + 1];
+			const struct node *arc_tail = graph->arc_tail;
 
-			const s64 cij = cost[arc.idx] - potential[cur] +
-					potential[next.idx];
-
-			/* Dijkstra only works with non-negative weights */
-			assert(cij >= 0);
-
-			if (dijkstra_distance[next.idx] <=
-			    dijkstra_distance[cur] + cij)
-				continue;
-
-			priorityqueue_update(q, next.idx,
-					     dijkstra_distance[cur] + cij);
-			prev[next.idx] = arc;
+			for (u32 k = start; k < end; k++) {
+				const u32 arc_idx = k << 1;
+				if (capacity[arc_idx] < cap_threshold)
+					continue;
+				bool ok = relax_arc(q, dijkstra_distance, cost,
+						    potential, prev, arc_idx,
+						    arc_tail[arc_idx + 1].idx,
+						    d_cur, pot_cur);
+				assert(ok);
+				(void)ok;
+			}
+		} else {
+			for (struct arc arc =
+				 node_adjacency_begin(graph, node_obj(cur));
+			     !node_adjacency_end(arc);
+			     arc = node_adjacency_next(graph, arc)) {
+				if (capacity[arc.idx] < cap_threshold)
+					continue;
+				bool ok = relax_arc(
+				    q, dijkstra_distance, cost, potential, prev,
+				    arc.idx, arc_head(graph, arc).idx, d_cur,
+				    pot_cur);
+				assert(ok);
+				(void)ok;
+			}
 		}
 	}
-	for (size_t i = 0; i < max_num_nodes; i++)
-		distance[i] = dijkstra_distance[i];
+	if (distance)
+		memcpy(distance, dijkstra_distance,
+		       max_num_nodes * sizeof(*distance));
 
 	tal_free(this_ctx);
 	return target_found;
@@ -200,17 +224,40 @@ static s64 get_augmenting_flow(const struct graph *graph,
 }
 
 
+struct active_duals {
+	u32 *first;
+	u32 *next;
+	bitmap *linked;
+};
+
+static inline void activate_dual(struct active_duals *duals,
+				 const struct graph *graph,
+				 struct arc fwd_arc)
+{
+	const u32 k = fwd_arc.idx >> 1;
+	if (bitmap_test_bit(duals->linked, k))
+		return;
+	bitmap_set_bit(duals->linked, k);
+	const u32 dual_tail = graph->arc_tail[fwd_arc.idx + 1].idx;
+	duals->next[k] = duals->first[dual_tail];
+	duals->first[dual_tail] = k;
+}
+
 /* Helper.
  * Sends an amount of flow through an arc, changing the flow balance of the
  * nodes connected by the arc and the [residual] capacity of the arc and its
  * dual. */
 static void sendflow(const struct graph *graph, const struct arc arc,
-		     const s64 flow, s64 *arc_capacity, s64 *node_balance)
+		     const s64 flow, s64 *arc_capacity, s64 *node_balance,
+		     struct active_duals *duals)
 {
 	const struct arc dual = arc_dual(graph, arc);
 
 	arc_capacity[arc.idx] -= flow;
 	arc_capacity[dual.idx] += flow;
+
+	if (duals && !(arc.idx & 1) && arc_capacity[dual.idx] > 0)
+		activate_dual(duals, graph, arc);
 
 	if (node_balance) {
 		const struct node src = arc_tail(graph, arc),
@@ -228,7 +275,8 @@ static void augment_flow(const struct graph *graph,
 			 const struct arc *prev,
 			 s64 *excess,
 			 s64 *capacity,
-			 s64 flow)
+			 s64 flow,
+			 struct active_duals *duals)
 {
 	const size_t max_num_nodes = graph_max_num_nodes(graph);
 	const size_t max_num_arcs = graph_max_num_arcs(graph);
@@ -243,7 +291,7 @@ static void augment_flow(const struct graph *graph,
 		assert(cur.idx < max_num_nodes);
 		const struct arc arc = prev[cur.idx];
 
-		sendflow(graph, arc, flow, capacity, excess);
+		sendflow(graph, arc, flow, capacity, excess, duals);
 
 		/* we are traversing in the opposite direction to the flow,
 		 * hence the next node is at the tail of the arc. */
@@ -298,7 +346,7 @@ bool simple_feasibleflow(const tal_t *ctx,
 		assert(delta > 0 && delta <= amount);
 
 		augment_flow(graph, source, destination, prev, NULL, capacity,
-			     delta);
+			     delta, NULL);
 		amount -= delta;
 	}
 finish:
@@ -339,7 +387,7 @@ static s64 reduced_cost(const struct graph *graph, const struct arc arc,
  *	reduced_cost[i,j] = cost[i,j] - potential[i] + potential[j]
  *
  * */
-static struct node dijkstra_nearest_sink(const tal_t *ctx,
+static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 					 const struct graph *graph,
 					 const struct node source,
 					 const s64 *node_balance,
@@ -347,11 +395,13 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 					 const s64 cap_threshold,
 					 const s64 *cost,
 					 const s64 *potential,
+					 struct priorityqueue *q,
 					 struct arc *prev,
-					 s64 *distance)
+					 u32 *settled,
+					 size_t *num_settled,
+					 const struct active_duals *duals)
 {
 	struct node target = {.idx = INVALID_INDEX};
-	const tal_t *this_ctx = tal(ctx, tal_t);
 
 	/* check preconditions */
 	assert(graph);
@@ -359,8 +409,10 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 	assert(capacity);
 	assert(cost);
 	assert(potential);
+	assert(q);
 	assert(prev);
-	assert(distance);
+	assert(settled);
+	assert(num_settled);
 
 	const size_t max_num_arcs = graph_max_num_arcs(graph);
 	const size_t max_num_nodes = graph_max_num_nodes(graph);
@@ -371,10 +423,12 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 	assert(tal_count(cost) == max_num_arcs);
 	assert(tal_count(potential) == max_num_nodes);
 	assert(tal_count(prev) == max_num_nodes);
-	assert(tal_count(distance) == max_num_nodes);
 
+	*num_settled = 0;
+
+#ifdef ASKRENE_UNITTEST
+	const tal_t *this_ctx = tal(ctx, tal_t);
 	for (size_t i = 0; i < max_num_arcs; i++) {
-		/* is this arc saturated? */
 		if (capacity[i] < cap_threshold)
 			continue;
 
@@ -384,23 +438,13 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 		s64 red_cost =
 		    cost[i] - potential[tail.idx] + potential[head.idx];
 
-		/* reducted cost cannot be negative for non saturated arcs,
-		 * otherwise Dijkstra does not work. */
 		if (red_cost < 0)
 			goto finish;
 	}
-
-	for (size_t i = 0; i < max_num_nodes; ++i)
-		prev[i].idx = INVALID_INDEX;
-
-/* Only in debug mode we keep track of visited nodes. */
-#ifdef ASKRENE_UNITTEST
 	bitmap *visited =
 	    tal_arrz(this_ctx, bitmap, BITMAP_NWORDS(max_num_nodes));
 #endif
 
-	struct priorityqueue *q;
-	q = priorityqueue_new(this_ctx, max_num_nodes);
 	const s64 *const dijkstra_distance = priorityqueue_value(q);
 
 	priorityqueue_init(q);
@@ -411,7 +455,6 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 		const struct node cur = {.idx = idx};
 		priorityqueue_pop(q);
 
-/* Only in debug mode we keep track of visited nodes. */
 #ifdef ASKRENE_UNITTEST
 		assert(!bitmap_test_bit(visited, cur.idx));
 		bitmap_set_bit(visited, cur.idx);
@@ -422,35 +465,55 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx,
 			break;
 		}
 
-		for (struct arc arc = node_adjacency_begin(graph, cur);
-		     !node_adjacency_end(arc);
-		     arc = node_adjacency_next(graph, arc)) {
-			/* check if this arc is traversable */
-			if (capacity[arc.idx] < cap_threshold)
-				continue;
+		settled[(*num_settled)++] = cur.idx;
+		const s64 d_cur = dijkstra_distance[cur.idx];
+		const s64 pot_cur = potential[cur.idx];
 
-			const struct node next = arc_head(graph, arc);
+		if (graph->fwd_start) {
+			const u32 start = graph->fwd_start[cur.idx];
+			const u32 end = graph->fwd_start[cur.idx + 1];
+			const struct node *arc_tail = graph->arc_tail;
 
-			const s64 cij = cost[arc.idx] - potential[cur.idx] +
-					potential[next.idx];
-
-			/* Dijkstra only works with non-negative weights */
-			assert(cij >= 0);
-
-			if (dijkstra_distance[next.idx] <=
-			    dijkstra_distance[cur.idx] + cij)
-				continue;
-
-			priorityqueue_update(q, next.idx,
-					     dijkstra_distance[cur.idx] + cij);
-			prev[next.idx] = arc;
+			for (u32 k = start; k < end; k++) {
+				const u32 arc_idx = k << 1;
+				if (capacity[arc_idx] < cap_threshold)
+					continue;
+				if (!relax_arc(q, dijkstra_distance, cost,
+					       potential, prev, arc_idx,
+					       arc_tail[arc_idx + 1].idx,
+					       d_cur, pot_cur))
+					goto finish;
+			}
+			for (u32 k = duals->first[cur.idx]; k != INVALID_INDEX;
+			     k = duals->next[k]) {
+				const u32 arc_idx = (k << 1) | 1;
+				if (capacity[arc_idx] < cap_threshold)
+					continue;
+				if (!relax_arc(q, dijkstra_distance, cost,
+					       potential, prev, arc_idx,
+					       arc_tail[arc_idx ^ 1].idx,
+					       d_cur, pot_cur))
+					goto finish;
+			}
+		} else {
+			for (struct arc arc = node_adjacency_begin(graph, cur);
+			     !node_adjacency_end(arc);
+			     arc = node_adjacency_next(graph, arc)) {
+				if (capacity[arc.idx] < cap_threshold)
+					continue;
+				if (!relax_arc(q, dijkstra_distance, cost,
+					       potential, prev, arc.idx,
+					       arc_head(graph, arc).idx, d_cur,
+					       pot_cur))
+					goto finish;
+			}
 		}
 	}
-	for (size_t i = 0; i < max_num_nodes; i++)
-		distance[i] = dijkstra_distance[i];
 
 finish:
+#ifdef ASKRENE_UNITTEST
 	tal_free(this_ctx);
+#endif
 	return target;
 }
 
@@ -524,24 +587,42 @@ bool mcf_refinement(const tal_t *ctx,
 		 * match demand */
 		goto finish;
 
+	struct active_duals duals_storage, *duals = NULL;
+	if (graph->fwd_start) {
+		const size_t num_fwd = max_num_arcs / 2;
+		duals = &duals_storage;
+		duals->first = tal_arr(this_ctx, u32, max_num_nodes);
+		duals->next = tal_arr(this_ctx, u32, num_fwd);
+		duals->linked =
+		    tal_arrz(this_ctx, bitmap, BITMAP_NWORDS(num_fwd));
+		memset(duals->first, 0xff, max_num_nodes * sizeof(u32));
+	}
+
 	/* Enforce the complementary slackness condition, rolls back
 	 * constraints.  */
 	for (u32 arc_id = 0; arc_id < max_num_arcs; arc_id++) {
-		struct arc arc = {.idx = arc_id};
-		if(!arc_enabled(graph, arc))
+		const s64 r = capacity[arc_id];
+		if (r <= 0)
 			continue;
-		const s64 r = capacity[arc.idx];
-		if (reduced_cost(graph, arc, cost, potential) < 0 && r > 0) {
+		struct arc arc = {.idx = arc_id};
+		if (!arc_enabled(graph, arc))
+			continue;
+		if (reduced_cost(graph, arc, cost, potential) < 0) {
 			/* This arc's reduced cost is negative and non
 			 * saturated. */
-			sendflow(graph, arc, r, capacity, excess);
+			sendflow(graph, arc, r, capacity, excess, duals);
+		} else if (duals && (arc_id & 1)) {
+			activate_dual(duals, graph, arc_obj(arc_id ^ 1));
 		}
 	}
 
 	struct arc *prev = tal_arr(this_ctx, struct arc, max_num_nodes);
-	s64 *distance = tal_arrz(this_ctx, s64, max_num_nodes);
-	if (!prev || !distance)
+	u32 *settled = tal_arr(this_ctx, u32, max_num_nodes);
+	struct priorityqueue *q = priorityqueue_new(this_ctx, max_num_nodes);
+	if (!prev || !settled || !q)
 		goto finish;
+
+	const s64 *const dijkstra_distance = priorityqueue_value(q);
 
 	/* Now build back constraints again keeping the complementary slackness
 	 * condition. */
@@ -550,11 +631,12 @@ bool mcf_refinement(const tal_t *ctx,
 
 		/* is this node a source */
 		while (excess[src.idx] > 0) {
+			size_t num_settled;
 
 			/* where is the nearest sink */
 			struct node dst = dijkstra_nearest_sink(
 			    this_ctx, graph, src, excess, capacity, 1, cost,
-			    potential, prev, distance);
+			    potential, q, prev, settled, &num_settled, duals);
 
 			if (dst.idx >= max_num_nodes)
 				/* we failed to find a reacheable sink */
@@ -571,16 +653,15 @@ bool mcf_refinement(const tal_t *ctx,
 
 			/* commit that flow to the path */
 			augment_flow(graph, src, dst, prev, excess, capacity,
-				     delta);
+				     delta, duals);
 
-			/* update potentials */
-			for (u32 n = 0; n < max_num_nodes; n++) {
-				/* see page 323 of Ahuja-Magnanti-Orlin.
-				 * Whether we prune or not the Dijkstra search,
-				 * the following potentials will keep reduced
-				 * costs non-negative. */
-				potential[n] -=
-				    MIN(distance[dst.idx], distance[n]);
+			/* Shift potentials by +distance[dst] so only settled
+			 * nodes change; differences potential[j]-potential[i]
+			 * match potential[n] -= MIN(d[dst], d[n]). */
+			const s64 dst_dist = dijkstra_distance[dst.idx];
+			for (size_t i = 0; i < num_settled; i++) {
+				u32 n = settled[i];
+				potential[n] += dst_dist - dijkstra_distance[n];
 			}
 		}
 	}
