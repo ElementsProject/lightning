@@ -33,7 +33,9 @@ penalty_tx_create(const tal_t *ctx,
 	u32 locktime = 0;
 	bool option_static_remotekey = channel_has(channel, OPT_STATIC_REMOTEKEY);
 	u8 **witness;
-	u32 remote_to_self_delay = channel->config[REMOTE].to_self_delay;
+	/* The peer's to_local output is delayed by the to_self_delay *we*
+	 * asked them for, which is in our config (see channel_txs()). */
+	u32 remote_to_self_delay = channel->config[LOCAL].to_self_delay;
 	const struct amount_sat dust_limit = channel->config[LOCAL].dust_limit;
 	BUILD_ASSERT(sizeof(struct secret) == sizeof(*revocation_preimage));
 	const struct secret remote_per_commitment_secret = *revocation_preimage;
