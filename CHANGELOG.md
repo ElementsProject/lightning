@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [26.06.11] - 2026-12-11: "Quantum-Resistant Lightning Channel VIII"
+## [26.06.11] - 2026-12-15: "Quantum-Resistant Lightning Channel VIII"
 
 This point release is recommended for all users.
 
@@ -14,6 +14,7 @@ This point release is recommended for all users.
  - clnrest: the websocket notification stream now requires a rune allowing `clnrest-notifications` (previously `listclnrest-notifications`).
  - JSON-RPC: 'listpeers' no longer accepts 'level=io', io logs are only available in the log file ('--log-level=io')
  - JSON-RPC: `clnrest-register-path` requires an unrestricted rune when called through a rune.
+ - lightningd: a peer can have at most three channels it opened to us waiting for their funding transaction to confirm; further opens from that peer are refused until one of them reaches its confirmation depth.
 
 ### Fixed
 
@@ -40,6 +41,17 @@ This point release is recommended for all users.
  - connectd: we only use `remote_addr` from peers we connected to when discovering the address we announce.
  - JSON-RPC: `invoice`, `createinvoice` and `signinvoice` now return an error for an invoice too large to encode.
  - dual-funding: refuse an RBF attempt whose funding contribution is out of range.
+ - lightningd: don't resend `announcement_signatures` on reconnect unless the channel is ready to be announced.
+ - Protocol: we no longer send shutdown while a splice is not yet locked, as BOLT 2 requires; a close issued in that window starts once the splice locks.
+ - connectd: free per-channel state as soon as we reply to a peer's message with an error, instead of keeping it until the peer disconnects.
+ - runes: `pname` restrictions now refuse escaped parameter names and compare string values after unescaping.
+ - Splicing: splices now respect the channel reserve, as BOLT 2 requires, and the channel opener must still afford the commitment transaction fee after a splice-out.
+ - lsps-plugin: the LSPS2 service now uses each JIT channel buy for one channel only, enforces the advertised min_payment_size_msat, and stops waiting for the JIT channel after a timeout.
+ - lsps-plugin: the LSPS2 client now checks the opening fee deducted by the LSP on JIT channel payments, as bLIP-52 requires.
+ - Plugins: the penalty transaction passed to the `commitment_revocation` hook (used by watchtowers) is now valid when the two sides asked for different `to_self_delay`s.
+ - dual-fund/splice: fail the interactive channel negotiation if an output, or the sum of the outputs, exceeds 21M BTC, instead of aborting.
+ - lightningd: a malformed or truncated block from the Bitcoin backend is now rejected instead of crashing or reading past its end.
+ - Docker: the VLS remote signer in the Docker image is only built from the reviewed VLS commit.
 
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
 
