@@ -7186,6 +7186,7 @@ impl From<requests::GetroutesRequest> for pb::GetroutesRequest {
         Self {
             amount_msat: Some(c.amount_msat.into()), // Rule #2 for type msat
             destination: c.destination.serialize().to_vec(), // Rule #2 for type pubkey
+            dustsize_msat: c.dustsize_msat.map(|f| f.into()), // Rule #2 for type msat?
             final_cltv: c.final_cltv, // Rule #2 for type u32
             // Field: GetRoutes.layers[]
             layers: c.layers.into_iter().map(|i| i.into()).collect(), // Rule #3 for type string
@@ -7346,6 +7347,7 @@ impl From<requests::XpayRequest> for pb::XpayRequest {
         Self {
             amount_msat: c.amount_msat.map(|f| f.into()), // Rule #2 for type msat?
             dev_use_shadow: c.dev_use_shadow, // Rule #2 for type boolean?
+            dustsize_msat: c.dustsize_msat.map(|f| f.into()), // Rule #2 for type msat?
             invstring: c.invstring, // Rule #2 for type string
             label: c.label, // Rule #2 for type string?
             // Field: Xpay.layers[]
@@ -9461,6 +9463,7 @@ impl TryFrom<pb::GetroutesRequest> for requests::GetroutesRequest {
         Ok(Self {
             amount_msat: c.amount_msat.ok_or_else(|| missing_field("amount_msat"))?.into(), // Rule #1 for type msat
             destination: PublicKey::from_slice(&c.destination).map_err(|e| invalid_argument("destination", e))?, // Rule #1 for type pubkey
+            dustsize_msat: c.dustsize_msat.map(|a| a.into()), // Rule #1 for type msat?
             final_cltv: c.final_cltv, // Rule #1 for type u32
             layers: c.layers.into_iter().map(|s| s.into()).collect(), // Rule #4
             maxdelay: c.maxdelay, // Rule #1 for type u32?
@@ -9629,6 +9632,7 @@ impl TryFrom<pb::XpayRequest> for requests::XpayRequest {
         Ok(Self {
             amount_msat: c.amount_msat.map(|a| a.into()), // Rule #1 for type msat?
             dev_use_shadow: c.dev_use_shadow, // Rule #1 for type boolean?
+            dustsize_msat: c.dustsize_msat.map(|a| a.into()), // Rule #1 for type msat?
             invstring: c.invstring, // Rule #1 for type string
             label: c.label, // Rule #1 for type string?
             layers: Some(c.layers.into_iter().map(|s| s.into()).collect()), // Rule #4

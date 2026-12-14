@@ -371,15 +371,35 @@ static void del_flow_from_arr(struct flow ***flows, size_t i)
 
 /* It reduces the amount of the flows and/or removes some flows in order to
  * deliver no more than max_deliver. It will leave at least one flow.
+ * If dustsize is non-NULL, no flow is reduced below *dustsize and flows that
+ * deliver less than *dustsize are removed.  Any excess that cannot be removed
+ * without breaking the floor is left in place: it becomes an overpayment.
  * Returns the total delivery amount. */
 static struct amount_msat remove_excess(struct flow ***flows,
-					struct amount_msat max_deliver)
+					struct amount_msat max_deliver,
+					const struct amount_msat *dustsize)
 {
 	if (tal_count(*flows) == 0)
 		return AMOUNT_MSAT(0);
 
 	struct amount_msat all_deliver, excess;
 	all_deliver = sum_all_deliver(*flows);
+
+	/* With a dust floor, the flows that deliver less than dustsize cannot
+	 * be valid payment parts: drop them.  Always leave at least one. */
+	if (dustsize) {
+		for (int i = tal_count(*flows) - 1; i >= 0; i--) {
+			if (amount_msat_greater_eq((*flows)[i]->delivers,
+						   *dustsize))
+				continue;
+			if (tal_count(*flows) == 1)
+				break;
+			if (!amount_msat_deduct(&all_deliver,
+						(*flows)[i]->delivers))
+				abort();
+			del_flow_from_arr(flows, i);
+		}
+	}
 
 	/* early exit: there is no excess */
 	if (!amount_msat_sub(&excess, all_deliver, max_deliver) ||
@@ -391,6 +411,9 @@ static struct amount_msat remove_excess(struct flow ***flows,
 	/* Remove the smaller parts if they deliver less than the
 	 * excess.  */
 	for (int i = tal_count(*flows) - 1; i >= 0; i--) {
+		/* Always keep at least one flow. */
+		if (tal_count(*flows) == 1)
+			break;
 		if (!amount_msat_deduct(&excess,
 				     (*flows)[i]->delivers))
 			break;
@@ -416,6 +439,16 @@ static struct amount_msat remove_excess(struct flow ***flows,
 		/* rounding errors: don't remove more than excess */
 		remove = amount_msat_min(remove, excess);
 
+		/* With a dust floor, don't reduce a part below dustsize. */
+		if (dustsize) {
+			struct amount_msat max_remove;
+			if (!amount_msat_sub(&max_remove,
+					     (*flows)[i]->delivers,
+					     *dustsize))
+				max_remove = AMOUNT_MSAT(0);
+			remove = amount_msat_min(remove, max_remove);
+		}
+
 		if (!amount_msat_deduct(&excess, remove))
 			abort();
 
@@ -424,8 +457,16 @@ static struct amount_msat remove_excess(struct flow ***flows,
 			abort();
 	}
 
-	/* any rounding error left, take it from the first */
+	/* any rounding error left, take it from the first, unless that would
+	 * break the dust floor: then we simply overpay. */
 	assert(tal_count(*flows) > 0);
+	if (dustsize) {
+		struct amount_msat max_remove;
+		if (!amount_msat_sub(&max_remove, (*flows)[0]->delivers,
+				     *dustsize))
+			max_remove = AMOUNT_MSAT(0);
+		excess = amount_msat_min(excess, max_remove);
+	}
 	if (!amount_msat_deduct(&all_deliver, excess) ||
 	    !amount_msat_deduct(&(*flows)[0]->delivers, excess))
 		abort();
@@ -533,7 +574,9 @@ static bool increase_flows(const struct route_query *rq,
 }
 
 const char *refine_flows(const tal_t *ctx, struct route_query *rq,
-			 struct amount_msat deliver, struct flow ***flows)
+			 struct amount_msat deliver,
+			 const struct amount_msat *dustsize,
+			 struct flow ***flows)
 {
 	const tal_t *working_ctx = tal(ctx, tal_t);
 	const char *error_message = NULL;
@@ -561,8 +604,13 @@ const char *refine_flows(const tal_t *ctx, struct route_query *rq,
 		 * HTLC max constraints removes too much from the actual
 		 * delivery amount. In theory the MCF already has partitioned
 		 * the payment in different paths. The refinement step is not
-		 * expected to change the flow by much. */
-		if (amount_msat_less(deliverable, AMOUNT_MSAT(1000)) ||
+		 * expected to change the flow by much.
+		 * A flow that cannot carry the dust floor is useless as well:
+		 * drop it and disable its bottleneck so the solver picks
+		 * another path. */
+		if ((dustsize &&
+		     amount_msat_less(deliverable, *dustsize)) ||
+		    amount_msat_less(deliverable, AMOUNT_MSAT(1000)) ||
 		    amount_msat_ratio(deliverable, try_deliver) < 0.2) {
 			error_message = remove_bottleneck(ctx, rq, (*flows)[i]);
 			if (error_message)
@@ -581,7 +629,7 @@ const char *refine_flows(const tal_t *ctx, struct route_query *rq,
 	}
 
 	/* remove excess from MCF granularity if any */
-	remove_excess(flows, deliver);
+	remove_excess(flows, deliver, dustsize);
 
 	min_deliverable = tal_arrz(working_ctx, struct amount_msat,
 				   tal_count(*flows));

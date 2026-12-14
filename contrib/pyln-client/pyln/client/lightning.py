@@ -901,7 +901,8 @@ class LightningRpc(UnixDomainSocketRpc):
         return self.call("getroute", payload)
 
     def getroutes(self, source, destination, amount_msat, layers, maxfee_msat,
-                  final_cltv, maxdelay=None, maxparts=None, maxhops=None):
+                  final_cltv, maxdelay=None, maxparts=None, maxhops=None,
+                  dustsize_msat=None):
         """Find routes from {source} to {destination} for {amount_msat},
         applying {layers}, paying no more than {maxfee_msat},
         ending in {final_cltv}.
@@ -916,6 +917,7 @@ class LightningRpc(UnixDomainSocketRpc):
             "maxdelay": maxdelay,
             "maxparts": maxparts,
             "maxhops": maxhops,
+            "dustsize_msat": dustsize_msat,
         }
         return self.call("getroutes", payload)
 
@@ -1193,7 +1195,7 @@ class LightningRpc(UnixDomainSocketRpc):
 
     def xpay(self, invstring, amount_msat=None, maxfee=None, retry_for=None,
              partial_msat=None, maxdelay=None, payer_note=None, label=None, localinvreqid=None,
-             dev_use_shadow=None, maxparts=None):
+             dev_use_shadow=None, maxparts=None, dustsize_msat=None):
         """
         Send payment specified by {invstring}.
         """
@@ -1205,6 +1207,7 @@ class LightningRpc(UnixDomainSocketRpc):
             "partial_msat": partial_msat,
             "maxdelay": maxdelay,
             "maxparts": maxparts,
+            "dustsize_msat": dustsize_msat,
             "label": label,
             "localinvreqid": localinvreqid,
             "dev_use_shadow": dev_use_shadow,

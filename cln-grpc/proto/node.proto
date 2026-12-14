@@ -4338,6 +4338,7 @@ message GetroutesRequest {
 	optional uint32 maxdelay = 8;
 	optional uint32 maxparts = 9;
 	optional uint32 maxhops = 10;
+	optional Amount dustsize_msat = 11;
 	reserved 6;
 	reserved "finalcltv";
 }
@@ -4589,6 +4590,7 @@ message XpayRequest {
 	optional bytes localinvreqid = 10;
 	optional bool dev_use_shadow = 11;
 	optional uint32 maxparts = 12;
+	optional Amount dustsize_msat = 13;
 }
 
 message XpayResponse {

@@ -2354,6 +2354,7 @@
         "GetroutesRequest": {
             "GetRoutes.amount_msat": 3,
             "GetRoutes.destination": 2,
+            "GetRoutes.dustsize_msat": 11,
             "GetRoutes.final_cltv": 7,
             "GetRoutes.finalcltv": 6,
             "GetRoutes.layers[]": 4,
@@ -4779,6 +4780,7 @@
         "XpayRequest": {
             "Xpay.amount_msat": 2,
             "Xpay.dev_use_shadow": 11,
+            "Xpay.dustsize_msat": 13,
             "Xpay.invstring": 1,
             "Xpay.label": 9,
             "Xpay.layers[]": 4,
@@ -6441,6 +6443,7 @@
         "GetroutesRequest": {
             "1": "plain bytes",
             "10": "optional uint32",
+            "11": "optional Amount",
             "2": "plain bytes",
             "3": "plain Amount",
             "4": "repeated string",
@@ -8661,6 +8664,7 @@
             "10": "optional bytes",
             "11": "optional bool",
             "12": "optional uint32",
+            "13": "optional Amount",
             "2": "optional Amount",
             "3": "optional Amount",
             "4": "repeated string",
@@ -12941,6 +12945,10 @@
         },
         "GetRoutes.destination": {
             "added": "v24.08",
+            "deprecated": null
+        },
+        "GetRoutes.dustsize_msat": {
+            "added": "v27.03",
             "deprecated": null
         },
         "GetRoutes.final_cltv": {
@@ -19509,6 +19517,10 @@
         },
         "Xpay.dev_use_shadow": {
             "added": "v26.06",
+            "deprecated": null
+        },
+        "Xpay.dustsize_msat": {
+            "added": "v27.03",
             "deprecated": null
         },
         "Xpay.failed_parts": {

@@ -3752,3 +3752,66 @@ def test_askrene_constrain_channel(node_factory):
     assert "maximum_msat" not in c
     assert c["timestamp"] > 0
     assert getroutes(400_000, "test_lower_constraint")["probability_ppm"] > before
+
+
+def test_getroutes_dustsize(node_factory):
+    """dustsize_msat sets a floor for every part, overpaying if needed"""
+    # Three disjoint 2-hop paths, each able to carry just over 1000 sat.
+    gsfile, nodemap = generate_gossip_store(
+        [
+            GenChannel(0, 1, capacity_sats=1500),
+            GenChannel(1, 4, capacity_sats=1500),
+            GenChannel(0, 2, capacity_sats=1500),
+            GenChannel(2, 4, capacity_sats=1500),
+            GenChannel(0, 3, capacity_sats=1500),
+            GenChannel(3, 4, capacity_sats=1500),
+        ]
+    )
+    l1 = node_factory.get_node(gossip_store_file=gsfile.name)
+
+    def getroutes(amount_msat, **kwargs):
+        return l1.rpc.getroutes(
+            source=nodemap[0],
+            destination=nodemap[4],
+            amount_msat=amount_msat,
+            layers=[],
+            maxfee_msat=100000,
+            final_cltv=99,
+            **kwargs,
+        )
+
+    # Scenario 1: no dustsize means we deliver exactly the requested amount.
+    r = getroutes(2_500_000)
+    assert sum(route["amount_msat"] for route in r["routes"]) == 2_500_000
+
+    # Scenario 2: 2500 sat cannot be split into 1000 sat parts without
+    # overpaying.  The solver rounds up to three parts of 1000 sat.
+    dustsize = 1_000_000
+    r = getroutes(2_500_000, dustsize_msat=dustsize)
+    parts = [route["amount_msat"] for route in r["routes"]]
+    assert len(parts) == 3
+    assert all(p >= dustsize for p in parts)
+    assert 2_500_000 <= sum(parts) < 2_500_000 + dustsize
+    assert sum(parts) == 3_000_000
+
+    # The parts do not have to be multiples of dustsize: with a smaller
+    # granularity the refinement trims them down to a non-round amount.
+    dustsize = 400_000
+    r = getroutes(2_500_000, dustsize_msat=dustsize)
+    parts = [route["amount_msat"] for route in r["routes"]]
+    assert all(p >= dustsize for p in parts)
+    assert 2_500_000 <= sum(parts) < 2_500_000 + dustsize
+    assert any(p % dustsize != 0 for p in parts)
+
+    # An amount smaller than the dustsize is sent as one overpaying part.
+    r = getroutes(900_000, dustsize_msat=1_000_000)
+    assert [route["amount_msat"] for route in r["routes"]] == [1_000_000]
+
+    # A single part above the dustsize is not rounded to a multiple of it:
+    # the granularity is only an artifact of the solver.
+    r = getroutes(900_000, dustsize_msat=400_000)
+    assert [route["amount_msat"] for route in r["routes"]] == [900_000]
+
+    # Zero is not a valid dustsize.
+    with pytest.raises(RpcError, match="dustsize_msat must be non-zero"):
+        getroutes(1_000_000, dustsize_msat=0)

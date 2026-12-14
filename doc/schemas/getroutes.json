@@ -89,6 +89,13 @@
           "Maximum number of hops for every path."
         ],
         "default": "100"
+      },
+      "dustsize_msat": {
+        "type": "msat",
+        "added": "v27.03",
+        "description": [
+          "Sets the mininum amount any given payment part will deliver to the destination, we may overpay to satisfy this constraint but never more than dustsize_msat. It works by setting the unit of account inside the path solver, the solver will try to produce routes delivering multiples of this amount, therefore smaller values may produce more accurate solutions but a slower computation. A zero value is not allowed."
+        ]
       }
     }
   },
