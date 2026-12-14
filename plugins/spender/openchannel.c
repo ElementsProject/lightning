@@ -933,9 +933,8 @@ openchannel_init_ok(struct command *cmd,
 	/* Clone updated-psbt to psbt, so original changeset
 	 * will be empty, but tallocate it so we can leave tal_free
 	 * logic in `perform_openchannel_update` the same. */
-	tal_wally_start();
-	wally_psbt_clone_alloc(dest->updated_psbt, 0, &dest->psbt);
-	tal_wally_end_onto(mfc, dest->updated_psbt, struct wally_psbt);
+	tal_free(dest->psbt);
+	dest->psbt = clone_psbt(mfc, dest->updated_psbt);
 	return openchannel_init_done(dest);
 }
 
