@@ -17,6 +17,7 @@ MARKDOWNPAGES := doc/addgossip.7 \
 	doc/askrene-inform-channel.7 \
 	doc/askrene-listlayers.7 \
 	doc/askrene-listreservations.7 \
+	doc/askrene-remove-channel-update.7 \
 	doc/askrene-remove-layer.7 \
 	doc/askrene-reserve.7 \
 	doc/askrene-unreserve.7 \
