@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [26.12rc4] - 2026-12-07: "Unjammable Taproot Channels"
+## [26.12] - 2026-12-15: "Unjammable Taproot Channels"
 
 This release was named by @nGoline.
 
@@ -40,6 +40,11 @@ This release was named by @nGoline.
  - askrene-getroutes: liquidity bounds change with the evidence gathered from observations ([#9380])
  - xpay: `xpay-slow-mode` now only waits until all parts have completed before returning failure: success is always returned immediately. ([#9724])
  - pay: retrying a payment_hash where a part already succeeded now reports "Already succeeded" even if other parts are still pending. ([#9724])
+ - offers: replies to incoming onion messages are only sent over an onion message route, never by connecting directly to the peer.
+ - clnrest: the websocket notification stream now requires a rune allowing `clnrest-notifications` (previously `listclnrest-notifications`); `readonly` runes are no longer accepted.
+ - JSON-RPC: 'listpeers' no longer accepts 'level=io', io logs are only available in the log file ('--log-level=io')
+ - JSON-RPC: `clnrest-register-path` requires an unrestricted rune when called through a rune.
+ - lightningd: a peer can have at most three channels it opened to us waiting for their funding transaction to confirm; further opens from that peer are refused until one of them reaches its confirmation depth.
 
 ### Deprecated
 
@@ -59,6 +64,7 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
 
 ### Fixed
 
+ - Plugins: the penalty transaction passed to the `commitment_revocation` hook (used by watchtowers) is now valid when the two sides asked for different `to_self_delay`s.
  - JSON-RPC: `addpsbtoutput` and `addpsbtinput` no longer crash when given a v2 PSBT that does not allow modification. ([#9698])
  - waitsendpay reports the remote failure for sendonion payments that failed before the call, instead of "Payment failure reason unknown" ([#9623])
  - sendpay: immediate success when replaying a completed self payment. ([#9517])
@@ -128,6 +134,37 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
  - clnrest: `clnrest-host` now accepts IPv6 addresses (with or without brackets), and the generated certificate includes the address. ([#9799])
  - connectd: fix peer read stall and repeated disconnects after dropping oversized gossip or overflowing the gossipd queue. ([#9800])
  - bip353: `fetchbip353` no longer fails with "DNSSEC signatures were invalid" for domains in the middle of a DNSSEC key rollover. ([#9811])
+ - Protocol: channel_type feature bits are now handled correctly during channel opening.
+ - wallet: transactions that were unconfirmed when upgrading to v26.12 are tracked again.
+ - Offers: invoices whose invoice_node_id does not match offer_issuer_id are now rejected, as the spec requires.
+ - Splicing: stricter validation of splice amounts and of the peer's tx_signatures, as BOLT 2 requires.
+ - xpay: errors returned from inside a blinded path are now attributed to the payment's destination
+ - clnrest: the rune is now checked against the parameters after null ones are removed, so it sees exactly the parameters the command is called with.
+ - dual-funding: confirmed-input checks are now cancelled when the open negotiation they belong to ends.
+ - Protocol: we now accept a commitment transaction on which the channel opener cannot pay the whole fee because of updates sent by both sides at once, as other implementations do.
+ - Spending a `to_remote` output from an anchor channel close now pays the requested feerate, rather than up to 9 vbytes less per input, which could fail with "min relay fee not met".
+ - onchaind: HTLC outputs on a peer's unilateral close that are too small to sweep at current fees are still watched until the HTLC expires, and their preimage is passed on if the peer claims them
+ - connectd: at the websocket connection limit, the oldest connection that hasn't finished its handshake is closed instead of refusing new clients.
+ - dual-funding: the 252 input and 252 output limits are now checked as soon as interactive transaction construction completes.
+ - xpay: handle onion failure codes from the destination which it did not recognize.
+ - xpay: a self-payment failed by an `invoice_payment` hook with an unexpected failure code now returns an error.
+ - lightningd: if bitcoind cannot supply a block needed to check a channel announcement (for example on a pruned node), the announcement is now ignored instead of stopping the node
+ - lightningd: `sendpay` and `injectpaymentonion` now check every earlier payment for a single-use `invoicerequest`, not just the first.
+ - Plugins: `funder` now releases funds reserved for a dual-funding open or RBF attempt that ended before it answered.
+ - dual-funding: a peer's P2WSH inputs are no longer counted as having no witness when checking they pay their share of fees.
+ - dual-funding: our inputs are unreserved if a peer's witnesses make the funding tx underpay
+ - JSON-RPC: 'sendonion', 'sendpay' and 'injectpaymentonion' now reject a first-hop amount below the delivered amount
+ - connectd: we only use `remote_addr` from peers we connected to when discovering the address we announce.
+ - clnrest: an XML request whose root element holds text, not child elements, now returns an error instead of a panic.
+ - JSON-RPC: `invoice`, `createinvoice` and `signinvoice` now return an error for an invoice too large to encode.
+ - dual-funding: refuse an RBF attempt whose funding contribution is out of range.
+ - lightningd: don't resend `announcement_signatures` on reconnect unless the channel is ready to be announced.
+ - Splicing: splices now respect the channel reserve, as BOLT 2 requires, and the channel opener must still afford the commitment transaction fee after a splice-out.
+ - Protocol: we no longer send shutdown while a splice is not yet locked, as BOLT 2 requires; a close issued in that window starts once the splice locks.
+ - lsps-plugin: the LSPS2 service now uses each JIT channel buy for one channel only, enforces the advertised min_payment_size_msat, and stops waiting for the JIT channel after a timeout.
+ - connectd: free per-channel state as soon as we reply to a peer's message with an error, instead of keeping it until the peer disconnects.
+ - runes: `pname` restrictions now refuse escaped parameter names and compare string values after unescaping.
+ - lsps-plugin: the LSPS2 client now checks the opening fee deducted by the LSP on JIT channel payments, as bLIP-52 requires.
 
 ### EXPERIMENTAL
 
@@ -210,7 +247,7 @@ Note: You should always set `allow-deprecated-apis=false` to test for changes.
 [#9799]: https://github.com/ElementsProject/lightning/pull/9799
 [#9800]: https://github.com/ElementsProject/lightning/pull/9800
 [#9811]: https://github.com/ElementsProject/lightning/pull/9811
-[26.12rc4]: https://github.com/ElementsProject/lightning/releases/tag/v26.12rc4
+[26.12]: https://github.com/ElementsProject/lightning/releases/tag/v26.12
 
 ## [26.06.10] - 2026-11-05: "Quantum-Resistant Lightning Channel VII"
 
