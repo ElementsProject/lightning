@@ -183,6 +183,8 @@ ARG TARGET=${target_arch_rust}
 ARG RUST_PROFILE=release
 ARG VERSION
 ARG VLS_VERSION=v0.14.0
+# The commit VLS_VERSION must resolve to: a tag can be moved, a commit can't.
+ARG VLS_COMMIT=9c0fd05c946d549f643d3e1833d8663168d2b0db
 
 # Install cross-compilation toolchain (same as builder stage)
 RUN dpkg --add-architecture ${target_arch_dpkg}
@@ -205,6 +207,8 @@ RUN ./install-rust.sh -y -q --profile minimal --component rustfmt --target ${tar
 
 RUN git clone --depth 1 --branch ${VLS_VERSION} https://gitlab.com/lightning-signer/validating-lightning-signer.git
 WORKDIR /opt/validating-lightning-signer
+RUN test "$(git rev-parse HEAD)" = "${VLS_COMMIT}" || \
+    { echo "VLS ${VLS_VERSION} is $(git rev-parse HEAD), expected ${VLS_COMMIT}" >&2; exit 1; }
 
 RUN mkdir -p .cargo && tee .cargo/config.toml <<EOF
 
