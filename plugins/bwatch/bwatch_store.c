@@ -427,8 +427,11 @@ static void load_watches_by_type(struct command *cmd, struct bwatch *bwatch,
 		if (!fromwire_bwatch_watch(tmpctx, data, &wire))
 			continue;
 
+		if (wire->type != type)
+			continue;
+
 		w = watch_from_wire(bwatch, wire);
-		if (!w || w->type != type)
+		if (!w)
 			continue;
 
 		bwatch_add_watch_to_hash(bwatch, w);
