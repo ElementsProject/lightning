@@ -18,6 +18,7 @@ import os
 import queue
 import pytest
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -5617,3 +5618,125 @@ def test_onchaind_replay_chained_htlc_timeout(node_factory, bitcoind):
     l1.daemon.wait_for_log("onchaind complete, forgetting peer")
     wait_for(lambda: l1.rpc.listpeerchannels()["channels"] == [])
     assert not l1.daemon.is_in_log("Can't unwatch txid")
+
+
+@unittest.skipIf(TEST_NETWORK != "regtest", "must be able to invalidate blocks")
+@pytest.mark.xfail(strict=True)
+def test_onchaind_replay_reorg_during_spent_reply(node_factory, bitcoind):
+    """A reorg while replay waits for onchaind_spent_reply must restart onchaind."""
+    l1, l2 = node_factory.line_graph(
+        2,
+        opts=[
+            {"watchtime-blocks": 5, "feerates": (7500, 7500, 7500, 7500)},
+            {"watchtime-blocks": 5, "feerates": (7500, 7500, 7500, 7500)},
+        ],
+    )
+
+    l2.rpc.dev_ignore_htlcs(id=l1.info["id"], ignore=True)
+    inv = l2.rpc.invoice(20000000, "reorg_replay", "desc")
+    l1.rpc.sendpay(
+        [
+            {
+                "amount_msat": 20000000,
+                "id": l2.info["id"],
+                "delay": 5,
+                "channel": first_scid(l1, l2),
+            }
+        ],
+        inv["payment_hash"],
+        payment_secret=inv["payment_secret"],
+    )
+    l2.daemon.wait_for_log("htlc 0: SENT_ADD_ACK_COMMIT->RCVD_ADD_ACK_REVOCATION")
+
+    l2.stop()
+    l1.rpc.dev_fail(l2.info["id"])
+    l1.wait_for_channel_onchain(l2.info["id"])
+    bitcoind.generate_block(1)
+    l1.daemon.wait_for_log(" to ONCHAIN")
+
+    ((_, to_local_txid, to_local_blocks), (_, htlc_txid, htlc_blocks)) = (
+        l1.wait_for_onchaind_txs(
+            ("OUR_DELAYED_RETURN_TO_WALLET", "OUR_UNILATERAL/DELAYED_OUTPUT_TO_US"),
+            ("OUR_HTLC_TIMEOUT_TX", "OUR_UNILATERAL/OUR_HTLC"),
+        )
+    )
+
+    bitcoind.generate_block(to_local_blocks)
+    bitcoind.generate_block(1, wait_for_mempool=to_local_txid)
+    htlc_txid = l1.mine_txid_or_rbf(htlc_txid)
+    l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+
+    htlc_block = bitcoind.rpc.getrawtransaction(htlc_txid, True)["blockhash"]
+    htlc_height = bitcoind.rpc.getblock(htlc_block)["height"]
+
+    l1.stop()
+
+    log_path = os.path.join(l1.daemon.lightning_dir, "log")
+    paused_pid = []
+    paused_event = threading.Event()
+    log_start = os.path.getsize(log_path)
+
+    # Stop onchaind right before replay fetches htlc_block (after block
+    # htlc_height - 1's to_local spend is replayed) so the tip block's
+    # WIRE_ONCHAIND_SPENT_REPLY is delayed across the reorg.
+    def pause_onchaind_at_tip(r):
+        if r["params"][0] == htlc_block and not paused_pid:
+            with open(log_path, "r") as f:
+                f.seek(log_start)
+                recent = f.read()
+            if "Resolved OUR_UNILATERAL/DELAYED_OUTPUT_TO_US" not in recent:
+                return None
+            pids = re.findall(r"onchaind-chan#\d+: pid (\d+)", recent)
+            pid = int(pids[-1])
+            os.kill(pid, signal.SIGSTOP)
+            paused_pid.append(pid)
+            paused_event.set()
+            l1.daemon.rpcproxy.mock_rpc("getblock", None)
+        return None
+
+    l1.daemon.opts["log-level"] = "io"
+    l1.daemon.rpcproxy.mock_rpc("getblock", pause_onchaind_at_tip)
+    l1.start()
+
+    try:
+        assert paused_event.wait(timeout=TIMEOUT)
+        l1.daemon.wait_for_log("Resolved OUR_UNILATERAL/DELAYED_OUTPUT_TO_US")
+        l1.daemon.wait_for_log(htlc_block.encode().hex())
+        l1.rpc.getinfo()
+
+        bitcoind.rpc.invalidateblock(htlc_block)
+        bitcoind.wait_for_log(
+            rf"InvalidChainFound: invalid block=.*\s+height={htlc_height}"
+        )
+        addr = bitcoind.rpc.getnewaddress()
+        for _ in range(2):
+            bitcoind.rpc.generateblock(addr, [])
+        l1.daemon.wait_for_log(f"Removing stale block {htlc_height}: {htlc_block}")
+        sync_blockheight(bitcoind, [l1])
+        assert not l1.daemon.is_in_log("Chain reorganization!")
+    finally:
+        if paused_pid:
+            try:
+                os.kill(paused_pid[0], signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+
+    l1.daemon.wait_for_log("Chain reorganization!")
+    l1.daemon.wait_for_log(r"Restarting onchaind \(ONCHAIN\)")
+
+    l1.wait_for_onchaind_tx("OUR_HTLC_TIMEOUT_TX", "OUR_UNILATERAL/OUR_HTLC")
+    bitcoind.generate_block(1, wait_for_mempool=1)
+
+    _, sweep_txid, blocks = l1.wait_for_onchaind_tx(
+        "OUR_DELAYED_RETURN_TO_WALLET",
+        "OUR_HTLC_TIMEOUT_TX/DELAYED_OUTPUT_TO_US",
+    )
+    bitcoind.generate_block(blocks)
+    bitcoind.generate_block(1, wait_for_mempool=sweep_txid)
+
+    bitcoind.generate_block(99)
+    l1.daemon.wait_for_log("onchaind complete, forgetting peer")
+    wait_for(lambda: l1.rpc.listpeerchannels()["channels"] == [])
