@@ -5214,7 +5214,6 @@ def test_onchaind_replay_chained_htlc_timeout(node_factory, bitcoind):
 
 
 @unittest.skipIf(TEST_NETWORK != "regtest", "must be able to invalidate blocks")
-@pytest.mark.xfail(strict=True)
 def test_onchaind_replay_reorg_during_spent_reply(node_factory, bitcoind):
     """A reorg while replay waits for onchaind_spent_reply must restart onchaind."""
     l1, l2 = node_factory.line_graph(
