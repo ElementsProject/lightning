@@ -4924,8 +4924,11 @@ void wallet_utxoset_prune(struct wallet *w, u32 blockheight)
 	prune_below = blockheight - UTXO_PRUNE_DEPTH;
 	if (oldest == 0 || oldest >= prune_below)
 		return;
-	if (prune_below - oldest > UTXO_PRUNE_MAX_BLOCKS)
+	if (prune_below - oldest > UTXO_PRUNE_MAX_BLOCKS) {
+		log_debug(w->log, "Pruning utxoset backlog: spendheight %u..%u (target %u)",
+			  oldest, oldest + UTXO_PRUNE_MAX_BLOCKS, prune_below);
 		prune_below = oldest + UTXO_PRUNE_MAX_BLOCKS;
+	}
 
 	stmt = db_prepare_v2(
 	    w->db,
