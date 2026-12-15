@@ -2450,8 +2450,6 @@ def test_lockin_between_restart(node_factory, bitcoind):
     l2.daemon.wait_for_log(' to CHANNELD_NORMAL')
 
 
-# Dual-funded opens do not have this problem.
-@pytest.mark.xfail(not EXPERIMENTAL_DUAL_FUND, strict=True, reason="lockin is lost when the peer's channel_ready arrives after a restart")
 @pytest.mark.openchannel('v1')
 @pytest.mark.openchannel('v2')
 @pytest.mark.parametrize('rescan', [0, 1])
