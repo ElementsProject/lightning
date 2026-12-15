@@ -1,0 +1,85 @@
+{
+  "$schema": "../../rpc-schema-draft.json",
+  "type": "object",
+  "additionalProperties": false,
+  "notification": "reckless_log",
+  "title": "Notification for reckless log events",
+  "description": [
+    "The **reckless_log** notification informs whenever the reckless plugin emits a log message."
+  ],
+  "added": "v27.03",
+  "request": {},
+  "response": {
+    "required": [
+      "id",
+      "seq",
+      "command",
+      "level",
+      "timestamp",
+      "log"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": [
+          "Unique identifier for the reckless command invocation, matching the `id` in the RPC response."
+        ]
+      },
+      "seq": {
+        "type": "u64",
+        "description": [
+          "Zero-based sequence number of this log entry within the command invocation, matching its index in the RPC response's `log` array."
+        ]
+      },
+      "command": {
+        "type": "string",
+        "enum": [
+          "install",
+          "update",
+          "uninstall",
+          "enable",
+          "disable",
+          "source",
+          "listavailable",
+          "listinstalled",
+          "tip"
+        ],
+        "description": [
+          "The reckless command that emitted this log message."
+        ]
+      },
+      "plugin_name": {
+        "type": "string",
+        "description": [
+          "The name of the plugin this log message relates to, if applicable."
+        ]
+      },
+      "level": {
+        "type": "string",
+        "enum": [
+          "io",
+          "trace",
+          "debug",
+          "info",
+          "unusual",
+          "broken"
+        ],
+        "description": [
+          "The log level of the emitted message."
+        ]
+      },
+      "timestamp": {
+        "type": "u64",
+        "description": [
+          "The event time as seconds since epoch (UNIX timestamp)."
+        ]
+      },
+      "log": {
+        "type": "string",
+        "description": [
+          "The original log message."
+        ]
+      }
+    }
+  }
+}

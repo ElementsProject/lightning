@@ -1964,6 +1964,38 @@
                 ]
               }
             }
+          },
+          "reckless-dir": {
+            "added": "v27.03",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value_str",
+              "source"
+            ],
+            "properties": {
+              "value_str": {
+                "added": "v27.03",
+                "type": "string",
+                "description": [
+                  "Field from config or cmdline, or default."
+                ]
+              },
+              "source": {
+                "added": "v27.03",
+                "type": "string",
+                "description": [
+                  "Source of configuration setting."
+                ]
+              },
+              "plugin": {
+                "added": "v27.03",
+                "type": "string",
+                "description": [
+                  "Plugin which registered this configuration setting."
+                ]
+              }
+            }
           }
         }
       }
@@ -2450,6 +2482,11 @@
             "value_int": 30004,
             "source": "cmdline",
             "plugin": "/usr/local/libexec/plugins/cln-grpc"
+          },
+          "reckless-dir": {
+            "value_str": "/home/rusty/.lightning/reckless",
+            "source": "default",
+            "plugin": "/usr/local/libexec/plugins/cln-reckless"
           },
           "renepay-debug-mcf": {
             "set": false,
