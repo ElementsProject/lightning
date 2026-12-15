@@ -225,6 +225,8 @@ struct channel {
 	size_t num_onchain_spent_calls;
 	/* Height we're replaying at (if onchaind_replay_watches set) */
 	u32 onchaind_replay_height;
+	/* Blkid of the last block replayed (if onchaind_replay_watches set) */
+	struct bitcoin_blkid *onchaind_replay_blkid;
 
 	/* Our original funds, in funding amount */
 	struct amount_sat our_funds;

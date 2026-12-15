@@ -265,8 +265,23 @@ static void onchain_tx_depth(struct channel *channel,
 	subd_send_msg(channel->owner, take(msg));
 }
 
-/* Deferred restart of onchaind after a reorg: see onchain_tx_watched() */
+/* Deferred restart of onchaind after a reorg */
 static void reorg_restart_onchaind(struct channel *channel);
+
+static void onchaind_reorg(struct channel *channel)
+{
+	struct lightningd *ld = channel->peer->ld;
+
+	log_unusual(channel->log, "Chain reorganization!");
+	channel_set_owner(channel, NULL);
+	channel->onchaind_replay_watches =
+	    tal_free(channel->onchaind_replay_watches);
+	channel->onchaind_replay_blkid = NULL;
+
+	/* Defer restart: remove_tip() may be iterating txwatches. */
+	new_reltimer(ld->timers, channel, time_from_sec(0),
+		     reorg_restart_onchaind, channel);
+}
 
 /**
  * Entrypoint for the txwatch callback, calls onchain_tx_depth.
@@ -292,17 +307,7 @@ static enum watch_result onchain_tx_watched(struct lightningd *ld,
 	}
 
 	if (depth == 0) {
-		log_unusual(channel->log, "Chain reorganization!");
-		channel_set_owner(channel, NULL);
-
-		/* That freed every watch we had on this channel (they all
-		 * hang off the owner: see watch_tx_and_outputs()), so we have
-		 * to start onchaind again to rebuild them.  We can't do that
-		 * here: we're called from remove_tip() while it iterates the
-		 * txwatch table, and relaunching adds to it.  The timer hangs
-		 * off the channel, so it's gone if the channel is. */
-		new_reltimer(ld->timers, channel, time_from_sec(0),
-			     reorg_restart_onchaind, channel);
+		onchaind_reorg(channel);
 
 		/* We will most likely be freed, so this is a noop */
 		return KEEP_WATCHING;
@@ -507,6 +512,7 @@ static void convert_replay_txs(struct channel *channel)
 	/* Set to NULL so these are queued as real watches */
 	watches = tal_steal(tmpctx, channel->onchaind_replay_watches);
 	channel->onchaind_replay_watches = NULL;
+	channel->onchaind_replay_blkid = NULL;
 	replay_tx_hash_lock(watches);
 	for (rtx = replay_tx_hash_first(watches, &rit);
 	     rtx;
@@ -530,13 +536,47 @@ static void replay_block(struct bitcoind *bitcoind,
 		return;
 
 	/* There's no such block: the chain got shorter than the tip we were
-	 * replaying towards (a reorg while we replay).  We've seen everything
-	 * there is, so go live. */
+	 * replaying towards (a reorg while we replay). */
 	if (!blk) {
 		log_debug(channel->log,
 			  "Replay reached end of chain at block %u", height);
+		if (!channel->onchaind_replay_blkid ||
+		    !bitcoin_blkid_eq(&bitcoind->ld->topology->tip->blkid,
+				      channel->onchaind_replay_blkid)) {
+			onchaind_reorg(channel);
+			return;
+		}
 		convert_replay_txs(channel);
 		return;
+	}
+
+	if (!channel->onchaind_replay_blkid) {
+		bool found = false;
+
+		for (size_t i = 0; i < tal_count(blk->tx); i++) {
+			struct bitcoin_txid txid;
+
+			bitcoin_txid(blk->tx[i], &txid);
+			if (replay_tx_hash_get(channel->onchaind_replay_watches,
+					       &txid)) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			onchaind_reorg(channel);
+			return;
+		}
+		channel->onchaind_replay_blkid =
+		    tal_dup(channel->onchaind_replay_watches,
+			    struct bitcoin_blkid, blkid);
+	} else {
+		if (!bitcoin_blkid_eq(&blk->hdr.prev_hash,
+				      channel->onchaind_replay_blkid)) {
+			onchaind_reorg(channel);
+			return;
+		}
+		*channel->onchaind_replay_blkid = *blkid;
 	}
 
 	/* Tell onchaind that all existing txs have reached a new depth */
@@ -576,20 +616,26 @@ static void replay_block(struct bitcoind *bitcoind,
 
 static void onchaind_replay(struct channel *channel)
 {
+	struct chain_topology *topo = channel->peer->ld->topology;
+
 	assert(channel->onchaind_replay_watches);
 	assert(channel->num_onchain_spent_calls == 0);
 
 	/* Replay finished?  Now we'll get fed real blocks */
-	if (channel->onchaind_replay_height >
-	    get_block_height(channel->peer->ld->topology)) {
+	if (channel->onchaind_replay_height > get_block_height(topo)) {
+		if (!channel->onchaind_replay_blkid ||
+		    !bitcoin_blkid_eq(&topo->tip->blkid,
+				      channel->onchaind_replay_blkid)) {
+			onchaind_reorg(channel);
+			return;
+		}
 		convert_replay_txs(channel);
 		return;
 	}
 
-	bitcoind_getrawblockbyheight(channel,
-				     channel->peer->ld->topology->bitcoind,
-				     channel->onchaind_replay_height,
-				     replay_block, channel);
+	bitcoind_getrawblockbyheight(
+	    channel->onchaind_replay_watches, topo->bitcoind,
+	    channel->onchaind_replay_height, replay_block, channel);
 }
 
 static void handle_extracted_preimage(struct channel *channel, const u8 *msg)
@@ -2086,6 +2132,7 @@ static bool onchaind_restart(struct channel *channel)
 	tal_free(channel->onchaind_replay_watches);
 	channel->onchaind_replay_watches = new_htable(channel, replay_tx_hash);
 	channel->onchaind_replay_height = blockheight;
+	channel->onchaind_replay_blkid = NULL;
 	/* Any replies we were waiting for died with the previous onchaind. */
 	channel->num_onchain_spent_calls = 0;
 
@@ -2096,6 +2143,7 @@ static bool onchaind_restart(struct channel *channel)
 	if (!channel->owner) {
 		channel->onchaind_replay_watches
 			= tal_free(channel->onchaind_replay_watches);
+		channel->onchaind_replay_blkid = NULL;
 		return false;
 	}
 
