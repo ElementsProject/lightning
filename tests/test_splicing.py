@@ -1236,7 +1236,6 @@ def test_splice_with_pending_htlc_settle(node_factory, bitcoind):
     assert l1.db_query("SELECT count(*) as c FROM channeltxs;")[0]["c"] == 0
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.openchannel("v1")
 @pytest.mark.openchannel("v2")
 @unittest.skipIf(
@@ -1293,7 +1292,6 @@ def test_splice_in_forward_above_initial_capacity(node_factory, bitcoind):
     l1.rpc.waitsendpay(inv["payment_hash"])
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.openchannel("v1")
 @pytest.mark.openchannel("v2")
 @unittest.skipIf(
