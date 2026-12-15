@@ -214,6 +214,7 @@ pub enum Request {
 	CreateProof(requests::CreateproofRequest),
 	Xkeysend(requests::XkeysendRequest),
 	Graceful(requests::GracefulRequest),
+	Reckless(requests::RecklessRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -416,6 +417,7 @@ pub enum Response {
 	CreateProof(responses::CreateproofResponse),
 	Xkeysend(responses::XkeysendResponse),
 	Graceful(responses::GracefulResponse),
+	Reckless(responses::RecklessResponse),
 }
 
 
@@ -5576,6 +5578,147 @@ pub mod requests {
 
 	    fn method(&self) -> &str {
 	        "graceful"
+	    }
+	}
+	/// ['Subcommand for *command* **source**: **list** shows configured sources (default includes `https://github.com/lightningd/plugins`), **add** adds the remote git URL or local directory in *target*, **remove** removes *target* and its cached clone, and **refresh** updates cached remote git sources (all sources if *target* is omitted, or the specific source in *target*).']
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessSubcommand {
+	    #[serde(rename = "add")]
+	    ADD = 0,
+	    #[serde(rename = "list")]
+	    LIST = 1,
+	    #[serde(rename = "remove")]
+	    REMOVE = 2,
+	    #[serde(rename = "refresh")]
+	    REFRESH = 3,
+	}
+
+	impl TryFrom<i32> for RecklessSubcommand {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessSubcommand, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessSubcommand::ADD),
+	    1 => Ok(RecklessSubcommand::LIST),
+	    2 => Ok(RecklessSubcommand::REMOVE),
+	    3 => Ok(RecklessSubcommand::REFRESH),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessSubcommand", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessSubcommand {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessSubcommand::ADD => "ADD",
+	            RecklessSubcommand::LIST => "LIST",
+	            RecklessSubcommand::REMOVE => "REMOVE",
+	            RecklessSubcommand::REFRESH => "REFRESH",
+	        }.to_string()
+	    }
+	}
+
+	/// ['Determines which reckless command to run (`unspecified` is reserved as the rejected default for protobuf/gRPC clients):', '', '- **install**: Search configured sources for *target* (or install from a local plugin directory path), build/install its dependencies, start it (if dynamic) with any *options*, and persist it to the reckless config file. Append `@<ref>` to pin a specific git tag, branch, or commit hash.', '- **update**: Update one reckless-installed plugin (*target*, optionally with `@<ref>` to switch to a git tag, branch, or commit hash, or without `@<ref>` for the latest commit), or omit *target* to update all installed plugins that are not pinned to a git ref. Pass *check* (`--check`) to check for newer commits without building or restarting plugins. When updating a specific plugin, *options* overrides stored options (or pass *reset_options* / `--reset-options` to clear stored options first) and is applied even if the plugin is already on the target commit. Updates are staged before replacing the running plugin and rolled back on failure.', '- **uninstall**: Stop the reckless-installed plugin *target* if running, remove its configuration entries, and delete its files from `reckless-dir`.', '- **listavailable**: List plugins available from all configured sources in deterministic order (sorted by plugin name, then origin), keeping entries from multiple sources when names collide. Reads from cached local clones without hitting the network (cloning a remote source only on first access); use `source refresh` to pull updates. If *target* is provided, returns all plugins whose name contains *target* (case-insensitive). Reports whether each plugin is already `installed`, whether it is `installable` on this host (listing `missing_tool` and `unavailable_reason` when a required build tool is missing), and any installable git `tags`.', '- **listinstalled**: List plugins installed through reckless (excluding built-in plugins and plugins loaded outside reckless), including their `enabled` and `running` state, active options, declared `available_options`, commit metadata, and manifest descriptions.', '- **enable**: Start a reckless-installed plugin *target* (if dynamic; non-dynamic plugins are scheduled for the next node restart) and enable it in configuration. If the plugin is already enabled and running with the effective options, this succeeds without restarting it. Previously stored options are reused and overridden by any *options* given here; pass *reset_options* (`--reset-options`) to ignore stored options and start with only the *options* supplied (or none). Passing *options* or *reset_options* for an already-running plugin updates its options in place (restarting dynamic plugins with rollback on failure).', '- **disable**: Stop a reckless-installed plugin *target* if running and comment out its configuration entries while keeping its files on disk. Succeeds if the plugin is already disabled.', '- **source**: Manage plugin sources via *subcommand* (`list`, `add`, `remove`, or `refresh`).', "- **tip**: Send a BOLT12 payment of *amount_msat* (with optional *payer_note*) to the plugin author's `offer` declared in the plugin's reckless manifest."]
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessCommand {
+	    #[serde(rename = "unspecified")]
+	    UNSPECIFIED = 0,
+	    #[serde(rename = "install")]
+	    INSTALL = 1,
+	    #[serde(rename = "update")]
+	    UPDATE = 2,
+	    #[serde(rename = "uninstall")]
+	    UNINSTALL = 3,
+	    #[serde(rename = "listavailable")]
+	    LISTAVAILABLE = 4,
+	    #[serde(rename = "listinstalled")]
+	    LISTINSTALLED = 5,
+	    #[serde(rename = "enable")]
+	    ENABLE = 6,
+	    #[serde(rename = "disable")]
+	    DISABLE = 7,
+	    #[serde(rename = "source")]
+	    SOURCE = 8,
+	    #[serde(rename = "tip")]
+	    TIP = 9,
+	}
+
+	impl TryFrom<i32> for RecklessCommand {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessCommand, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessCommand::UNSPECIFIED),
+	    1 => Ok(RecklessCommand::INSTALL),
+	    2 => Ok(RecklessCommand::UPDATE),
+	    3 => Ok(RecklessCommand::UNINSTALL),
+	    4 => Ok(RecklessCommand::LISTAVAILABLE),
+	    5 => Ok(RecklessCommand::LISTINSTALLED),
+	    6 => Ok(RecklessCommand::ENABLE),
+	    7 => Ok(RecklessCommand::DISABLE),
+	    8 => Ok(RecklessCommand::SOURCE),
+	    9 => Ok(RecklessCommand::TIP),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessCommand", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessCommand {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessCommand::UNSPECIFIED => "UNSPECIFIED",
+	            RecklessCommand::INSTALL => "INSTALL",
+	            RecklessCommand::UPDATE => "UPDATE",
+	            RecklessCommand::UNINSTALL => "UNINSTALL",
+	            RecklessCommand::LISTAVAILABLE => "LISTAVAILABLE",
+	            RecklessCommand::LISTINSTALLED => "LISTINSTALLED",
+	            RecklessCommand::ENABLE => "ENABLE",
+	            RecklessCommand::DISABLE => "DISABLE",
+	            RecklessCommand::SOURCE => "SOURCE",
+	            RecklessCommand::TIP => "TIP",
+	        }.to_string()
+	    }
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessRequest {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub amount_msat: Option<Amount>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub check: Option<bool>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub developer: Option<bool>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub options: Option<HashMap<String, String>>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub payer_note: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub reset_options: Option<bool>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub subcommand: Option<RecklessSubcommand>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub target: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub verbose: Option<bool>,
+	    // Path `Reckless.command`
+	    pub command: RecklessCommand,
+	}
+
+	impl From<RecklessRequest> for Request {
+	    fn from(r: RecklessRequest) -> Self {
+	        Request::Reckless(r)
+	    }
+	}
+
+	impl IntoRequest for RecklessRequest {
+	    type Response = super::responses::RecklessResponse;
+	}
+
+	impl TypedRequest for RecklessRequest {
+	    type Response = super::responses::RecklessResponse;
+
+	    fn method(&self) -> &str {
+	        "reckless"
 	    }
 	}
 }
@@ -11401,6 +11544,14 @@ pub mod responses {
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct ListconfigsConfigsRecklessdir {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub plugin: Option<String>,
+	    pub source: String,
+	    pub value_str: String,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct ListconfigsConfigsRequireconfirmedinputs {
 	    pub source: String,
 	    pub value_bool: bool,
@@ -11743,6 +11894,9 @@ pub mod responses {
 	    #[serde(rename = "plugin-dir")]
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub plugin_dir: Option<ListconfigsConfigsPlugindir>,
+	    #[serde(rename = "reckless-dir")]
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub reckless_dir: Option<ListconfigsConfigsRecklessdir>,
 	    #[serde(rename = "require-confirmed-inputs")]
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub require_confirmed_inputs: Option<ListconfigsConfigsRequireconfirmedinputs>,
@@ -13663,6 +13817,259 @@ pub mod responses {
 	    fn try_from(response: Response) -> Result<Self, Self::Error> {
 	        match response {
 	            Response::Graceful(response) => Ok(response),
+	            _ => Err(TryFromResponseError)
+	        }
+	    }
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessDisable {
+	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessEnable {
+	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
+	}
+
+	/// ['Outcome of the installation: **enabled** (installed, enabled, and running), **requires_restart** (installed and enabled in configuration, waiting for a node restart to start), **missing_options** (installed on disk, not enabled because required manifest options were not provided), or **start_failed** (installed on disk, not enabled because starting the plugin failed).']
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessInstallStatus {
+	    #[serde(rename = "enabled")]
+	    ENABLED = 0,
+	    #[serde(rename = "requires_restart")]
+	    REQUIRES_RESTART = 1,
+	    #[serde(rename = "missing_options")]
+	    MISSING_OPTIONS = 2,
+	    #[serde(rename = "start_failed")]
+	    START_FAILED = 3,
+	}
+
+	impl TryFrom<i32> for RecklessInstallStatus {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessInstallStatus, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessInstallStatus::ENABLED),
+	    1 => Ok(RecklessInstallStatus::REQUIRES_RESTART),
+	    2 => Ok(RecklessInstallStatus::MISSING_OPTIONS),
+	    3 => Ok(RecklessInstallStatus::START_FAILED),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessInstallStatus", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessInstallStatus {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessInstallStatus::ENABLED => "ENABLED",
+	            RecklessInstallStatus::REQUIRES_RESTART => "REQUIRES_RESTART",
+	            RecklessInstallStatus::MISSING_OPTIONS => "MISSING_OPTIONS",
+	            RecklessInstallStatus::START_FAILED => "START_FAILED",
+	        }.to_string()
+	    }
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessInstall {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub error: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub installed_commit: Option<String>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub missing_options: Option<Vec<String>>,
+	    // Path `Reckless.install.status`
+	    pub status: RecklessInstallStatus,
+	    pub enabled: bool,
+	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessTip {
+	    pub amount_msat: Amount,
+	    pub amount_sent_msat: Amount,
+	    pub failed_parts: u64,
+	    pub payment_preimage: Secret,
+	    pub successful_parts: u64,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessUninstall {
+	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListavailableManifest {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub installable: Option<bool>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub long_description: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub offer: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub short_description: Option<String>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub dependencies: Option<Vec<String>>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub install_cmd: Option<Vec<String>>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub required_options: Option<Vec<String>>,
+	    pub entrypoint: String,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListavailable {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub missing_tool: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub unavailable_reason: Option<String>,
+	    pub installable: bool,
+	    pub installed: bool,
+	    pub installer: String,
+	    pub manifest: RecklessListavailableManifest,
+	    pub origin: String,
+	    pub plugin_name: String,
+	    pub tags: Vec<String>,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListinstalledAvailableOptions {
+	    #[serde(rename = "type")]
+	    pub item_type: String,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub default_value: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub description: Option<String>,
+	    pub deprecated: bool,
+	    pub dynamic: bool,
+	    pub multi: bool,
+	    pub name: String,
+	    pub required: bool,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListinstalledOptions {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub value: Option<String>,
+	    pub name: String,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessListinstalled {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub installed_commit: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub long_description: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub requested_commit: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub short_description: Option<String>,
+	    pub available_options: Vec<RecklessListinstalledAvailableOptions>,
+	    pub enabled: bool,
+	    pub installation_date: String,
+	    pub installation_time: u64,
+	    pub options: Vec<RecklessListinstalledOptions>,
+	    pub original_source: String,
+	    pub plugin_name: String,
+	    pub running: bool,
+	}
+
+	/// ['Outcome for this plugin: **updated** (rebuilt and replaced), **unchanged** (already on the target commit), **update_available** (a newer commit is available when *check* is true), **skipped** (e.g. version-pinned during a general update), or **failed**.']
+	#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+	#[allow(non_camel_case_types)]
+	pub enum RecklessUpdateStatus {
+	    #[serde(rename = "updated")]
+	    UPDATED = 0,
+	    #[serde(rename = "unchanged")]
+	    UNCHANGED = 1,
+	    #[serde(rename = "update_available")]
+	    UPDATE_AVAILABLE = 2,
+	    #[serde(rename = "skipped")]
+	    SKIPPED = 3,
+	    #[serde(rename = "failed")]
+	    FAILED = 4,
+	}
+
+	impl TryFrom<i32> for RecklessUpdateStatus {
+	    type Error = anyhow::Error;
+	    fn try_from(c: i32) -> Result<RecklessUpdateStatus, anyhow::Error> {
+	        match c {
+	    0 => Ok(RecklessUpdateStatus::UPDATED),
+	    1 => Ok(RecklessUpdateStatus::UNCHANGED),
+	    2 => Ok(RecklessUpdateStatus::UPDATE_AVAILABLE),
+	    3 => Ok(RecklessUpdateStatus::SKIPPED),
+	    4 => Ok(RecklessUpdateStatus::FAILED),
+	            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessUpdateStatus", o)),
+	        }
+	    }
+	}
+
+	impl ToString for RecklessUpdateStatus {
+	    fn to_string(&self) -> String {
+	        match self {
+	            RecklessUpdateStatus::UPDATED => "UPDATED",
+	            RecklessUpdateStatus::UNCHANGED => "UNCHANGED",
+	            RecklessUpdateStatus::UPDATE_AVAILABLE => "UPDATE_AVAILABLE",
+	            RecklessUpdateStatus::SKIPPED => "SKIPPED",
+	            RecklessUpdateStatus::FAILED => "FAILED",
+	        }.to_string()
+	    }
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessUpdate {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub error: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub new_commit: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub old_commit: Option<String>,
+	    // Path `Reckless.update[].status`
+	    pub status: RecklessUpdateStatus,
+	    pub enabled: bool,
+	    pub plugin_name: String,
+	    pub requires_restart: bool,
+	    pub running: bool,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct RecklessResponse {
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub disable: Option<RecklessDisable>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub enable: Option<RecklessEnable>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub id: Option<String>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub install: Option<RecklessInstall>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub tip: Option<RecklessTip>,
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub uninstall: Option<RecklessUninstall>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub listavailable: Option<Vec<RecklessListavailable>>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub listinstalled: Option<Vec<RecklessListinstalled>>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub sources: Option<Vec<String>>,
+	    #[serde(skip_serializing_if = "crate::is_none_or_empty")]
+	    pub update: Option<Vec<RecklessUpdate>>,
+	    pub log: Vec<String>,
+	}
+
+	impl TryFrom<Response> for RecklessResponse {
+	    type Error = super::TryFromResponseError;
+
+	    fn try_from(response: Response) -> Result<Self, Self::Error> {
+	        match response {
+	            Response::Reckless(response) => Ok(response),
 	            _ => Err(TryFromResponseError)
 	        }
 	    }

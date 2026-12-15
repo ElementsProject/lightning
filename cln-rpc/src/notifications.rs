@@ -55,6 +55,8 @@ pub enum Notification {
     PayPartEnd(PayPartEndNotification),
     #[serde(rename = "pay_part_start")]
     PayPartStart(PayPartStartNotification),
+    #[serde(rename = "reckless_log")]
+    RecklessLog(RecklessLogNotification),
 }
 
 
@@ -1026,6 +1028,124 @@ pub struct PayPartStartNotification {
     pub total_payment_msat: Amount,
 }
 
+/// ['The reckless command that emitted this log message.']
+#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum RecklessLogCommand {
+    #[serde(rename = "install")]
+    INSTALL = 0,
+    #[serde(rename = "update")]
+    UPDATE = 1,
+    #[serde(rename = "uninstall")]
+    UNINSTALL = 2,
+    #[serde(rename = "enable")]
+    ENABLE = 3,
+    #[serde(rename = "disable")]
+    DISABLE = 4,
+    #[serde(rename = "source")]
+    SOURCE = 5,
+    #[serde(rename = "listavailable")]
+    LISTAVAILABLE = 6,
+    #[serde(rename = "listinstalled")]
+    LISTINSTALLED = 7,
+    #[serde(rename = "tip")]
+    TIP = 8,
+}
+
+impl TryFrom<i32> for RecklessLogCommand {
+    type Error = anyhow::Error;
+    fn try_from(c: i32) -> Result<RecklessLogCommand, anyhow::Error> {
+        match c {
+    0 => Ok(RecklessLogCommand::INSTALL),
+    1 => Ok(RecklessLogCommand::UPDATE),
+    2 => Ok(RecklessLogCommand::UNINSTALL),
+    3 => Ok(RecklessLogCommand::ENABLE),
+    4 => Ok(RecklessLogCommand::DISABLE),
+    5 => Ok(RecklessLogCommand::SOURCE),
+    6 => Ok(RecklessLogCommand::LISTAVAILABLE),
+    7 => Ok(RecklessLogCommand::LISTINSTALLED),
+    8 => Ok(RecklessLogCommand::TIP),
+            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessLogCommand", o)),
+        }
+    }
+}
+
+impl ToString for RecklessLogCommand {
+    fn to_string(&self) -> String {
+        match self {
+            RecklessLogCommand::INSTALL => "INSTALL",
+            RecklessLogCommand::UPDATE => "UPDATE",
+            RecklessLogCommand::UNINSTALL => "UNINSTALL",
+            RecklessLogCommand::ENABLE => "ENABLE",
+            RecklessLogCommand::DISABLE => "DISABLE",
+            RecklessLogCommand::SOURCE => "SOURCE",
+            RecklessLogCommand::LISTAVAILABLE => "LISTAVAILABLE",
+            RecklessLogCommand::LISTINSTALLED => "LISTINSTALLED",
+            RecklessLogCommand::TIP => "TIP",
+        }.to_string()
+    }
+}
+
+/// ['The log level of the emitted message.']
+#[derive(Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum RecklessLogLevel {
+    #[serde(rename = "io")]
+    IO = 0,
+    #[serde(rename = "trace")]
+    TRACE = 1,
+    #[serde(rename = "debug")]
+    DEBUG = 2,
+    #[serde(rename = "info")]
+    INFO = 3,
+    #[serde(rename = "unusual")]
+    UNUSUAL = 4,
+    #[serde(rename = "broken")]
+    BROKEN = 5,
+}
+
+impl TryFrom<i32> for RecklessLogLevel {
+    type Error = anyhow::Error;
+    fn try_from(c: i32) -> Result<RecklessLogLevel, anyhow::Error> {
+        match c {
+    0 => Ok(RecklessLogLevel::IO),
+    1 => Ok(RecklessLogLevel::TRACE),
+    2 => Ok(RecklessLogLevel::DEBUG),
+    3 => Ok(RecklessLogLevel::INFO),
+    4 => Ok(RecklessLogLevel::UNUSUAL),
+    5 => Ok(RecklessLogLevel::BROKEN),
+            o => Err(anyhow::anyhow!("Unknown variant {} for enum RecklessLogLevel", o)),
+        }
+    }
+}
+
+impl ToString for RecklessLogLevel {
+    fn to_string(&self) -> String {
+        match self {
+            RecklessLogLevel::IO => "IO",
+            RecklessLogLevel::TRACE => "TRACE",
+            RecklessLogLevel::DEBUG => "DEBUG",
+            RecklessLogLevel::INFO => "INFO",
+            RecklessLogLevel::UNUSUAL => "UNUSUAL",
+            RecklessLogLevel::BROKEN => "BROKEN",
+        }.to_string()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RecklessLogNotification {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_name: Option<String>,
+    // Path `reckless_log.command`
+    pub command: RecklessLogCommand,
+    // Path `reckless_log.level`
+    pub level: RecklessLogLevel,
+    pub id: String,
+    pub log: String,
+    pub seq: u64,
+    pub timestamp: u64,
+}
+
 pub mod requests{
 use serde::{Serialize, Deserialize};
 
@@ -1123,6 +1243,10 @@ use serde::{Serialize, Deserialize};
 
     #[derive(Clone, Debug, Deserialize, Serialize)]
     pub struct StreamPayPartStartRequest {
+    }
+
+    #[derive(Clone, Debug, Deserialize, Serialize)]
+    pub struct StreamRecklessLogRequest {
     }
 
 }

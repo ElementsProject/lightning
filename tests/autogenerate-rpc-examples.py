@@ -262,6 +262,7 @@ def rewrite_examples(examples: Dict[str, Any]):
                   {"configs": {"addr": {"values_str": ["127.0.0.1:30003"]}}},
                   {"configs": {"grpc-port": {"value_int": 30004}}},
                   {"configs": {"dev-save-plugin-io": {"value_str": "/tmp/plugin-io"}}},
+                  {"configs": {"reckless-dir": {"value_str": "/home/rusty/.lightning/reckless"}}},
                   {"configs": {"bitcoin-datadir": {"value_str": "/var/lib/bitcoind"}}},
                   {"configs": {"bitcoin-rpcport": {"value_int": 8332}}}]),
         # FIXME: Why do these vary?

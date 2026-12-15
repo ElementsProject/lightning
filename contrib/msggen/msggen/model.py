@@ -551,6 +551,7 @@ JsonIdField = PrimitiveField("json_scalar", None, None, added=None, deprecated=N
 JsonObjectOrArrayField = PrimitiveField("json_object_or_array", None, None, added=None, deprecated=None)
 ProofFieldArray = ArrayField(itemtype=PrimitiveField("proof_field", None, None, added=None, deprecated=None), dims=1, path=None, description=None, added=None, deprecated=None)
 XkeysendExtraTlvsField = PrimitiveField("string_map", None, None, added=None, deprecated=None)
+RecklessOptionsField = PrimitiveField("string_map", None, None, added="v27.03", deprecated=None)
 ChannelFeaturesArrayField = ArrayField(itemtype=PrimitiveField("string", None, None, added=None, deprecated=None), dims=1, path=None, description=None, added=None, deprecated=None)
 
 # TlvStreams are special, they don't have preset dict-keys, rather
@@ -597,6 +598,7 @@ overrides = {
     "CreateProof.proofs[].invreq_fields_included": ProofFieldArray,
     "CreateProof.proofs[].offer_fields_included": ProofFieldArray,
     "Xkeysend.extratlvs": XkeysendExtraTlvsField,
+    "Reckless.options": RecklessOptionsField,
     "ListPeerChannels.channels[].features": ChannelFeaturesArrayField,
 }
 

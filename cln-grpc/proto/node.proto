@@ -163,6 +163,7 @@ service Node {
 	rpc CreateProof(CreateproofRequest) returns (CreateproofResponse) {}
 	rpc Xkeysend(XkeysendRequest) returns (XkeysendResponse) {}
 	rpc Graceful(GracefulRequest) returns (GracefulResponse) {}
+	rpc Reckless(RecklessRequest) returns (RecklessResponse) {}
 
 	rpc SubscribeBalanceSnapshot(StreamBalanceSnapshotRequest) returns (stream BalanceSnapshotNotification) {}
 	rpc SubscribeBlockAdded(StreamBlockAddedRequest) returns (stream BlockAddedNotification) {}
@@ -188,6 +189,7 @@ service Node {
 	rpc SubscribeWarning(StreamWarningRequest) returns (stream WarningNotification) {}
 	rpc SubscribePayPartEnd(StreamPayPartEndRequest) returns (stream PayPartEndNotification) {}
 	rpc SubscribePayPartStart(StreamPayPartStartRequest) returns (stream PayPartStartNotification) {}
+	rpc SubscribeRecklessLog(StreamRecklessLogRequest) returns (stream RecklessLogNotification) {}
 }
 
 message GetinfoRequest {
@@ -3333,6 +3335,7 @@ message ListconfigsConfigs {
 	optional ListconfigsConfigsMinemergencymsat min_emergency_msat = 82;
 	optional ListconfigsConfigsPaymentfrontingnode payment_fronting_node = 83;
 	optional ListconfigsConfigsRecover recover = 84;
+	optional ListconfigsConfigsRecklessdir reckless_dir = 85;
 	reserved 23, 24, 65, 72, 73;
 	reserved "accept_htlc_tlv_types", "add_source", "disable_source", "experimental_offers", "experimental_onion_messages";
 }
@@ -3680,6 +3683,12 @@ message ListconfigsConfigsPlugindir {
 message ListconfigsConfigsProxy {
 	string value_str = 1;
 	string source = 2;
+}
+
+message ListconfigsConfigsRecklessdir {
+	optional string plugin = 1;
+	string source = 2;
+	string value_str = 3;
 }
 
 message ListconfigsConfigsRecover {
@@ -4844,6 +4853,169 @@ message GracefulResponse {
 	repeated bytes pending_peers = 2;
 }
 
+message RecklessRequest {
+	// Reckless.command
+	enum RecklessCommand {
+		UNSPECIFIED = 0;
+		INSTALL = 1;
+		UPDATE = 2;
+		UNINSTALL = 3;
+		LISTAVAILABLE = 4;
+		LISTINSTALLED = 5;
+		ENABLE = 6;
+		DISABLE = 7;
+		SOURCE = 8;
+		TIP = 9;
+	}
+	// Reckless.subcommand
+	enum RecklessSubcommand {
+		ADD = 0;
+		LIST = 1;
+		REMOVE = 2;
+		REFRESH = 3;
+	}
+	optional Amount amount_msat = 1;
+	optional bool check = 2;
+	RecklessCommand command = 3;
+	optional bool developer = 4;
+	map<string, string> options = 5;
+	optional string payer_note = 6;
+	optional bool reset_options = 7;
+	optional RecklessSubcommand subcommand = 8;
+	optional string target = 9;
+	optional bool verbose = 10;
+}
+
+message RecklessResponse {
+	optional RecklessDisable disable = 1;
+	optional RecklessEnable enable = 2;
+	optional string id = 3;
+	optional RecklessInstall install = 4;
+	repeated RecklessListavailable listavailable = 5;
+	repeated RecklessListinstalled listinstalled = 6;
+	repeated string log = 7;
+	repeated string sources = 8;
+	optional RecklessTip tip = 9;
+	optional RecklessUninstall uninstall = 10;
+	repeated RecklessUpdate update = 11;
+}
+
+message RecklessDisable {
+	string plugin_name = 1;
+	bool requires_restart = 2;
+	bool running = 3;
+}
+
+message RecklessEnable {
+	string plugin_name = 1;
+	bool requires_restart = 2;
+	bool running = 3;
+}
+
+message RecklessInstall {
+	// Reckless.install.status
+	enum RecklessInstallStatus {
+		ENABLED = 0;
+		REQUIRES_RESTART = 1;
+		MISSING_OPTIONS = 2;
+		START_FAILED = 3;
+	}
+	bool enabled = 1;
+	optional string installed_commit = 2;
+	string plugin_name = 3;
+	bool requires_restart = 4;
+	bool running = 5;
+	optional string error = 6;
+	repeated string missing_options = 7;
+	RecklessInstallStatus status = 8;
+}
+
+message RecklessListavailable {
+	string installer = 1;
+	RecklessListavailableManifest manifest = 2;
+	string origin = 3;
+	string plugin_name = 4;
+	bool installable = 5;
+	bool installed = 6;
+	optional string missing_tool = 7;
+	optional string unavailable_reason = 8;
+	repeated string tags = 9;
+}
+
+message RecklessListavailableManifest {
+	repeated string dependencies = 1;
+	string entrypoint = 2;
+	repeated string install_cmd = 3;
+	optional bool installable = 4;
+	optional string long_description = 5;
+	optional string offer = 6;
+	repeated string required_options = 7;
+	optional string short_description = 8;
+}
+
+message RecklessListinstalled {
+	bool enabled = 1;
+	string installation_date = 2;
+	uint64 installation_time = 3;
+	optional string installed_commit = 4;
+	optional string long_description = 5;
+	repeated RecklessListinstalledOptions options = 6;
+	string original_source = 7;
+	string plugin_name = 8;
+	optional string requested_commit = 9;
+	bool running = 10;
+	optional string short_description = 11;
+	repeated RecklessListinstalledAvailableOptions available_options = 12;
+}
+
+message RecklessListinstalledAvailableOptions {
+	optional string default_value = 1;
+	bool deprecated = 2;
+	optional string description = 3;
+	bool dynamic = 4;
+	bool multi = 5;
+	string name = 6;
+	bool required = 7;
+	string item_type = 8;
+}
+
+message RecklessListinstalledOptions {
+	string name = 1;
+	optional string value = 2;
+}
+
+message RecklessTip {
+	Amount amount_msat = 1;
+	Amount amount_sent_msat = 2;
+	uint64 failed_parts = 3;
+	bytes payment_preimage = 4;
+	uint64 successful_parts = 5;
+}
+
+message RecklessUninstall {
+	string plugin_name = 1;
+	bool requires_restart = 2;
+}
+
+message RecklessUpdate {
+	// Reckless.update[].status
+	enum RecklessUpdateStatus {
+		UPDATED = 0;
+		UNCHANGED = 1;
+		UPDATE_AVAILABLE = 2;
+		SKIPPED = 3;
+		FAILED = 4;
+	}
+	bool enabled = 1;
+	optional string error = 2;
+	optional string new_commit = 3;
+	optional string old_commit = 4;
+	string plugin_name = 5;
+	RecklessUpdateStatus status = 6;
+	bool requires_restart = 7;
+	bool running = 8;
+}
+
 message StreamBalanceSnapshotRequest {
 }
 
@@ -5289,4 +5461,38 @@ message PayPartStartHops {
 	uint32 direction = 3;
 	Amount channel_in_msat = 4;
 	Amount channel_out_msat = 5;
+}
+
+message StreamRecklessLogRequest {
+}
+
+message RecklessLogNotification {
+	// reckless_log.command
+	enum RecklessLogCommand {
+		INSTALL = 0;
+		UPDATE = 1;
+		UNINSTALL = 2;
+		ENABLE = 3;
+		DISABLE = 4;
+		SOURCE = 5;
+		LISTAVAILABLE = 6;
+		LISTINSTALLED = 7;
+		TIP = 8;
+	}
+	// reckless_log.level
+	enum RecklessLogLevel {
+		IO = 0;
+		TRACE = 1;
+		DEBUG = 2;
+		INFO = 3;
+		UNUSUAL = 4;
+		BROKEN = 5;
+	}
+	RecklessLogCommand command = 1;
+	string id = 2;
+	RecklessLogLevel level = 3;
+	string log = 4;
+	optional string plugin_name = 5;
+	uint64 seq = 6;
+	uint64 timestamp = 7;
 }

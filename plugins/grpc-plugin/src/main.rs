@@ -82,6 +82,7 @@ async fn main() -> Result<()> {
         .subscribe("pay_part_end", handle_notification)
         .subscribe("plugin_started", handle_notification)
         .subscribe("plugin_stopped", handle_notification)
+        .subscribe("reckless_log", handle_notification)
         .subscribe("sendpay_failure", handle_notification)
         .subscribe("sendpay_success", handle_notification)
         .subscribe("warning", handle_notification)
