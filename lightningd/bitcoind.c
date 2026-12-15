@@ -820,11 +820,8 @@ process_getfiltered_block_final(struct bitcoind *bitcoind,
 	struct filteredblock_call *c, *next;
 	u32 height = call->height;
 
-	if (call->result == NULL)
-		goto next;
-
 	/* Need to steal so we don't accidentally free it while iterating through the list below. */
-	struct filteredblock *fb = tal_steal(NULL, call->result);
+	struct filteredblock *fb = call->result ? tal_steal(NULL, call->result) : NULL;
 	list_for_each_safe(&bitcoind->pending_getfilteredblock, c, next, list) {
 		if (c->height == height) {
 			c->cb(bitcoind, fb, c->arg);
@@ -833,7 +830,6 @@ process_getfiltered_block_final(struct bitcoind *bitcoind,
 	}
 	tal_free(fb);
 
-next:
 	/* Nothing to free here, since `*call` was already deleted during the
 	 * iteration above. It was also removed from the list, so no need to
 	 * pop here. */

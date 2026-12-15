@@ -227,12 +227,14 @@ static struct failed_htlc *mk_failed_htlc_badonion(const tal_t *ctx,
 						   const struct htlc_in *hin,
 						   enum onion_wire badonion)
 {
-	struct failed_htlc *f = tal(ctx, struct failed_htlc);
+	struct failed_htlc *f;
 
 	/* Inside a blinded path, override return (if we can: without a
 	 * shared secret, malformed is all we can send). */
 	if (blind_error_return(hin) && hin->shared_secret)
 		return mk_failed_htlc(ctx, hin, NULL);
+
+	f = tal(ctx, struct failed_htlc);
 
 	f->id = hin->key.id;
 	f->onion = NULL;

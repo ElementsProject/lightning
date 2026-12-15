@@ -1770,7 +1770,7 @@ static void handle_peer_wants_to_close(struct subd *dualopend,
 	 *    - SHOULD send a `warning`
 	 */
 	if (!valid_shutdown_scriptpubkey(scriptpubkey, anysegwit, !anchors, false)) {
-		u8 *warning = towire_warningfmt(NULL,
+		u8 *warning = towire_warningfmt(tmpctx,
 						&channel->cid,
 						"Bad shutdown scriptpubkey %s",
 						tal_hex(tmpctx, scriptpubkey));
@@ -3058,7 +3058,7 @@ json_openchannel_signed(struct command *cmd,
 	if (wally_psbt_combine(cast_const(struct wally_psbt *,
 					  inflight->funding_psbt),
 			       psbt) != WALLY_OK) {
-		tal_wally_end(tal_free(inflight->funding_psbt));
+		tal_wally_end(inflight->funding_psbt);
 		return command_fail(cmd, FUNDING_PSBT_INVALID,
 				    "Failed adding sigs");
 	}
@@ -3669,6 +3669,7 @@ static void handle_validate_inputs(struct subd *dualopend,
 		channel_internal_error(dualopend->channel,
 				       "Bad DUALOPEND_VALIDATE_INPUTS: %s",
 				       tal_hex(msg, msg));
+		tal_free(pv);
 		return;
 	}
 
@@ -4227,6 +4228,12 @@ static struct command_result *json_queryrates(struct command *cmd,
 	if (command_check_only(cmd))
 		return command_check_done(cmd);
 
+	if (socketpair(AF_LOCAL, SOCK_STREAM, 0, fds) != 0) {
+		return command_fail(cmd, FUND_MAX_EXCEEDED,
+				    "Failed to create socketpair: %s",
+				    strerror(errno));
+	}
+
 	channel = new_unsaved_channel(peer,
 				      peer->ld->config.fee_base,
 				      peer->ld->config.fee_per_satoshi);
@@ -4280,12 +4287,6 @@ static struct command_result *json_queryrates(struct command *cmd,
 					   desired_channel_type(tmpctx, cmd->ld->our_features,
 								peer->their_features),
 					   NULL);
-
-	if (socketpair(AF_LOCAL, SOCK_STREAM, 0, fds) != 0) {
-		return command_fail(cmd, FUND_MAX_EXCEEDED,
-				    "Failed to create socketpair: %s",
-				    strerror(errno));
-	}
 
 	/* Start dualopend! */
 	if (!peer_start_dualopend(peer, new_peer_fd(cmd, fds[0]), channel)) {

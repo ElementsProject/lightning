@@ -2222,6 +2222,7 @@ void handle_peer_spoke(struct lightningd *ld, const u8 *msg)
 							NULL, true)) {
 					goto tell_connectd;
 				}
+				close(other_fd);
 				error = towire_warningfmt(tmpctx, &channel_id,
 							  "Trouble in paradise?");
 				goto send_error;

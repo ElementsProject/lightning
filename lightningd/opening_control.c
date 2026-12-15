@@ -389,6 +389,8 @@ static void opening_funder_finished(struct subd *openingd, const u8 *resp,
 	/* This is a new channel_info.their_config so set its ID to 0 */
 	channel_info.their_config.id = 0;
 
+	peer_fd = new_peer_fd_arr(resp, fds);
+
 	if (!fromwire_openingd_funder_reply(resp, resp,
 					   &channel_info.their_config,
 					   &remote_commit,
@@ -415,8 +417,6 @@ static void opening_funder_finished(struct subd *openingd, const u8 *resp,
 		goto cleanup;
 	}
 	remote_commit->chainparams = chainparams;
-
-	peer_fd = new_peer_fd_arr(resp, fds);
 
 	log_debug(ld->log,
 		  "%s", fmt_pubkey(tmpctx,
