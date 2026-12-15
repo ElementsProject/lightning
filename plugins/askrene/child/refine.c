@@ -296,7 +296,7 @@ remove_htlc_min_violations(const tal_t *ctx, struct route_query *rq,
 			    fmt_amount_msat(ctx, msat),
 			    fmt_short_channel_id_dir(ctx, &scidd),
 			    fmt_amount_msat(ctx, htlc_min));
-			bitmap_set_bit(rq->disabled_chans, idx);
+			route_query_disable_chan(rq, idx);
 			break;
 		}
 		if (!amount_msat_add_fee(
@@ -346,7 +346,7 @@ static const char *remove_bottleneck(const tal_t *ctx, struct route_query *rq,
 		       fmt_amount_msat(ctx, min));
 		idx = flow->dirs[min_pos] +
 		      2 * gossmap_chan_idx(rq->gossmap, flow->path[min_pos]);
-		bitmap_set_bit(rq->disabled_chans, idx);
+		route_query_disable_chan(rq, idx);
 	}
 	return error_message;
 }

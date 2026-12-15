@@ -10,6 +10,66 @@ static const s64 INFINITE = INT64_MAX;
 #define MAX(x, y) (((x) > (y)) ? (x) : (y))
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
 
+struct active_duals {
+	u32 *first;
+	u32 *next;
+	bitmap *linked;
+};
+
+static inline void activate_dual(struct active_duals *duals,
+				 const struct graph *graph,
+				 struct arc fwd_arc)
+{
+	const u32 k = fwd_arc.idx >> 1;
+	if (bitmap_test_bit(duals->linked, k))
+		return;
+	bitmap_set_bit(duals->linked, k);
+	const u32 dual_tail = graph->arc_tail[fwd_arc.idx + 1].idx;
+	duals->next[k] = duals->first[dual_tail];
+	duals->first[dual_tail] = k;
+}
+
+/* Lazily index traversable dual arcs on a CSR graph; returns NULL when none
+ * meet cap_threshold (the common single-path case with zero residual flow). */
+static struct active_duals *
+active_duals_from_capacity(const tal_t *ctx, const struct graph *graph,
+			   const s64 *capacity, s64 cap_threshold)
+{
+	const size_t num_fwd = graph->max_num_arcs / 2;
+	struct active_duals *duals = NULL;
+
+	for (u32 k = 0; k < num_fwd; k++) {
+		if (capacity[(k << 1) | 1] < cap_threshold)
+			continue;
+		if (!duals) {
+			duals = tal(ctx, struct active_duals);
+			duals->first =
+			    tal_arr(duals, u32, graph->max_num_nodes);
+			duals->next = tal_arr(duals, u32, num_fwd);
+			duals->linked = tal_arrz(duals, bitmap,
+						 BITMAP_NWORDS(num_fwd));
+			memset(duals->first, 0xff,
+			       graph->max_num_nodes * sizeof(u32));
+		}
+		activate_dual(duals, graph, arc_obj(k << 1));
+	}
+	return duals;
+}
+
+static inline void bfs_visit_arc(const s64 *capacity, s64 cap_threshold,
+				 u32 arc_idx, u32 next_idx, u32 source_idx,
+				 struct arc *prev, u32 *queue,
+				 size_t *queue_end, size_t max_num_nodes)
+{
+	if (capacity[arc_idx] < cap_threshold)
+		return;
+	if (prev[next_idx].idx != INVALID_INDEX || next_idx == source_idx)
+		return;
+	prev[next_idx] = arc_obj(arc_idx);
+	assert(*queue_end < max_num_nodes);
+	queue[(*queue_end)++] = next_idx;
+}
+
 bool BFS_path(const tal_t *ctx, const struct graph *graph,
 	      const struct node source, const struct node destination,
 	      const s64 *capacity, const s64 cap_threshold, struct arc *prev)
@@ -29,6 +89,11 @@ bool BFS_path(const tal_t *ctx, const struct graph *graph,
 
 	memset(prev, 0xff, max_num_nodes * sizeof(*prev));
 
+	struct active_duals *duals = NULL;
+	if (graph->fwd_start)
+		duals = active_duals_from_capacity(this_ctx, graph, capacity,
+						   cap_threshold);
+
 	/* A minimalistic queue is implemented here. Nodes are not visited more
 	 * than once, therefore a maximum size of max_num_nodes is sufficient.
 	 * max_num_arcs would work as well but we expect max_num_arcs to be a
@@ -46,24 +111,39 @@ bool BFS_path(const tal_t *ctx, const struct graph *graph,
 			break;
 		}
 
-		for (struct arc arc = node_adjacency_begin(graph, cur);
-		     !node_adjacency_end(arc);
-		     arc = node_adjacency_next(graph, arc)) {
-			/* check if this arc is traversable */
-			if (capacity[arc.idx] < cap_threshold)
-				continue;
+		if (graph->fwd_start) {
+			const u32 start = graph->fwd_start[cur.idx];
+			const u32 end = graph->fwd_start[cur.idx + 1];
+			const struct node *arc_tail = graph->arc_tail;
 
-			const struct node next = arc_head(graph, arc);
-
-			/* if that node has been seen previously */
-			if (prev[next.idx].idx != INVALID_INDEX ||
-			    next.idx == source.idx)
-				continue;
-
-			prev[next.idx] = arc;
-
-			assert(queue_end < max_num_nodes);
-			queue[queue_end++] = next.idx;
+			for (u32 k = start; k < end; k++) {
+				const u32 arc_idx = k << 1;
+				bfs_visit_arc(capacity, cap_threshold, arc_idx,
+					      arc_tail[arc_idx + 1].idx,
+					      source.idx, prev, queue,
+					      &queue_end, max_num_nodes);
+			}
+			if (duals) {
+				for (u32 k = duals->first[cur.idx];
+				     k != INVALID_INDEX; k = duals->next[k]) {
+					const u32 arc_idx = (k << 1) | 1;
+					bfs_visit_arc(capacity, cap_threshold,
+						      arc_idx,
+						      arc_tail[arc_idx ^ 1].idx,
+						      source.idx, prev, queue,
+						      &queue_end,
+						      max_num_nodes);
+				}
+			}
+		} else {
+			for (struct arc arc = node_adjacency_begin(graph, cur);
+			     !node_adjacency_end(arc);
+			     arc = node_adjacency_next(graph, arc)) {
+				bfs_visit_arc(capacity, cap_threshold, arc.idx,
+					      arc_head(graph, arc).idx,
+					      source.idx, prev, queue,
+					      &queue_end, max_num_nodes);
+			}
 		}
 	}
 
@@ -123,6 +203,11 @@ bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 
 	memset(prev, 0xff, max_num_nodes * sizeof(*prev));
 
+	struct active_duals *duals = NULL;
+	if (graph->fwd_start)
+		duals = active_duals_from_capacity(this_ctx, graph, capacity,
+						   cap_threshold);
+
 	struct priorityqueue *q;
 	q = priorityqueue_new(this_ctx, max_num_nodes);
 	const s64 *const dijkstra_distance = priorityqueue_value(q);
@@ -158,6 +243,21 @@ bool dijkstra_path(const tal_t *ctx, const struct graph *graph,
 						    d_cur, pot_cur);
 				assert(ok);
 				(void)ok;
+			}
+			if (duals) {
+				for (u32 k = duals->first[cur];
+				     k != INVALID_INDEX; k = duals->next[k]) {
+					const u32 arc_idx = (k << 1) | 1;
+					if (capacity[arc_idx] < cap_threshold)
+						continue;
+					bool ok = relax_arc(
+					    q, dijkstra_distance, cost,
+					    potential, prev, arc_idx,
+					    arc_tail[arc_idx ^ 1].idx, d_cur,
+					    pot_cur);
+					assert(ok);
+					(void)ok;
+				}
 			}
 		} else {
 			for (struct arc arc =
@@ -223,25 +323,6 @@ static s64 get_augmenting_flow(const struct graph *graph,
 	return flow;
 }
 
-
-struct active_duals {
-	u32 *first;
-	u32 *next;
-	bitmap *linked;
-};
-
-static inline void activate_dual(struct active_duals *duals,
-				 const struct graph *graph,
-				 struct arc fwd_arc)
-{
-	const u32 k = fwd_arc.idx >> 1;
-	if (bitmap_test_bit(duals->linked, k))
-		return;
-	bitmap_set_bit(duals->linked, k);
-	const u32 dual_tail = graph->arc_tail[fwd_arc.idx + 1].idx;
-	duals->next[k] = duals->first[dual_tail];
-	duals->first[dual_tail] = k;
-}
 
 /* Helper.
  * Sends an amount of flow through an arc, changing the flow balance of the
@@ -359,6 +440,21 @@ s64 node_balance(const struct graph *graph,
 		 const s64 *capacity)
 {
 	s64 balance = 0;
+
+	if (graph->fwd_start) {
+		const size_t num_fwd = graph->max_num_arcs / 2;
+		for (u32 k = 0; k < num_fwd; k++) {
+			const u32 fwd = k << 1;
+			const s64 flow = capacity[fwd | 1];
+			if (flow == 0)
+				continue;
+			if (graph->arc_tail[fwd].idx == node.idx)
+				balance -= flow;
+			if (graph->arc_tail[fwd | 1].idx == node.idx)
+				balance += flow;
+		}
+		return balance;
+	}
 
 	for (struct arc arc = node_adjacency_begin(graph, node);
 	     !node_adjacency_end(arc); arc = node_adjacency_next(graph, arc)) {

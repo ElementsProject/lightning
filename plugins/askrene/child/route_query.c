@@ -411,6 +411,7 @@ struct route_query *new_route_query(const tal_t *ctx,
 	rq->disabled_chans =
 	    tal_arrz(rq, bitmap,
 		     2 * BITMAP_NWORDS(gossmap_max_chan_idx(gossmap)));
+	rq->disabled_chans_gen = 0;
 	rq->bounds_htable = new_htable(rq, channel_bounds_htable);
 
 	precompute_bounds(rq);

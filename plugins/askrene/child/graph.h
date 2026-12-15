@@ -127,6 +127,8 @@ static inline bool arc_enabled(const struct graph *graph, const struct arc arc)
 static inline struct arc node_adjacency_begin(const struct graph *graph,
 					      const struct node node)
 {
+	assert(!graph->fwd_start);
+	assert(graph->node_adjacency_first);
 	assert(node.idx < graph_max_num_nodes(graph));
 	return graph->node_adjacency_first[node.idx];
 }
@@ -137,6 +139,8 @@ static inline bool node_adjacency_end(const struct arc arc)
 static inline struct arc node_adjacency_next(const struct graph *graph,
 					     const struct arc arc)
 {
+	assert(!graph->fwd_start);
+	assert(graph->node_adjacency_next);
 	assert(arc.idx < graph_max_num_arcs(graph));
 	return graph->node_adjacency_next[arc.idx];
 }
@@ -175,7 +179,9 @@ struct graph *graph_new(const tal_t *ctx, const size_t max_num_nodes,
 
 /* Creates a CSR graph with densely packed forward arcs at even indices (dual
  * bit 0) grouped by tail node. Caller populates arc_tail[2*k] (from),
- * arc_tail[2*k+1] (to), and fwd_start[0..max_num_nodes]. */
+ * arc_tail[2*k+1] (to), and fwd_start[0..max_num_nodes].
+ * CSR graphs do not populate linked-list adjacency, so graph_add_arc() and
+ * node_{rev_}adjacency_*() assert !graph->fwd_start. */
 struct graph *graph_new_csr(const tal_t *ctx, const size_t max_num_nodes,
 			    const size_t max_num_arcs);
 

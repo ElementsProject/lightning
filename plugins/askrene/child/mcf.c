@@ -312,6 +312,7 @@ struct linear_network {
 	s64 *node_excess;
 	struct arc *prev;
 	struct pay_parameters params;
+	u64 disabled_chans_gen;
 	bool single_path;
 };
 
@@ -551,6 +552,7 @@ build_linear_network(const tal_t *ctx,
 	const size_t num_caps = tal_count(rq->capacities);
 
 	net->single_path = single_path;
+	net->disabled_chans_gen = rq->disabled_chans_gen;
 	params->rq = rq;
 	params->source = source;
 	params->target = target;
@@ -612,10 +614,7 @@ build_linear_network(const tal_t *ctx,
 		const u32 chan_id = gossmap_chan_idx(gossmap, c);
 
 		for (int half = 0; half < 2; ++half) {
-			if (!gossmap_chan_set(c, half) ||
-			    !c->half[half].enabled ||
-			    bitmap_test_bit(rq->disabled_chans,
-					    chan_id * 2 + half))
+			if (!channel_is_available(rq, c, half))
 				continue;
 
 			const u32 node_id = half == 0 ? n0 : n1;
@@ -1411,6 +1410,8 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 		    single_path ||
 		    amount_msat_less_eq(amount_to_deliver,
 					SINGLE_PATH_THRESHOLD);
+		if (net && net->disabled_chans_gen != rq->disabled_chans_gen)
+			net = tal_free(net);
 		if (!net) {
 			net = build_linear_network(
 			    working_ctx, rq, srcnode, dstnode,
@@ -1445,16 +1446,12 @@ linear_routes(const tal_t *ctx, struct route_query *rq,
 			goto fail;
 		}
 
-		size_t orig_num_flows = tal_count(new_flows);
 		error_message =
 			refine_flows(ctx, rq, amount_to_deliver, &new_flows);
 		if (error_message) {
 			*ecode = PAY_ROUTE_NOT_FOUND;
 			goto fail;
 		}
-		/* refine_flows may disable channels when dropping flows. */
-		if (tal_count(new_flows) != orig_num_flows)
-			net = tal_free(net);
 
 		/* we finished removing flows and excess */
 		all_deliver = flowset_delivers(new_flows);

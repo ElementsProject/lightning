@@ -23,6 +23,7 @@ static void graph_push_outbound_arc(struct graph *graph, const struct arc arc,
 bool graph_add_arc(struct graph *graph, const struct arc arc,
 		   const struct node from, const struct node to)
 {
+	assert(!graph->fwd_start);
 	assert(from.idx < graph->max_num_nodes);
 	assert(to.idx < graph->max_num_nodes);
 
@@ -69,6 +70,7 @@ struct graph *graph_new(const tal_t *ctx, const size_t max_num_nodes,
 struct graph *graph_new_csr(const tal_t *ctx, const size_t max_num_nodes,
 			    const size_t max_num_arcs)
 {
+	assert((max_num_arcs & 1) == 0);
 	struct graph *graph = tal(ctx, struct graph);
 
 	graph->max_num_arcs = max_num_arcs;

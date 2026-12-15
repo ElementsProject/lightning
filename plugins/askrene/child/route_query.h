@@ -30,10 +30,19 @@ struct route_query {
 
 	/* channels we disable during computation to meet constraints */
 	bitmap *disabled_chans;
+	u64 disabled_chans_gen;
 
 	/* Cache of channel bounds across the selected layers. */
 	struct channel_bounds_htable *bounds_htable;
 };
+
+static inline void route_query_disable_chan(struct route_query *rq, size_t idx)
+{
+	if (!bitmap_test_bit(rq->disabled_chans, idx)) {
+		bitmap_set_bit(rq->disabled_chans, idx);
+		rq->disabled_chans_gen++;
+	}
+}
 
 /* Given a gossmap channel, get the current known min/max.  Called
  * get_constraints for historical reasons, it combines observations, user
