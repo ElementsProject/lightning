@@ -85,8 +85,11 @@ int main(int argc, char *argv[])
 		}
 		tal_free(m);
 	} else {
-		u8 *f = grab_fd_str(NULL, STDIN_FILENO);
+		u8 *f = grab_fd_raw(NULL, STDIN_FILENO);
 		size_t off = 0;
+
+		if (!f)
+			err(1, "Reading stdin");
 
 		while (off != tal_count(f)) {
 			be16 len;
@@ -114,6 +117,7 @@ int main(int argc, char *argv[])
 			off += be16_to_cpu(len);
 			tal_free(m);
 		}
+		tal_free(f);
 	}
 	printf("\n");
 
