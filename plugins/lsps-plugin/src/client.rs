@@ -962,11 +962,6 @@ macro_rules! ok_or_continue {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct LspsBuyJitChannelResponse {
-    bolt11: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvoiceRequest {
     pub amount_msat: cln_rpc::primitives::AmountOrAny,
     pub description: String,
