@@ -591,7 +591,7 @@ static void combine_cost_function(const tal_t *working_ctx,
 		}
 		/* and the respective dual */
 		struct arc dual = arc_dual(graph, arc);
-		arc_cost[dual.idx] = -combined;
+		arc_cost[dual.idx] = -arc_cost[arc.idx];
 	}
 }
 
