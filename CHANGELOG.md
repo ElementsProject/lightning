@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [26.06.12] - 2026-12-16: "Quantum-Resistant Lightning Channel IX"
+
+This point release is recommended for all users.
+
+### Fixed
+
+ - lightningd: restarting while a closed channel was still being resolved on chain could leave duplicate watches behind; when later transactions spent the watched outputs, lightningd could use a huge amount of memory and CPU and stop responding. Also fixes `onchaind` replay dropping watches on transactions with multiple watched inputs (e.g. chained anchor HTLC-timeout transactions).
+ - lightningd: detect and recover from chain reorganizations occurring during `onchaind` replay.
+ - lightningd: a channel no longer stays in `CHANNELD_AWAITING_LOCKIN` when the peer's `channel_ready` arrives after a restart and the funding is older than the startup rescan.
+
 ## [26.06.11] - 2026-12-15: "Quantum-Resistant Lightning Channel VIII"
 
 This point release is recommended for all users.
