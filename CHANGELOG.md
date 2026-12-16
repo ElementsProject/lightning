@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [26.12.1] - 2026-12-16: "Unjammable Taproot Channels I"
+
+This point release is recommended for all users.
+
+### Fixed
+
+ - lightningd: restarting while a closed channel was still being resolved on chain could leave duplicate watches behind; when later transactions spent the watched outputs, lightningd could use a huge amount of memory and CPU and stop responding. Also fixes `onchaind` replay dropping watches on transactions with multiple watched inputs (e.g. chained anchor HTLC-timeout transactions). ([#9827])
+ - lightningd: detect and recover from chain reorganizations occurring during `onchaind` replay. ([#9827])
+ - lightningd: a channel no longer stays in `CHANNELD_AWAITING_LOCKIN` when the peer's `channel_ready` arrives after a restart and the funding is older than the startup rescan. ([#9820])
+
+[#9820]: https://github.com/ElementsProject/lightning/pull/9820
+[#9827]: https://github.com/ElementsProject/lightning/pull/9827
+[26.12.1]: https://github.com/ElementsProject/lightning/releases/tag/v26.12.1
+
 ## [26.12] - 2026-12-15: "Unjammable Taproot Channels"
 
 This release was named by @nGoline.
