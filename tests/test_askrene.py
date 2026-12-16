@@ -641,6 +641,39 @@ def test_node_bias_routes(node_factory):
     assert r["routes"][0]["path"][1]["node_id_out"] == nodemap[1]
 
 
+@pytest.mark.xfail(strict=True)
+def test_positive_bias_two_parts(node_factory):
+    """Test that a positive bias doesn't stop us finding a two-part payment"""
+    # 0->1->2 is cheap but too small for the payment, so we also need the
+    # expensive 0->2.
+    gsfile, nodemap = generate_gossip_store(
+        [
+            GenChannel(0, 1, capacity_sats=40_000, forward=GenChannel.Half(propfee=10)),
+            GenChannel(1, 2, capacity_sats=10_000_000, forward=GenChannel.Half(propfee=10)),
+            GenChannel(0, 2, capacity_sats=90_000, forward=GenChannel.Half(propfee=3000)),
+            GenChannel(2, 3, capacity_sats=10_000_000, forward=GenChannel.Half(propfee=10)),
+        ]
+    )
+    l1 = node_factory.get_node(gossip_store_file=gsfile.name)
+
+    amount = 100_000_000
+    for bias in (0, -10, 10, 100):
+        layer = f"bias{bias}"
+        l1.rpc.askrene_create_layer(layer)
+        l1.rpc.askrene_bias_channel(layer, scid_dir(nodemap, 0, 1, 0), bias)
+
+        routes = l1.rpc.getroutes(
+            source=nodemap[0],
+            destination=nodemap[3],
+            amount_msat=amount,
+            layers=[layer],
+            maxfee_msat=amount // 100,
+            final_cltv=99,
+        )["routes"]
+        assert len(routes) == 2
+        assert sum(r["amount_msat"] for r in routes) == amount
+
+
 def test_layer_persistence(node_factory):
     """Test persistence of layers across restart"""
     l1, l2 = node_factory.line_graph(2, wait_for_announce=True,
