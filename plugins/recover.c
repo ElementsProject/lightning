@@ -20,7 +20,6 @@
 
 static struct plugin *plugin;
 static struct gossmap *global_gossmap;
-static struct plugin_timer *lost_state_timer, *find_exes_timer, *peer_storage_timer;
 
 /* This tells if we are already in the process of recovery. */
 static bool recovery, already_has_peers;
@@ -85,17 +84,14 @@ static struct command_result *after_restorefrompeer(struct command *cmd,
 {
 	plugin_log(plugin, LOG_DBG, "restorefrompeer called");
 
-	peer_storage_timer =
-		global_timer(plugin,
-			     time_from_sec(CHECK_STORAGE_INTERVAL),
-			     do_find_peer_storage, NULL);
+	global_timer(plugin,
+		     time_from_sec(CHECK_STORAGE_INTERVAL),
+		     do_find_peer_storage, NULL);
 	return timer_complete(cmd);
 }
 
 static struct command_result *find_peer_storage (struct command *cmd)
 {
-	peer_storage_timer = NULL;
-
 	struct out_req *req;
 	req = jsonrpc_request_start(cmd, "restorefrompeer",
 					after_restorefrompeer,
@@ -112,8 +108,6 @@ static struct command_result *do_find_peer_storage(struct command *cmd, void *un
 
 static struct command_result *do_check_gossip(struct command *cmd, void *unused)
 {
-	find_exes_timer = NULL;
-
 	gossmap_refresh(global_gossmap);
 
 	plugin_log(plugin, LOG_DBG, "Finding our node in gossip");
@@ -144,15 +138,14 @@ static struct command_result *do_check_gossip(struct command *cmd, void *unused)
 
 		}
 
-		peer_storage_timer =
-			global_timer(plugin,
-				     time_from_sec(CHECK_STORAGE_INTERVAL),
-				     do_find_peer_storage, NULL);
+		global_timer(plugin,
+			     time_from_sec(CHECK_STORAGE_INTERVAL),
+			     do_find_peer_storage, NULL);
 		return timer_complete(cmd);
 	}
 
-	find_exes_timer = global_timer(
-	    plugin, time_from_sec(CHECK_PEER_INTERVAL), do_check_gossip, NULL);
+	global_timer(plugin, time_from_sec(CHECK_PEER_INTERVAL),
+		     do_check_gossip, NULL);
 	return timer_complete(cmd);
 }
 
@@ -182,8 +175,8 @@ static void entering_recovery_mode(struct command *cmd)
 						  NULL);
 
 	send_outreq(req_emer_recovery);
-	find_exes_timer = global_timer(
-	    plugin, time_from_sec(CHECK_GOSSIP_INTERVAL), do_check_gossip, cmd);
+	global_timer(plugin, time_from_sec(CHECK_GOSSIP_INTERVAL),
+		     do_check_gossip, cmd);
 	return;
 }
 
@@ -216,9 +209,8 @@ static struct command_result *after_listpeerchannels(struct command *cmd,
 		return command_still_pending(cmd);
 	}
 
-	lost_state_timer =
-	    global_timer(plugin, time_from_sec(CHECK_PEER_INTERVAL),
-			 do_check_lost_peer, NULL);
+	global_timer(plugin, time_from_sec(CHECK_PEER_INTERVAL),
+		     do_check_lost_peer, NULL);
 	return timer_complete(cmd);
 }
 
@@ -234,10 +226,6 @@ static struct command_result *check_lost_peer(struct command *cmd)
 
 static struct command_result *do_check_lost_peer(struct command *cmd, void *unused)
 {
-
-	/* Set to NULL when already in progress. */
-	lost_state_timer = NULL;
-
 	if (recovery) {
 		return timer_complete(cmd);
 	}
@@ -252,8 +240,8 @@ static const char *init(struct command *init_cmd,
 	plugin = init_cmd->plugin;
 	plugin_log(plugin, LOG_DBG, "Recover Plugin Initialised!");
 	recovery = false;
-	lost_state_timer = global_timer(plugin, time_from_sec(STARTUP_TIME),
-					do_check_lost_peer, NULL);
+	global_timer(plugin, time_from_sec(STARTUP_TIME),
+		     do_check_lost_peer, NULL);
 	u32 num_peers;
 
 	/* Find number of peers */

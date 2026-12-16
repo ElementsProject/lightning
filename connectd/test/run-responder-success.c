@@ -87,7 +87,7 @@ static bool secret_eq_str(const struct secret *s, const char *str)
 }
 
 extern secp256k1_context *secp256k1_ctx;
-static struct pubkey ls_pub, e_pub;
+static struct pubkey ls_pub;
 static struct privkey ls_priv, e_priv;
 
 static void seed_randomness(u8 *secret, size_t len, u64 *offset)
@@ -219,7 +219,6 @@ int main(int argc, char *argv[])
 	ls_priv = privkey("2121212121212121212121212121212121212121212121212121212121212121");
 	ls_pub = pubkey("028d7500dd4c12685d1f568b4c2b5048e8534b873319f3a8daa612b469132ec7f7");
 	e_priv = privkey("2222222222222222222222222222222222222222222222222222222222222222");
-	e_pub = pubkey("02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27");
 
 	dummy.itype = ADDR_INTERNAL_WIREADDR;
 	dummy.u.wireaddr.wireaddr.addrlen = 0;
