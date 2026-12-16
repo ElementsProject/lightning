@@ -1498,7 +1498,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "base58", specifier = ">=2.1.1" },
-    { name = "bitstring", specifier = ">=4.3.0" },
+    { name = "bitstring", specifier = ">=4.3.0,<5" },
     { name = "coincurve-cp314-fix", specifier = ">=22.0.1" },
     { name = "cryptography", specifier = ">=46" },
     { name = "pysocks", specifier = ">=1" },
