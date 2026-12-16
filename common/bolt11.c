@@ -921,6 +921,21 @@ struct bolt11 *bolt11_decode_nosig(const tal_t *ctx, const char *str,
 		data_len -= field_len;
 
 		decoder = find_decoder(bech32_charset[type]);
+		/* BOLT-191462825ae341f0a27098765c075f01ca9bc6c2 #11:
+		 *
+		 * A reader:
+		 *...
+		 * - MUST fail the payment unless exactly one `p` field and
+		 *   exactly one `s` field are present.
+		 */
+		/* A second well-formed p or s is a real field, so it fails.
+		 * A copy whose data_length is not 52 is not a valid p or s
+		 * and stays an unknown field. */
+		if (decoder && have_field[type] && !decoder->allow_duplicates
+		    && (decoder->letter == 'p' || decoder->letter == 's')
+		    && field_len == 52)
+			return decode_fail(b11, fail, "duplicate '%c' field",
+					   decoder->letter);
 		if (!decoder || (have_field[type] && !decoder->allow_duplicates)) {
 			problem = unknown_field(b11, &hu5, &data, &field_len,
 						bech32_charset[type]);
