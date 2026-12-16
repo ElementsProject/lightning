@@ -641,7 +641,6 @@ def test_node_bias_routes(node_factory):
     assert r["routes"][0]["path"][1]["node_id_out"] == nodemap[1]
 
 
-@pytest.mark.xfail(strict=True)
 def test_positive_bias_two_parts(node_factory):
     """Test that a positive bias doesn't stop us finding a two-part payment"""
     # 0->1->2 is cheap but too small for the payment, so we also need the
