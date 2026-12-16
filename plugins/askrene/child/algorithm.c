@@ -495,7 +495,8 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 					 struct arc *prev,
 					 u32 *settled,
 					 size_t *num_settled,
-					 const struct active_duals *duals)
+					 const struct active_duals *duals,
+					 bool *neg_reduced_cost)
 {
 	struct node target = {.idx = INVALID_INDEX};
 
@@ -521,6 +522,8 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 	assert(tal_count(prev) == max_num_nodes);
 
 	*num_settled = 0;
+	if (neg_reduced_cost)
+		*neg_reduced_cost = false;
 
 #ifdef ASKRENE_UNITTEST
 	const tal_t *this_ctx = tal(ctx, tal_t);
@@ -534,8 +537,11 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 		s64 red_cost =
 		    cost[i] - potential[tail.idx] + potential[head.idx];
 
-		if (red_cost < 0)
+		if (red_cost < 0) {
+			if (neg_reduced_cost)
+				*neg_reduced_cost = true;
 			goto finish;
+		}
 	}
 	bitmap *visited =
 	    tal_arrz(this_ctx, bitmap, BITMAP_NWORDS(max_num_nodes));
@@ -577,8 +583,11 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 				if (!relax_arc(q, dijkstra_distance, cost,
 					       potential, prev, arc_idx,
 					       arc_tail[arc_idx + 1].idx,
-					       d_cur, pot_cur))
+					       d_cur, pot_cur)) {
+					if (neg_reduced_cost)
+						*neg_reduced_cost = true;
 					goto finish;
+				}
 			}
 			for (u32 k = duals->first[cur.idx]; k != INVALID_INDEX;
 			     k = duals->next[k]) {
@@ -588,8 +597,11 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 				if (!relax_arc(q, dijkstra_distance, cost,
 					       potential, prev, arc_idx,
 					       arc_tail[arc_idx ^ 1].idx,
-					       d_cur, pot_cur))
+					       d_cur, pot_cur)) {
+					if (neg_reduced_cost)
+						*neg_reduced_cost = true;
 					goto finish;
+				}
 			}
 		} else {
 			for (struct arc arc = node_adjacency_begin(graph, cur);
@@ -600,8 +612,11 @@ static struct node dijkstra_nearest_sink(const tal_t *ctx UNUSED,
 				if (!relax_arc(q, dijkstra_distance, cost,
 					       potential, prev, arc.idx,
 					       arc_head(graph, arc).idx, d_cur,
-					       pot_cur))
+					       pot_cur)) {
+					if (neg_reduced_cost)
+						*neg_reduced_cost = true;
 					goto finish;
+				}
 			}
 		}
 	}
@@ -655,10 +670,14 @@ bool mcf_refinement(const tal_t *ctx,
 		    s64 *excess,
 		    s64 *capacity,
 		    const s64 *cost,
-		    s64 *potential)
+		    s64 *potential,
+		    bool *broken)
 {
 	bool solved = false;
 	const tal_t *this_ctx = tal(ctx, tal_t);
+
+	if (broken)
+		*broken = false;
 
 	assert(graph);
 	assert(excess);
@@ -678,10 +697,13 @@ bool mcf_refinement(const tal_t *ctx,
 	for (u32 i = 0; i < max_num_nodes; i++)
 		total_excess += excess[i];
 
-	if (total_excess)
+	if (total_excess) {
 		/* there is no way to satisfy the constraints if supply does not
 		 * match demand */
+		if (broken)
+			*broken = true;
 		goto finish;
+	}
 
 	struct active_duals duals_storage, *duals = NULL;
 	if (graph->fwd_start) {
@@ -715,8 +737,11 @@ bool mcf_refinement(const tal_t *ctx,
 	struct arc *prev = tal_arr(this_ctx, struct arc, max_num_nodes);
 	u32 *settled = tal_arr(this_ctx, u32, max_num_nodes);
 	struct priorityqueue *q = priorityqueue_new(this_ctx, max_num_nodes);
-	if (!prev || !settled || !q)
+	if (!prev || !settled || !q) {
+		if (broken)
+			*broken = true;
 		goto finish;
+	}
 
 	const s64 *const dijkstra_distance = priorityqueue_value(q);
 
@@ -728,15 +753,20 @@ bool mcf_refinement(const tal_t *ctx,
 		/* is this node a source */
 		while (excess[src.idx] > 0) {
 			size_t num_settled;
+			bool neg_reduced_cost = false;
 
 			/* where is the nearest sink */
 			struct node dst = dijkstra_nearest_sink(
 			    this_ctx, graph, src, excess, capacity, 1, cost,
-			    potential, q, prev, settled, &num_settled, duals);
+			    potential, q, prev, settled, &num_settled, duals,
+			    &neg_reduced_cost);
 
-			if (dst.idx >= max_num_nodes)
+			if (dst.idx >= max_num_nodes) {
 				/* we failed to find a reacheable sink */
+				if (neg_reduced_cost && broken)
+					*broken = true;
 				goto finish;
+			}
 
 			/* traverse the path and see how much flow we can send
 			 */
@@ -811,7 +841,8 @@ bool simple_mcf(const tal_t *ctx, const struct graph *graph,
 	excess[source.idx] = amount;
 	excess[destination.idx] = -amount;
 
-	if (!mcf_refinement(this_ctx, graph, excess, capacity, cost, potential))
+	if (!mcf_refinement(this_ctx, graph, excess, capacity, cost, potential,
+			    NULL))
 		goto fail;
 
 	tal_free(this_ctx);

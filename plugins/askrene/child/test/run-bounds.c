@@ -77,7 +77,8 @@ bool mcf_refinement(const tal_t *ctx UNNEEDED,
 		    s64 *excess UNNEEDED,
 		    s64 *capacity UNNEEDED,
 		    const s64 *cost UNNEEDED,
-		    s64 *potential UNNEEDED)
+		    s64 *potential UNNEEDED,
+		    bool *broken UNNEEDED)
 { fprintf(stderr, "mcf_refinement called!\n"); abort(); }
 /* Generated stub for new_reservations */
 struct reserve_hop *new_reservations(const tal_t *ctx UNNEEDED,

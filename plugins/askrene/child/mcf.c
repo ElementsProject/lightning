@@ -1119,12 +1119,18 @@ static struct flow **solve_minflow(const tal_t *ctx,
 	net->node_excess[src.idx] = net->params.pay_amount;
 	net->node_excess[dst.idx] = -(s64)net->params.pay_amount;
 
+	bool broken = false;
 	if (!mcf_refinement(working_ctx, net->graph, net->node_excess,
 			    net->work_capacity, net->arc_cost,
-			    net->node_potential)) {
-		child_log(tmpctx, LOG_INFORM,
-			  "%s failed: unable to find a feasible flow.",
-			  __func__);
+			    net->node_potential, &broken)) {
+		if (broken)
+			child_log(tmpctx, LOG_BROKEN,
+				  "%s: MCF optimization step failed",
+				  __func__);
+		else
+			child_log(tmpctx, LOG_INFORM,
+				  "%s failed: unable to find a feasible flow.",
+				  __func__);
 		goto fail;
 	}
 
