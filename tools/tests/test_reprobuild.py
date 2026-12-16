@@ -37,14 +37,16 @@ GITHUB_REPO = 'ElementsProject/lightning'
 
 
 @pytest.fixture
-def publish(tmp_path, monkeypatch):
-    """Run verb_publish against a fake release dir; return every command."""
+def publish(tmp_path, monkeypatch, request):
+    """Run verb_publish against a fake release dir; return every command.
+    Parametrize indirectly with (version, latest) to change either."""
+    ver, latest = getattr(request, "param", (VER, False))
     out = tmp_path / 'release'
     out.mkdir()
     (out / 'clightning-src.zip').write_text('zip')
-    (out / f'SHA256SUMS-{VER}').write_text(
+    (out / f'SHA256SUMS-{ver}').write_text(
         f'# rev {REV}\n{"0" * 64}  clightning-src.zip\n')
-    (out / f'SHA256SUMS-{VER}.asc').write_text('sig')
+    (out / f'SHA256SUMS-{ver}.asc').write_text('sig')
     for image in ('lightningd', 'lightningd-vls'):
         (out / 'docker' / image).mkdir(parents=True)
 
@@ -56,7 +58,7 @@ def publish(tmp_path, monkeypatch):
         if cmd[:3] == ('gh', 'release', 'create'):
             notes.append(Path(cmd[cmd.index('--notes-file') + 1]).read_text())
         if cmd[:3] == ('git', '-C', str(tmp_path)) and cmd[3] == 'tag':
-            return VER
+            return ver
         if cmd[:3] == ('git', '-C', str(tmp_path)) and cmd[3] == 'rev-parse':
             return REV
         if cmd[:2] == ('gh', 'api'):
@@ -78,13 +80,13 @@ def publish(tmp_path, monkeypatch):
         rmtree=shutil.rmtree, copyfile=shutil.copyfile))
     monkeypatch.setattr(reprobuild, 'sha256', lambda path: '0' * 64)
 
-    d = reprobuild.Driver(args=argparse.Namespace(out=str(out), latest=False),
+    d = reprobuild.Driver(args=argparse.Namespace(out=str(out), latest=latest),
                           top=tmp_path)
-    labels = {'org.opencontainers.image.version': VER,
+    labels = {'org.opencontainers.image.version': ver,
               'org.opencontainers.image.revision': REV}
     stubs = {
         'prepare_tree': lambda: None,
-        'version': lambda: VER,
+        'version': lambda: ver,
         'vls_version': lambda: '',
         'publish_vars': lambda: {
             'PUBLISH_GITHUB_REPO': GITHUB_REPO,
@@ -121,3 +123,16 @@ def test_publish_images_go_to_docker_hub(publish):
 def test_publish_tag_goes_to_github_remote(publish):
     assert ['git', '-C', str(publish.top), 'push', 'upstream',
             f'refs/tags/{VER}'] in publish.calls
+
+
+def test_publish_github_release_not_latest_by_default(publish):
+    """Without --latest (e.g. an older line's point release), the GitHub
+    release must not take the "Latest" badge from a newer release."""
+    create = next(c for c in publish.calls if c[:3] == ['gh', 'release', 'create'])
+    assert '--latest=false' in create
+
+
+@pytest.mark.parametrize('publish', [('v99.01', True)], indirect=True)
+def test_publish_latest_marks_github_release_latest(publish):
+    create = next(c for c in publish.calls if c[:3] == ['gh', 'release', 'create'])
+    assert '--latest=true' in create
