@@ -77,14 +77,19 @@ int main(int argc, char *argv[])
 			errx(1, "'%s' is not valid hex", argv[1]);
 
 		if (printtlv) {
+			const u8 *cursor = m;
 			size_t len = tal_bytelen(m);
-			ok &= printtlv("", &m, &len);
+			ok &= printtlv("", &cursor, &len);
 		} else {
 			ok &= printwire(m);
 		}
+		tal_free(m);
 	} else {
-		u8 *f = grab_fd_str(NULL, STDIN_FILENO);
+		u8 *f = grab_fd_raw(NULL, STDIN_FILENO);
 		size_t off = 0;
+
+		if (!f)
+			err(1, "Reading stdin");
 
 		while (off != tal_count(f)) {
 			be16 len;
@@ -103,14 +108,16 @@ int main(int argc, char *argv[])
 			}
 			m = tal_dup_arr(f, u8, f + off, be16_to_cpu(len), 0);
 			if (printtlv) {
+				const u8 *cursor = m;
 				size_t mlen = tal_bytelen(m);
-				ok &= printtlv("", &m, &mlen);
+				ok &= printtlv("", &cursor, &mlen);
 			} else {
 				ok &= printwire(m);
 			}
 			off += be16_to_cpu(len);
 			tal_free(m);
 		}
+		tal_free(f);
 	}
 	printf("\n");
 
