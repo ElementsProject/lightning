@@ -147,6 +147,8 @@ endif
 # This is non-python plugins (PY_PLUGINS need their whole directory!)
 PLUGINS := $(C_PLUGINS)
 
+OPTIONAL_PLUGINS :=
+
 # Remove clnrest directory if exists which is the old python plugin code
 $(shell test -d plugins/clnrest && $(RM) -r plugins/clnrest || true)
 # Remove wss-proxy directory if exists which is the old python plugin code
@@ -154,17 +156,21 @@ $(shell test -d plugins/wss-proxy && $(RM) -r plugins/wss-proxy || true)
 
 ifneq ($(RUST),0)
 RUST_PLUGIN_NAMES := cln-grpc clnrest cln-lsps-client cln-lsps-service wss-proxy cln-bip353 cln-currencyrate
+RUST_OPTIONAL_PLUGIN_NAMES := cln-lsps-policy
+RUST_ALL_PLUGIN_NAMES := $(RUST_PLUGIN_NAMES) $(RUST_OPTIONAL_PLUGIN_NAMES)
 
 # Builtin plugins must be in this plugins dir to work when we're executed
 # *without* make install.
 RUST_PLUGINS := $(addprefix plugins/,$(RUST_PLUGIN_NAMES))
-$(RUST_PLUGINS): plugins/%: $(RUST_TARGET_DIR)/%
+RUST_OPTIONAL_PLUGINS := $(addprefix plugins/,$(RUST_OPTIONAL_PLUGIN_NAMES))
+$(RUST_PLUGINS) $(RUST_OPTIONAL_PLUGINS): plugins/%: $(RUST_TARGET_DIR)/%
 	@cp $< $@
 
 PLUGINS += $(RUST_PLUGINS)
+OPTIONAL_PLUGINS += $(RUST_OPTIONAL_PLUGINS)
 
 # You don't need the originals if you have the final ones.
-.INTERMEDIATE: $(RUST_PLUGIN_NAMES:%=$(RUST_TARGET_DIR)/%)
+.INTERMEDIATE: $(RUST_ALL_PLUGIN_NAMES:%=$(RUST_TARGET_DIR)/%)
 endif # RUST
 
 include plugins/askrene/Makefile
@@ -282,20 +288,20 @@ $(RUST_TARGET_DIR)/examples/cln-subscribe-wildcard: ${CLN_RPC_SOURCES} ${CLN_PLU
 # One cargo invocation for all of them: separate ones serialize on cargo's
 # target-dir lock, and each then builds its own final crate alone.  The
 # leading + hands cargo make's jobserver, so it shares the -j budget.
-$(RUST_PLUGIN_NAMES:%=$(RUST_TARGET_DIR)/%) &: ${CLN_PLUGIN_SRC} ${LSPS_TYPES_SOURCES} ${CLN_RPC_SOURCES} $(MSGGEN_GENALL) $(MSGGEN_GEN_ALL) \
+$(RUST_ALL_PLUGIN_NAMES:%=$(RUST_TARGET_DIR)/%) &: ${CLN_PLUGIN_SRC} ${LSPS_TYPES_SOURCES} ${CLN_RPC_SOURCES} $(MSGGEN_GENALL) $(MSGGEN_GEN_ALL) \
 		${CLN_GRPC_PLUGIN_SRC} ${CLN_REST_PLUGIN_SRC} ${CLN_LSPS_PLUGIN_SRC} ${CLN_WSS_PROXY_PLUGIN_SRC} \
 		${CLN_BIP353_PLUGIN_SRC} ${CLN_CURRENCYRATE_PLUGIN_SRC}
-	+$(CARGO) build ${CARGO_OPTS} $(RUST_PLUGIN_NAMES:%=--bin %)
+	+$(CARGO) build ${CARGO_OPTS} $(RUST_ALL_PLUGIN_NAMES:%=--bin %)
 
 ifneq ($(RUST),0)
 include plugins/rest-plugin/Makefile
 include plugins/wss-proxy-plugin/Makefile
-DEFAULT_TARGETS += $(CLN_PLUGIN_EXAMPLES) plugins/cln-grpc plugins/clnrest plugins/cln-lsps-client plugins/cln-lsps-service plugins/wss-proxy plugins/cln-bip353 plugins/cln-currencyrate
+DEFAULT_TARGETS += $(CLN_PLUGIN_EXAMPLES) plugins/cln-grpc plugins/clnrest plugins/cln-lsps-client plugins/cln-lsps-service $(RUST_OPTIONAL_PLUGINS) plugins/wss-proxy plugins/cln-bip353 plugins/cln-currencyrate
 endif
 
 clean: plugins-clean
 plugins-clean:
-	$(RM) $(PLUGINS) $(CLN_PLUGIN_EXAMPLES)
+	$(RM) $(PLUGINS) $(OPTIONAL_PLUGINS) $(CLN_PLUGIN_EXAMPLES)
 	$(RM) plugins/sql-schema_gen.h
 
 include plugins/test/Makefile

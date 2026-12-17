@@ -25,6 +25,11 @@ RUST_PROFILE = os.environ.get("RUST_PROFILE", "debug")
 
 LSPS2_POLICY = os.path.join(os.path.dirname(__file__), "plugins/lsps2_policy.py")
 
+# The policy plugin shipped with CLN. It is built into plugins/ but not loaded as a builtin, so it needs an explicit 'plugin='
+CLN_LSPS_POLICY = os.path.join(
+    os.path.dirname(__file__), "..", "plugins", "cln-lsps-policy"
+)
+
 # The opening fee menu of plugins/lsps2_policy.py, for the mock to serve the
 # same.
 LSPS2_POLICY_MENU = [
@@ -235,6 +240,102 @@ def test_lsps2_buyjitchannel_no_mpp_var_invoice(node_factory, bitcoind, service)
 
     if service == "mock":
         check_oracles(l1, l2)
+
+
+@unittest.skipUnless(RUST, "RUST is not enabled")
+def test_lsps2_policy_plugin_jit_channel(node_factory, bitcoind):
+    capacity_msat = 500_000_000
+    max_payment_msat = 100_000_000
+    l1, l2, l3 = node_factory.get_nodes(
+        3,
+        opts=[
+            {"experimental-lsps-client": None},
+            {
+                **lsps2_service_opts("in-tree"),
+                "plugin": CLN_LSPS_POLICY,
+                "lsps2-policy-min-fee-msat": 2000,
+                "lsps2-policy-proportional-ppm": 1000,
+                "lsps2-policy-max-payment-size-msat": max_payment_msat,
+                "lsps2-policy-channel-capacity-msat": capacity_msat,
+                "fee-base": 0,  # We are going to deduct our fee anyways,
+                "fee-per-satoshi": 0,  # We are going to deduct our fee anyways,
+            },
+            {},
+        ],
+    )
+
+    # Give the LSP some funds to open jit channels
+    l2.fundwallet(1_000_000)
+
+    node_factory.join_nodes([l3, l2], fundchannel=True, wait_for_announce=True)
+    node_factory.join_nodes([l1, l2], fundchannel=False)
+
+    # The menu is the one configured on the policy plugin
+    menu = l1.rpc.lsps_lsps2_getinfo(lsp_id=l2.info["id"])["opening_fee_params_menu"]
+    params = only_one(menu)
+    assert int(params["min_fee_msat"]) == 2000
+    assert params["proportional"] == 1000
+    assert params["min_lifetime"] == 144
+    assert params["max_client_to_self_delay"] == 2016
+    assert int(params["min_payment_size_msat"]) == 1000
+    assert int(params["max_payment_size_msat"]) == max_payment_msat
+
+    chanid = only_one(l3.rpc.listpeerchannels(l2.info["id"])["channels"])[
+        "short_channel_id"
+    ]
+
+    inv = l1.rpc.lsps_lsps2_invoice(
+        lsp_id=l2.info["id"],
+        amount_msat="any",
+        description="lsp-jit-channel-policy",
+        label="lsp-jit-channel-policy",
+    )
+    dec = l3.rpc.decode(inv["bolt11"])
+    routehint = only_one(only_one(dec["routes"]))
+
+    amt = 10_000_000
+    route = [
+        {"amount_msat": amt, "id": l2.info["id"], "delay": 14, "channel": chanid},
+        {
+            "amount_msat": amt,
+            "id": l1.info["id"],
+            "delay": 8,
+            "channel": routehint["short_channel_id"],
+        },
+    ]
+    l3.rpc.sendpay(
+        route,
+        dec["payment_hash"],
+        payment_secret=inv["payment_secret"],
+        bolt11=inv["bolt11"],
+        partid=0,
+    )
+    assert l3.rpc.waitsendpay(dec["payment_hash"])["payment_preimage"]
+
+    # The channel has the configured capacity, independent of the payment,
+    # and l1 got the payment minus the opening fee
+    # max(2000, 10_000_000 * 1000 / 1_000_000) = 10_000msat
+    ch = only_one(l1.rpc.listpeerchannels(l2.info["id"])["channels"])
+    assert ch["total_msat"] == capacity_msat
+    assert ch["to_us_msat"] == amt - 10_000
+
+
+@unittest.skipUnless(RUST, "RUST is not enabled")
+def test_lsps2_policy_plugin_rejects_bad_config(node_factory):
+    l1 = node_factory.get_node(
+        options={
+            "plugin": CLN_LSPS_POLICY,
+            "lsps2-policy-max-payment-size-msat": 100_000_000,
+            "lsps2-policy-channel-capacity-msat": 100_000_000,
+        }
+    )
+    l1.daemon.wait_for_log(
+        r"cln-lsps-policy: disabled itself at init: "
+        r"`lsps2-policy-channel-capacity-msat` must be greater than "
+        r"`lsps2-policy-max-payment-size-msat`"
+    )
+    with pytest.raises(RpcError, match="Unknown command"):
+        l1.rpc.call("lsps2-policy-getpolicy")
 
 
 def test_lsps2_buyjitchannel_mpp_fixed_invoice(node_factory, bitcoind):
