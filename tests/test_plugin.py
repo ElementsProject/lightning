@@ -3282,6 +3282,40 @@ def test_hook_in_use_refused_plugin(node_factory):
     assert l1.rpc.waitsendpay(inv['payment_hash'])['payment_preimage'] == preimage
 
 
+@pytest.mark.xfail(strict=True, reason="The hook stays in use once a plugin fails an HTLC")
+def test_hook_update_after_fail(node_factory):
+    """A plugin which ends a hook early must not leave the hook in use"""
+    plugins = os.path.join(os.path.dirname(__file__), 'plugins')
+    dep_a = os.path.join(plugins, 'dep_a.py')
+    dep_b = os.path.join(plugins, 'dep_b.py')
+    fail_htlcs = os.path.join(plugins, 'fail_htlcs.py')
+
+    l1, l2 = node_factory.line_graph(2, opts=[{}, {'plugin': [dep_b, fail_htlcs]}])
+
+    route = [{'amount_msat': 1,
+              'id': l2.info['id'],
+              'delay': 20,
+              'channel': l1.get_channel_scid(l2)}]
+
+    def sendpay(label):
+        inv = l2.rpc.invoice(1, label, label)
+        l1.rpc.sendpay(route, inv['payment_hash'], payment_secret=inv['payment_secret'])
+        l1.rpc.waitsendpay(inv['payment_hash'])
+
+    with pytest.raises(RpcError, match='WIRE_TEMPORARY_NODE_FAILURE'):
+        sendpay('fails')
+    l2.rpc.plugin_stop(plugin=fail_htlcs)
+    l2.daemon.wait_for_log('dep_b.py: htlc_accepted called')
+
+    # A says it has to be before B.
+    l2.rpc.plugin_start(plugin=dep_a)
+    sendpay('succeeds')
+
+    # They must be called in this order!
+    l2.daemon.wait_for_log('dep_a.py: htlc_accepted called')
+    assert l2.daemon.is_in_log('dep_b.py: htlc_accepted called', l2.daemon.logsearch_start)
+
+
 def test_htlc_accepted_hook_fwdto(node_factory):
     plugin = os.path.join(os.path.dirname(__file__), 'plugins/htlc_accepted-fwdto.py')
     l1, l2, l3 = node_factory.line_graph(3, opts=[{}, {'plugin': plugin}, {}], wait_for_announce=True)
