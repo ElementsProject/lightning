@@ -158,15 +158,15 @@ void psbt_finalize_input(const tal_t *ctx,
 	 * just go ahead and mush it into the final_scriptsig field. */
 	redeem_script = wally_map_get_integer(&in->psbt_fields, /* PSBT_IN_REDEEM_SCRIPT */ 0x04);
 	if (redeem_script) {
-		u8 *redeemscript = tal_dup_arr(NULL, u8,
+		u8 *redeemscript = tal_dup_arr(tmpctx, u8,
 					       redeem_script->value,
 					       redeem_script->value_len, 0);
 		u8 *final_scriptsig =
-			bitcoin_scriptsig_redeem(ctx,
+			bitcoin_scriptsig_redeem(tmpctx,
 						 take(redeemscript));
 		tal_wally_start();
 		wally_psbt_input_set_final_scriptsig(in, final_scriptsig, tal_bytelen(final_scriptsig));
-		wally_psbt_input_set_redeem_script(in, tal_arr(in, u8, 0), 0);
+		wally_psbt_input_set_redeem_script(in, NULL, 0);
 		tal_wally_end(ctx);
 	}
 }
