@@ -3249,7 +3249,6 @@ def test_hook_in_use(node_factory):
     l2.daemon.wait_for_log("UNUSUAL lightningd: Updating hooks for htlc_accepted now usage is done.")
 
 
-@pytest.mark.xfail(strict=True, reason="lightningd aborts when it removes the refused plugin")
 def test_hook_in_use_refused_plugin(node_factory):
     """Refusing a plugin while a hook update is deferred must not crash"""
     plugins = os.path.join(os.path.dirname(__file__), 'plugins')

@@ -58,25 +58,27 @@ static struct plugin_hook *plugin_hook_by_name(const char *name)
 }
 
 /* When we destroy a plugin, we NULL out any hooks it registered */
-static void remove_hook_instance(const struct hook_instance *h,
+static bool remove_hook_instance(const struct hook_instance *h,
 				 struct hook_instance **hookarr)
 {
 	for (size_t i = 0; i < tal_count(hookarr); i++) {
 		if (h == hookarr[i]) {
 			hookarr[i] = NULL;
-			return;
+			return true;
 		}
 	}
-	abort();
+	return false;
 }
 
 static void destroy_hook_instance(struct hook_instance *h,
 				  struct plugin_hook *hook)
 {
 	/* NULL it out. */
-	remove_hook_instance(h, hook->hooks);
+	if (!remove_hook_instance(h, hook->hooks))
+		abort();
 
-	/* If there's a pending set of hooks, remove ourselves there too! */
+	/* If there's a pending set of hooks, remove ourselves there too!
+	 * A plugin we refuse to start never got into it. */
 	if (hook->new_hooks)
 		remove_hook_instance(h, hook->new_hooks);
 }
