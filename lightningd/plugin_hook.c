@@ -58,25 +58,27 @@ static struct plugin_hook *plugin_hook_by_name(const char *name)
 }
 
 /* When we destroy a plugin, we NULL out any hooks it registered */
-static void remove_hook_instance(const struct hook_instance *h,
+static bool remove_hook_instance(const struct hook_instance *h,
 				 struct hook_instance **hookarr)
 {
 	for (size_t i = 0; i < tal_count(hookarr); i++) {
 		if (h == hookarr[i]) {
 			hookarr[i] = NULL;
-			return;
+			return true;
 		}
 	}
-	abort();
+	return false;
 }
 
 static void destroy_hook_instance(struct hook_instance *h,
 				  struct plugin_hook *hook)
 {
 	/* NULL it out. */
-	remove_hook_instance(h, hook->hooks);
+	if (!remove_hook_instance(h, hook->hooks))
+		abort();
 
-	/* If there's a pending set of hooks, remove ourselves there too! */
+	/* If there's a pending set of hooks, remove ourselves there too!
+	 * A plugin we refuse to start never got into it. */
 	if (hook->new_hooks)
 		remove_hook_instance(h, hook->new_hooks);
 }
@@ -225,9 +227,8 @@ static void hook_start(struct plugin_hook *hook)
 	hook->num_users++;
 }
 
-static void hook_done(struct lightningd *ld,
-		      struct plugin_hook *hook,
-		      void *cb_arg)
+static void hook_release(struct lightningd *ld,
+			 struct plugin_hook *hook)
 {
 	/* If we're the last one out, we can update hooks */
 	if (--hook->num_users == 0) {
@@ -240,7 +241,13 @@ static void hook_done(struct lightningd *ld,
 			hook->new_hooks = NULL;
 		}
 	}
+}
 
+static void hook_done(struct lightningd *ld,
+		      struct plugin_hook *hook,
+		      void *cb_arg)
+{
+	hook_release(ld, hook);
 	hook->final_cb(cb_arg);
 }
 
@@ -299,6 +306,8 @@ static void plugin_hook_callback(const char *buffer, const jsmntok_t *toks,
 				      buffer, toks);
 		if (!ph_req->hook->deserialize_cb(ph_req->cb_arg,
 						  buffer, resulttok)) {
+			/* Plugin ended the hook itself: don't call final_cb */
+			hook_release(ph_req->ld, ph_req->hook);
 			tal_free(ph_req->cb_arg);
 			tal_free(ph_req);
 			return;
