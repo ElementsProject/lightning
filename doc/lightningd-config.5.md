@@ -914,6 +914,32 @@ between a LSP and this client.
 protocol ([blip][blip] #52). It requires a LSP-Policy plugin to be available and
 a *experimental-lsps2-promise-secret* to be set.
 
+  Core Lightning ships a basic policy plugin, `cln-lsps-policy`, which offers a
+single opening fee menu entry and opens every JIT-channel with the same capacity.
+It is installed next to the builtin plugins but is **not** loaded by default, so
+it does not clash with a custom policy plugin: enable it with
+`plugin=/path/to/plugins/cln-lsps-policy`. It takes the following options, all
+checked at startup (if any is invalid, the plugin disables itself and logs why):
+
+  - `lsps2-policy-min-fee-msat`=*msat* (default 1000): minimum opening fee.
+  - `lsps2-policy-proportional-ppm`=*ppm* (default 0): opening fee in parts per
+    million of the payment size, between 0 and 1000000.
+  - `lsps2-policy-valid-until-hours`=*hours* (default 1): how long an offered
+    fee menu stays valid, must be positive.
+  - `lsps2-policy-min-lifetime`=*blocks* (default 144): how long the LSP
+    promises to keep the channel open.
+  - `lsps2-policy-max-client-to-self-delay`=*blocks* (default 2016): maximum
+    `to_self_delay` the LSP will accept from the client.
+  - `lsps2-policy-min-payment-size-msat`=*msat* (default 1000): smallest
+    payment that opens a JIT-channel.
+  - `lsps2-policy-max-payment-size-msat`=*msat* (default 5000000000): largest
+    payment that opens a JIT-channel, must be greater than
+    `lsps2-policy-min-payment-size-msat`.
+  - `lsps2-policy-channel-capacity-msat`=*msat* (default 10000000000): capacity
+    of every JIT-channel, in whole satoshis. It must be greater than
+    `lsps2-policy-max-payment-size-msat`, and should leave room for the channel
+    reserve and commitment fees on top of it.
+
 * **experimental-lsps2-promise-secret**=*promisesecret* [plugin `cln-lsps-service`]
 
   Sets a `promisesecret` for the LSP JIT-Channel service. Is a 64-character hex
