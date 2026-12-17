@@ -3249,6 +3249,40 @@ def test_hook_in_use(node_factory):
     l2.daemon.wait_for_log("UNUSUAL lightningd: Updating hooks for htlc_accepted now usage is done.")
 
 
+@pytest.mark.xfail(strict=True, reason="lightningd aborts when it removes the refused plugin")
+def test_hook_in_use_refused_plugin(node_factory):
+    """Refusing a plugin while a hook update is deferred must not crash"""
+    plugins = os.path.join(os.path.dirname(__file__), 'plugins')
+    hold = os.path.join(plugins, 'htlc_accepted-hold.py')
+    dep_a = os.path.join(plugins, 'dep_a.py')
+    dep_b = os.path.join(plugins, 'dep_b.py')
+    dep_c = os.path.join(plugins, 'dep_c.py')
+    dep_d = os.path.join(plugins, 'dep_d.py')
+
+    l1, l2 = node_factory.line_graph(2, opts=[{}, {'plugin': [hold, dep_a, dep_b]}])
+
+    preimage = '00' * 32
+    inv = l2.rpc.invoice(1, 'inv', 'inv', preimage=preimage)
+    route = [{'amount_msat': 1,
+              'id': l2.info['id'],
+              'delay': 20,
+              'channel': l1.get_channel_scid(l2)}]
+    l1.rpc.sendpay(route, inv['payment_hash'], payment_secret=inv['payment_secret'])
+    l2.daemon.wait_for_log('holding htlc')
+
+    # The hook is in use, so this leaves an update pending.
+    l2.rpc.plugin_start(plugin=dep_d)
+    assert l2.daemon.is_in_log('Deferring registration of hook htlc_accepted')
+
+    # A cyclical dependency: this one is refused before it is in the update.
+    with pytest.raises(RpcError, match=r'Cannot meet required hook dependencies'):
+        l2.rpc.plugin_start(plugin=dep_c)
+
+    # The HTLC we held is still there.
+    l2.rpc.call('releasehtlc', [preimage])
+    assert l1.rpc.waitsendpay(inv['payment_hash'])['payment_preimage'] == preimage
+
+
 def test_htlc_accepted_hook_fwdto(node_factory):
     plugin = os.path.join(os.path.dirname(__file__), 'plugins/htlc_accepted-fwdto.py')
     l1, l2, l3 = node_factory.line_graph(3, opts=[{}, {'plugin': plugin}, {}], wait_for_announce=True)
