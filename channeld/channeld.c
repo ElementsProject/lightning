@@ -3201,6 +3201,37 @@ static struct wally_psbt *next_splice_step(const tal_t *ctx,
 	return ictx->desired_psbt;
 }
 
+/* announcement_signatures arrives asynchronously via connectd. */
+static void handle_peer_announcement_signatures_cb(void *peer, const u8 *msg)
+{
+	handle_peer_announcement_signatures(peer, msg);
+}
+
+static struct interactivetx_context *
+new_splice_interactivetx_context(const tal_t *ctx,
+				 struct peer *peer,
+				 enum tx_role our_role)
+{
+	struct interactivetx_context *ictx;
+
+	ictx = new_interactivetx_context(ctx, our_role,
+					 peer->pps, peer->channel_id);
+	ictx->announcement_sigs_cb = handle_peer_announcement_signatures_cb;
+	ictx->announcement_sigs_arg = peer;
+	return ictx;
+}
+
+static u8 *peer_read_non_announcement(const tal_t *ctx, struct peer *peer)
+{
+	for (;;) {
+		u8 *msg = peer_read(ctx, peer->pps);
+		if (fromwire_peektype(msg) != WIRE_ANNOUNCEMENT_SIGNATURES)
+			return msg;
+		handle_peer_announcement_signatures(peer, msg);
+		tal_free(msg);
+	}
+}
+
 static const u8 *peer_expect_msg_four(const tal_t *ctx,
 				       struct peer *peer,
 				       enum peer_wire expect_type,
@@ -3211,7 +3242,7 @@ static const u8 *peer_expect_msg_four(const tal_t *ctx,
 	u8 *msg;
 	enum peer_wire type;
 
-	msg = peer_read(ctx, peer->pps);
+	msg = peer_read_non_announcement(ctx, peer);
 	type = fromwire_peektype(msg);
 	if (type != expect_type
 	    && type != second_allowed_type
@@ -4173,7 +4204,7 @@ static void resume_splice_negotiation(struct peer *peer,
 		}
 		else {
 			status_debug("Splice: Awaiting signature message");
-			msg = peer_read(tmpctx, peer->pps);
+			msg = peer_read_non_announcement(tmpctx, peer);
 			status_debug("Splice: Got peer message! (is signature?)");
 		}
 
@@ -4492,8 +4523,7 @@ static void splice_accepter(struct peer *peer, const u8 *inmsg)
 
 	peer->splicing = splicing_new(peer);
 
-	ictx = new_interactivetx_context(tmpctx, our_role,
-					 peer->pps, peer->channel_id);
+	ictx = new_splice_interactivetx_context(tmpctx, peer, our_role);
 
 	type = fromwire_peektype(inmsg);
 
@@ -4870,8 +4900,7 @@ static void splice_initiator_user_finalized(struct peer *peer)
 	/* We must loading the funding tx as our previous utxo */
 	prev_tx = bitcoin_tx_from_txid(peer, peer->channel->funding.txid);
 
-	ictx = new_interactivetx_context(tmpctx, our_role,
-					 peer->pps, peer->channel_id);
+	ictx = new_splice_interactivetx_context(tmpctx, peer, our_role);
 
 	ictx->next_update_fn = next_splice_step;
 	ictx->pause_when_complete = false;
@@ -5055,8 +5084,7 @@ static void splice_initiator_user_update(struct peer *peer, const u8 *inmsg)
 		return;
 	}
 
-	ictx = new_interactivetx_context(tmpctx, TX_INITIATOR,
-					 peer->pps, peer->channel_id);
+	ictx = new_splice_interactivetx_context(tmpctx, peer, TX_INITIATOR);
 
 	if (!fromwire_channeld_splice_update(ictx, inmsg, &ictx->desired_psbt))
 		master_badmsg(WIRE_CHANNELD_SPLICE_UPDATE, inmsg);

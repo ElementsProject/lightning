@@ -1593,6 +1593,7 @@ def test_bookkeeping_listbalances_underflow(node_factory, bitcoind):
     l1.rpc.xpay(inv['bolt11'])
 
     chan_id = first_channel_id(l1, l2)
+    wait_for(lambda: any(m['debit_msat'] > 0 for m in l1.rpc.listchannelmoves()['channelmoves']))
     accts = l1.rpc.bkpr_listbalances()['accounts']
     wallet_bal = only_one([a for a in accts if a['account'] == 'wallet'])['balances'][0]['balance_msat']
     assert only_one([a for a in accts if a['account'] == chan_id])['balances'][0]['balance_msat'] > 0
@@ -1603,7 +1604,7 @@ def test_bookkeeping_listbalances_underflow(node_factory, bitcoind):
     l1.start()
 
     accts = l1.rpc.bkpr_listbalances()['accounts']
-    assert l1.daemon.is_in_log('Account balance underflow for account {}'.format(chan_id))
+    l1.daemon.wait_for_log('Account balance underflow for account {}'.format(chan_id))
     assert only_one([a for a in accts if a['account'] == chan_id])['balances'][0]['balance_msat'] == 0
     assert only_one([a for a in accts if a['account'] == 'wallet'])['balances'][0]['balance_msat'] == wallet_bal
     # lightningd survived.
