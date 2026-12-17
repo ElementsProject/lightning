@@ -65,6 +65,8 @@ struct interactivetx_context *new_interactivetx_context(const tal_t *ctx,
 	ictx->current_psbt = create_psbt(ictx, 0, 0, 0);
 	ictx->desired_psbt = NULL;
 	ictx->pause_when_complete = false;
+	ictx->announcement_sigs_cb = NULL;
+	ictx->announcement_sigs_arg = NULL;
 	ictx->change_set = NULL;
 
 	return ictx;
@@ -139,6 +141,16 @@ static u8 *read_next_msg(const tal_t *ctx,
 		case WIRE_TX_COMPLETE:
 		case WIRE_TX_ABORT:
 			return msg;
+		case WIRE_ANNOUNCEMENT_SIGNATURES:
+			if (state->announcement_sigs_cb) {
+				state->announcement_sigs_cb(
+					state->announcement_sigs_arg, msg);
+				continue;
+			}
+			*error = tal_fmt(ctx,
+					 "Received invalid message from peer: %d",
+					 t);
+			return NULL;
 		case WIRE_TX_SIGNATURES:
 		case WIRE_CHANNEL_READY:
 		case WIRE_TX_INIT_RBF:
@@ -163,7 +175,6 @@ static u8 *read_next_msg(const tal_t *ctx,
 		case WIRE_UPDATE_FEE:
 		case WIRE_UPDATE_BLOCKHEIGHT:
 		case WIRE_CHANNEL_REESTABLISH:
-		case WIRE_ANNOUNCEMENT_SIGNATURES:
 		case WIRE_GOSSIP_TIMESTAMP_FILTER:
 		case WIRE_ONION_MESSAGE:
 		case WIRE_ACCEPT_CHANNEL2:

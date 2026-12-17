@@ -62,6 +62,10 @@ struct interactivetx_context {
 	 */
 	bool pause_when_complete;
 
+	/* Optional handler for asynchronous announcement_signatures messages. */
+	void (*announcement_sigs_cb)(void *arg, const u8 *msg);
+	void *announcement_sigs_arg;
+
 	/* Internal cached change set */
 	struct psbt_changeset *change_set;
 };
