@@ -91,9 +91,20 @@ SLOW_MACHINE = env("SLOW_MACHINE", "0") == "1"
 DEPRECATED_APIS = env("DEPRECATED_APIS", "0") == "1"
 TIMEOUT = int(env("TIMEOUT", 180 if SLOW_MACHINE else 60))
 EXPERIMENTAL_DUAL_FUND = env("EXPERIMENTAL_DUAL_FUND", "0") == "1"
+EXPERIMENTAL_BWATCH = env("EXPERIMENTAL_BWATCH", "0") == "1"
 EXPERIMENTAL_SIMPLE_CLOSE = env("EXPERIMENTAL_SIMPLE_CLOSE", "0") == "1"
 GENERATE_EXAMPLES = env("GENERATE_EXAMPLES", "0") == "1"
 RUST = env("RUST", "0") == "1"
+
+
+def plugin_disabled(options, name):
+    """Does this per-test options dict disable the named plugin?"""
+    if not options:
+        return False
+    disabled = options.get("disable-plugin", [])
+    if isinstance(disabled, str):
+        disabled = [disabled]
+    return any(os.path.basename(str(plugin)) == name for plugin in disabled)
 
 
 def wait_for(success, timeout=TIMEOUT):
@@ -1144,6 +1155,13 @@ class LightningNode(object):
             self.daemon.opts["dev-no-reconnect"] = None
         if EXPERIMENTAL_DUAL_FUND:
             self.daemon.opts["experimental-dual-fund"] = None
+        # Match tests/test_plugin.py BWATCH_OPTS for suite-wide bwatch runs.
+        # A test that explicitly disables the plugin still runs in legacy
+        # mode: these options are registered by bwatch itself.
+        if EXPERIMENTAL_BWATCH and not plugin_disabled(options, "bwatch"):
+            self.daemon.opts["experimental-bwatch"] = None
+            self.daemon.opts["bwatch-poll-interval"] = 500
+            self.daemon.opts["rescan"] = 0
         if EXPERIMENTAL_SIMPLE_CLOSE:
             self.daemon.opts["experimental-simple-close"] = None
         # Avoid test flakes cause by this option unless explicitly set.
