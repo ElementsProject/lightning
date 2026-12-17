@@ -8,10 +8,12 @@
 #include <ccan/tal/path/path.h>
 #include <ccan/tal/str/str.h>
 #include <ccan/utf8/utf8.h>
+#include <common/unicode_category.h>
 #include <common/utils.h>
 #include <errno.h>
 #include <locale.h>
 #include <sodium.h>
+#include <stdint.h>
 #include <string.h>
 
 const tal_t *wally_tal_ctx = NULL;
@@ -195,8 +197,7 @@ void tal_arr_appendn_(void *p, const void *append TAKES, size_t bytes)
 	tal_arr_append_bytes(p, append, bytes);
 }
 
-/* Check for valid UTF-8 */
-bool utf8_check(const void *vbuf, size_t buflen)
+static bool utf8_check_(const void *vbuf, size_t buflen, bool reject_banned)
 {
 	const u8 *buf = vbuf;
 	struct utf8_state utf8_state = UTF8_STATE_INIT;
@@ -210,15 +211,29 @@ bool utf8_check(const void *vbuf, size_t buflen)
 		need_more = false;
 		if (errno != 0)
 			return false;
+		if (reject_banned && unicode_is_banned_codepoint(utf8_state.c))
+			return false;
 	}
 	return !need_more;
 }
 
-char *utf8_str(const tal_t *ctx, const u8 *buf TAKES, size_t buflen)
+/* Check for valid UTF-8 */
+bool utf8_check(const void *vbuf, size_t buflen)
+{
+	return utf8_check_(vbuf, buflen, false);
+}
+
+bool utf8_check_text(const void *vbuf, size_t buflen)
+{
+	return utf8_check_(vbuf, buflen, true);
+}
+
+static char *utf8_str_(const tal_t *ctx, const u8 *buf TAKES, size_t buflen,
+			bool reject_banned)
 {
 	char *ret;
 
-	if (!utf8_check(buf, buflen)) {
+	if (!utf8_check_(buf, buflen, reject_banned)) {
 		tal_free_if_taken(buf);
 		return NULL;
 	}
@@ -227,6 +242,106 @@ char *utf8_str(const tal_t *ctx, const u8 *buf TAKES, size_t buflen)
 	ret = tal_dup_arr(ctx, char, (const char *)buf, buflen, 1);
 	ret[buflen] = '\0';
 	return ret;
+}
+
+char *utf8_str(const tal_t *ctx, const u8 *buf TAKES, size_t buflen)
+{
+	return utf8_str_(ctx, buf, buflen, false);
+}
+
+char *utf8_str_text(const tal_t *ctx, const u8 *buf TAKES, size_t buflen)
+{
+	return utf8_str_(ctx, buf, buflen, true);
+}
+
+static char *utf8_sanitize_(const tal_t *ctx, const u8 *buf TAKES,
+			    size_t buflen, bool replace_banned)
+{
+	struct utf8_state utf8_state = UTF8_STATE_INIT;
+	char *ret = tal_arr(ctx, char, 0);
+	/* Start of the sequence we're currently decoding */
+	size_t seq_start = 0;
+	static const char replacement[] = "\xef\xbf\xbd"; /* U+FFFD */
+
+	for (size_t i = 0; i < buflen; i++) {
+		if (!utf8_decode(&utf8_state, buf[i]))
+			continue;
+
+		if (errno == 0
+		    && (!replace_banned
+			|| !unicode_is_banned_codepoint(utf8_state.c)))
+			tal_arr_appendn_(&ret, buf + seq_start,
+					 i + 1 - seq_start);
+		else
+			tal_arr_appendn_(&ret, replacement,
+					 sizeof(replacement) - 1);
+		seq_start = i + 1;
+	}
+
+	/* Sequence cut off by the end of buf: one replacement character. */
+	if (utf8_state.used_len < utf8_state.total_len)
+		tal_arr_appendn_(&ret, replacement, sizeof(replacement) - 1);
+
+	tal_free_if_taken(buf);
+
+	/* Add nul terminator */
+	tal_resize(&ret, tal_bytelen(ret) + 1);
+	ret[tal_bytelen(ret) - 1] = '\0';
+	return ret;
+}
+
+char *utf8_sanitize_text(const tal_t *ctx, const u8 *buf TAKES, size_t buflen)
+{
+	return utf8_sanitize_(ctx, buf, buflen, true);
+}
+
+char *utf8_replace_invalid(const tal_t *ctx, const u8 *buf TAKES,
+			   size_t buflen)
+{
+	return utf8_sanitize_(ctx, buf, buflen, false);
+}
+
+size_t utf8_complete_len(const void *vbuf, size_t buflen)
+{
+	const u8 *buf = vbuf;
+	struct utf8_state utf8_state = UTF8_STATE_INIT;
+	size_t seq_start = 0;
+
+	for (size_t i = 0; i < buflen; i++) {
+		if (!utf8_decode(&utf8_state, buf[i]))
+			continue;
+		/* Invalid sequence anywhere: no "incomplete at end" excuse. */
+		if (errno != 0)
+			return SIZE_MAX;
+		seq_start = i + 1;
+	}
+
+	/* Don't count a sequence cut off by the end of buf. */
+	if (utf8_state.used_len < utf8_state.total_len)
+		return seq_start;
+	return buflen;
+}
+
+bool utf8_check_alias(const void *valias, size_t len)
+{
+	const u8 *alias = valias;
+	/* NUL-padded?  Check the part before the padding. */
+	size_t n = strnlen((const char *)alias, len);
+
+	/* Some implementations fill all bytes, cutting the last character
+	 * short: ignore that cut-off tail. */
+	if (n == len) {
+		n = utf8_complete_len(alias, len);
+		if (n == SIZE_MAX)
+			return false;
+	}
+
+	/* utf8_check_text() allows these, for multi-line text */
+	for (size_t i = 0; i < n; i++) {
+		if (alias[i] == '\t' || alias[i] == '\n' || alias[i] == '\r')
+			return false;
+	}
+	return utf8_check_text(alias, n);
 }
 
 char *tal_strdup_or_null(const tal_t *ctx, const char *str)
