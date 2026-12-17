@@ -92,6 +92,37 @@ int main(int argc, char *argv[])
 	printf("node(%" PRIu32 ") arc(NONE)\n", src.idx);
 	printf("path length: %d\n", pathlen);
 
+	/* Also test CSR graph with BFS_path, simple_feasibleflow, and residual duals. */
+	struct graph *csr = graph_new_csr(ctx, 4, 4);
+	/* Forward arcs: 0 -> 1 (k=0), 2 -> 1 (k=1).
+	 * Residual flow on k=1 gives traversable dual 1 -> 2, so 0 -> 1 -> 2 works. */
+	csr->fwd_start[0] = 0;
+	csr->fwd_start[1] = 1;
+	csr->fwd_start[2] = 1;
+	csr->fwd_start[3] = 2;
+	csr->fwd_start[4] = 2;
+	csr->arc_tail[0] = node_obj(0);
+	csr->arc_tail[1] = node_obj(1);
+	csr->arc_tail[2] = node_obj(2);
+	csr->arc_tail[3] = node_obj(1);
+
+	s64 *csr_cap = tal_arrz(ctx, s64, 4);
+	struct arc *csr_prev = tal_arr(ctx, struct arc, 4);
+	csr_cap[0] = 3;
+	csr_cap[3] = 2; /* residual dual of 2 -> 1 (traversable 1 -> 2) */
+
+	CHECK(node_balance(csr, node_obj(0), csr_cap) == 0);
+	CHECK(node_balance(csr, node_obj(1), csr_cap) == 2);
+	CHECK(node_balance(csr, node_obj(2), csr_cap) == -2);
+
+	CHECK(BFS_path(ctx, csr, node_obj(0), node_obj(2), csr_cap, 1, csr_prev));
+	CHECK(csr_prev[2].idx == 3);
+	CHECK(csr_prev[1].idx == 0);
+	CHECK(simple_feasibleflow(ctx, csr, node_obj(0), node_obj(2), csr_cap, 2));
+	CHECK(node_balance(csr, node_obj(0), csr_cap) == -2);
+	CHECK(node_balance(csr, node_obj(1), csr_cap) == 2);
+	CHECK(node_balance(csr, node_obj(2), csr_cap) == 0);
+
 	printf("Freeing memory\n");
 	ctx = tal_free(ctx);
 

@@ -65,21 +65,18 @@ void get_constraints(const struct route_query *rq UNNEEDED,
 		     struct amount_msat *min UNNEEDED,
 		     struct amount_msat *max UNNEEDED)
 { fprintf(stderr, "get_constraints called!\n"); abort(); }
-/* Generated stub for graph_add_arc */
-bool graph_add_arc(struct graph *graph UNNEEDED, const struct arc arc UNNEEDED,
-		   const struct node from UNNEEDED, const struct node to UNNEEDED)
-{ fprintf(stderr, "graph_add_arc called!\n"); abort(); }
-/* Generated stub for graph_new */
-struct graph *graph_new(const tal_t *ctx UNNEEDED, const size_t max_num_nodes UNNEEDED,
-			const size_t max_num_arcs UNNEEDED, const size_t arc_dual_bit UNNEEDED)
-{ fprintf(stderr, "graph_new called!\n"); abort(); }
+/* Generated stub for graph_new_csr */
+struct graph *graph_new_csr(const tal_t *ctx UNNEEDED, const size_t max_num_nodes UNNEEDED,
+			    const size_t max_num_arcs UNNEEDED)
+{ fprintf(stderr, "graph_new_csr called!\n"); abort(); }
 /* Generated stub for mcf_refinement */
 bool mcf_refinement(const tal_t *ctx UNNEEDED,
 		    const struct graph *graph UNNEEDED,
 		    s64 *excess UNNEEDED,
 		    s64 *capacity UNNEEDED,
 		    const s64 *cost UNNEEDED,
-		    s64 *potential UNNEEDED)
+		    s64 *potential UNNEEDED,
+		    bool *broken UNNEEDED)
 { fprintf(stderr, "mcf_refinement called!\n"); abort(); }
 /* Generated stub for new_reservations */
 struct reserve_hop *new_reservations(const tal_t *ctx UNNEEDED,
@@ -96,12 +93,6 @@ const char *reduce_num_flows(const tal_t *ctx UNNEEDED,
 const char *refine_flows(const tal_t *ctx UNNEEDED, struct route_query *rq UNNEEDED,
 			 struct amount_msat deliver UNNEEDED, struct flow ***flows UNNEEDED)
 { fprintf(stderr, "refine_flows called!\n"); abort(); }
-/* Generated stub for simple_feasibleflow */
-bool simple_feasibleflow(const tal_t *ctx UNNEEDED, const struct graph *graph UNNEEDED,
-			 const struct node source UNNEEDED,
-			 const struct node destination UNNEEDED, s64 *capacity UNNEEDED,
-			 s64 amount UNNEEDED)
-{ fprintf(stderr, "simple_feasibleflow called!\n"); abort(); }
 /* Generated stub for squash_flows */
 void squash_flows(const tal_t *ctx UNNEEDED, struct route_query *rq UNNEEDED,
 		  struct flow ***flows UNNEEDED)

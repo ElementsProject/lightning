@@ -114,6 +114,38 @@ int main(int argc, char *argv[])
 	CHECK(distance[5] == 26);
 	CHECK(distance[6] == 11);
 
+	/* Also test CSR graph with a traversable residual dual arc. */
+	struct graph *csr = graph_new_csr(ctx, 4, 4);
+	/* Forward arcs: 0 -> 1 (k=0), 2 -> 1 (k=1).
+	 * Dual of k=1 (arc 3) goes 1 -> 2 with residual capacity and valid reduced cost. */
+	csr->fwd_start[0] = 0;
+	csr->fwd_start[1] = 1;
+	csr->fwd_start[2] = 1;
+	csr->fwd_start[3] = 2;
+	csr->fwd_start[4] = 2;
+	csr->arc_tail[0] = node_obj(0);
+	csr->arc_tail[1] = node_obj(1);
+	csr->arc_tail[2] = node_obj(2);
+	csr->arc_tail[3] = node_obj(1);
+
+	s64 *csr_cap = tal_arrz(ctx, s64, 4);
+	s64 *csr_cost = tal_arrz(ctx, s64, 4);
+	s64 *csr_pot = tal_arrz(ctx, s64, 4);
+	s64 *csr_dist = tal_arr(ctx, s64, 4);
+	struct arc *csr_prev = tal_arr(ctx, struct arc, 4);
+	csr_cap[0] = 1;
+	csr_cost[0] = 5;
+	csr_cap[3] = 1; /* residual dual 1 -> 2 */
+	csr_cost[2] = 3;
+	csr_cost[3] = -3;
+	csr_pot[2] = 3; /* reduced cost of dual 1->2 is -3 - 0 + 3 = 0 */
+
+	CHECK(dijkstra_path(ctx, csr, node_obj(0), node_obj(2), true, csr_cap,
+			    1, csr_cost, csr_pot, csr_prev, csr_dist));
+	CHECK(csr_prev[2].idx == 3);
+	CHECK(csr_prev[1].idx == 0);
+	CHECK(csr_dist[2] == 5);
+
 	printf("Freeing memory\n");
 	ctx = tal_free(ctx);
 
