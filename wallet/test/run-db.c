@@ -500,7 +500,53 @@ static bool test_vars(struct lightningd *ld)
 	/* Check updating */
 	db_set_intvar(db, varname, 2);
 	CHECK(db_get_intvar(db, varname, 42) == 2);
+
+	db_set_intvar(db, varname, 10000000000LL);
+	CHECK(db_get_intvar(db, varname, 42) == 10000000000LL);
 	db_commit_transaction(db);
+
+	tal_free(db);
+	return true;
+}
+
+/* The optimistic lock must keep working once data_version passes 32 bits */
+static bool test_data_version_64bit(struct lightningd *ld)
+{
+	struct db *db = create_test_db();
+	const struct ext_key *bip32_base = NULL;
+	CHECK(db);
+
+	db_begin_transaction(db);
+	db_migrate(ld, db, bip32_base);
+	db_set_intvar(db, "data_version", INT32_MAX);
+	db->data_version = INT32_MAX;
+	/* Bumps it past INT32_MAX */
+	db_commit_transaction(db);
+	CHECK(db->data_version == (u64)INT32_MAX + 1);
+
+	/* The optimistic lock now has to match a value past INT32_MAX */
+	db_begin_transaction(db);
+	db_set_intvar(db, "testvar", 1);
+	db_commit_transaction(db);
+	CHECK(db->data_version == (u64)INT32_MAX + 2);
+
+	/* As on restart */
+	db_begin_transaction(db);
+	CHECK(db_data_version_get(db) == (u64)INT32_MAX + 2);
+	db_set_intvar(db, "testvar", 2);
+	db_commit_transaction(db);
+	CHECK(db->data_version == (u64)INT32_MAX + 3);
+
+	/* Downgrade wraps it as older versions did, upgrade undoes that */
+	db_begin_transaction(db);
+	CHECK(revert_wrap_data_version(tmpctx, db) == NULL);
+	CHECK((s64)db->data_version == (s64)INT32_MIN + 2);
+	CHECK(db_get_intvar(db, "data_version", 0) == (s64)INT32_MIN + 2);
+	migrate_unwrap_data_version(ld, db);
+	CHECK(db->data_version == (u64)INT32_MAX + 3);
+	CHECK(db_data_version_get(db) == (u64)INT32_MAX + 3);
+	db_commit_transaction(db);
+	CHECK(db->data_version == (u64)INT32_MAX + 4);
 
 	tal_free(db);
 	return true;
@@ -601,6 +647,7 @@ int main(int argc, char *argv[])
 	if (HAVE_SQLITE3) {
 		ok &= test_empty_db_migrate(ld);
 		ok &= test_vars(ld);
+		ok &= test_data_version_64bit(ld);
 		ok &= test_primitives();
 		ok &= test_manip_columns();
 	}
