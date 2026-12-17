@@ -3282,7 +3282,6 @@ def test_hook_in_use_refused_plugin(node_factory):
     assert l1.rpc.waitsendpay(inv['payment_hash'])['payment_preimage'] == preimage
 
 
-@pytest.mark.xfail(strict=True, reason="The hook stays in use once a plugin fails an HTLC")
 def test_hook_update_after_fail(node_factory):
     """A plugin which ends a hook early must not leave the hook in use"""
     plugins = os.path.join(os.path.dirname(__file__), 'plugins')
