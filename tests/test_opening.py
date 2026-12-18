@@ -1,6 +1,7 @@
 from fixtures import *  # noqa: F401,F403
 from fixtures import TEST_NETWORK
 from pyln.client import RpcError, Millisatoshi
+from pyln.proto.onion import TlvPayload
 from utils import (
     only_one, wait_for, sync_blockheight, first_channel_id, calc_lease_fee, check_coin_moves,
     scriptpubkey_addr, TIMEOUT
@@ -4309,3 +4310,46 @@ def test_openingd_dev_memleak_during_hook(node_factory, executor):
     finally:
         open(release_file, 'w').close()
     fut.result()
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.parametrize(
+    'dual_fund,upfront_feature',
+    [(False, False), (True, True), (True, False)],
+)
+def test_open_includes_empty_upfront_shutdown(node_factory, dual_fund, upfront_feature):
+    """BOLT #2: include empty upfront_shutdown_script TLV whenever open/accept TLVs are sent."""
+    if dual_fund and TEST_NETWORK != 'regtest':
+        pytest.skip('elementsd doesnt yet support PSBT features we need')
+    base = {'log-level': 'io'}
+    if dual_fund:
+        base['experimental-dual-fund'] = None
+    l2_opts = dict(base)
+    if not upfront_feature:
+        l2_opts['dev-force-features'] = '-5'
+
+    l1, l2 = node_factory.get_nodes(2, opts=[base, l2_opts])
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6)
+
+    if dual_fund:
+        open_hex, open_off = '0040', 346
+        accept_hex, accept_off = '0041', 305
+    else:
+        open_hex, open_off = '0020', 321
+        accept_hex, accept_off = '0021', 272
+
+    open_line = l1.daemon.wait_for_log(rf'\[OUT\] ({open_hex}[0-9a-f]+)')
+    open_msg = bytes.fromhex(re.search(rf'\[OUT\] ({open_hex}[0-9a-f]+)', open_line).group(1))
+    open_tlvs = TlvPayload.from_bytes(open_msg[open_off:], skip_length=True)
+    assert open_tlvs.get(1) is not None
+    assert open_tlvs.get(0) is not None
+    assert open_tlvs.get(0).value == b''
+
+    accept_line = l2.daemon.wait_for_log(rf'\[OUT\] ({accept_hex}[0-9a-f]+)')
+    accept_msg = bytes.fromhex(re.search(rf'\[OUT\] ({accept_hex}[0-9a-f]+)', accept_line).group(1))
+    accept_tlvs = TlvPayload.from_bytes(accept_msg[accept_off:], skip_length=True)
+    assert accept_tlvs.get(1) is not None
+    assert accept_tlvs.get(0) is not None
+    assert accept_tlvs.get(0).value == b''
