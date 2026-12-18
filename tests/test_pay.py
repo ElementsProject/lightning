@@ -8039,7 +8039,6 @@ def test_final_node_shutting_down_error(node_factory, executor):
     close_fut.result(TIMEOUT)
 
 
-@pytest.mark.xfail(strict=True)
 def test_htlc_accepted_bad_preimage_full_error(node_factory):
     """Plugin returning a mismatched preimage must produce full incorrect_or_unknown_payment_details."""
 

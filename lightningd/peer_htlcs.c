@@ -1062,7 +1062,6 @@ htlc_accepted_hook_try_resolve(struct htlc_accepted_hook_payload *request,
 {
 	struct sha256 payment_hash;
 	struct htlc_in *hin = request->hin;
-	u8 *unknown_details;
 	/* Verify that the provided secret hashes to what we need. */
 	sha256(&payment_hash, payment_preimage, sizeof(struct preimage));
 
@@ -1075,9 +1074,9 @@ htlc_accepted_hook_try_resolve(struct htlc_accepted_hook_payload *request,
 		    fmt_sha256(tmpctx, &payment_hash),
 		    fmt_sha256(tmpctx, &hin->payment_hash));
 
-		unknown_details = tal_arr(NULL, u8, 0);
-		towire_u16(&unknown_details, 0x400f);
-		local_fail_in_htlc(hin, take(unknown_details));
+		local_fail_in_htlc(hin,
+				   take(failmsg_incorrect_or_unknown(
+					NULL, request->ld, hin->msat)));
 	} else {
 		hin->we_filled = tal(hin, bool);
 		*hin->we_filled = true;
