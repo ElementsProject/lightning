@@ -1584,8 +1584,14 @@ static bool peer_accepted_htlc(const tal_t *ctx,
 	 *
 	 *   - SHOULD fail to route any HTLC added after it has sent `shutdown`.
 	 */
+	/* BOLT #4:
+	 *
+	 * A _forwarding node_ MAY, but a _final node_ MUST NOT:
+	 *...
+	 *   - return a `permanent_channel_failure` error.
+	 */
 	if (!replay && !channel_state_can_add_htlc(channel->state)) {
-		*failmsg = towire_permanent_channel_failure(ctx);
+		*failmsg = towire_temporary_node_failure(ctx);
 		log_debug(channel->log,
 			  "Rejecting their htlc %"PRIu64
 			  " since we're shutting down",

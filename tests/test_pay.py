@@ -8003,7 +8003,6 @@ def test_htlc_set_sums_amt_to_forward(node_factory):
     assert paid_inv["amount_received_msat"] == total_msat + part_msat
 
 
-@pytest.mark.xfail(strict=True)
 def test_final_node_shutting_down_error(node_factory, executor):
     """Final node receiving an HTLC while shutting down must not return permanent_channel_failure."""
     l1, l2 = node_factory.line_graph(
