@@ -1361,29 +1361,19 @@ static void handle_tx_sigs(struct state *state, const u8 *msg)
 		open_err_fatal(state, "Bad tx_signatures %s",
 			       tal_hex(msg, msg));
 
-	/* Maybe they didn't get our channel_ready message ? */
-	if (state->channel_ready[LOCAL]) {
-		if (!state->tx_state->remote_funding_sigs_rcvd) {
-			state->tx_state->remote_funding_sigs_rcvd = true;
-			status_info("Got WIRE_TX_SIGNATURES after channel_ready "
-				    "for channel %s, ignoring: %s",
-				    fmt_channel_id(tmpctx,
-						   &state->channel_id),
-				    tal_hex(tmpctx, msg));
-		} else {
-			status_broken("Got WIRE_TX_SIGNATURES after channel_ready "
-				      "for channel %s, ignoring: %s",
-				      fmt_channel_id(tmpctx,
-						     &state->channel_id),
-				      tal_hex(tmpctx, msg));
-		}
+	/* BOLT #2:
+	 * The receiving node:
+	 *   - if has already sent or received a `channel_ready` message for this
+	 *     channel:
+	 *     - MUST ignore this message
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE]) {
+		status_info("Got WIRE_TX_SIGNATURES after channel_ready "
+			    "for channel %s, ignoring: %s",
+			    fmt_channel_id(tmpctx, &state->channel_id),
+			    tal_hex(tmpctx, msg));
 		return;
 	}
-
-	if (state->channel_ready[REMOTE])
-		open_err_warn(state,
-			      "tx_signatures sent after channel_ready %s",
-			      tal_hex(msg, msg));
 
 	if (!tx_state->psbt)
 		open_err_warn(state,
@@ -3698,6 +3688,16 @@ static void rbf_local_start(struct state *state, u8 *msg)
 
 	peer_billboard(false, "channel rbf: init received from master");
 
+	/* BOLT #2:
+	 * The sender of `tx_init_rbf`:
+	 *...
+	 *   - MUST NOT have sent or received a `channel_ready` message.
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE])
+		negotiation_aborted(state,
+				    "Cannot initiate RBF after channel_ready",
+				    true);
+
 	if (!check_funding_feerate(tx_state->feerate_per_kw_funding,
 				   state->tx_state->feerate_per_kw_funding)) {
 		open_abort(state, "Proposed funding feerate (%u) invalid",
@@ -3879,6 +3879,17 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 	/* Is this the correct channel? */
 	check_channel_id(state, &cid, &state->channel_id);
 	peer_billboard(false, "channel rbf: init received from peer");
+
+	/* BOLT #2:
+	 * The recipient:
+	 *   - MUST fail the negotiation if they have already sent or received
+	 *     `channel_ready`
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE]) {
+		open_abort(state, "%s",
+			   "RBF rejected: channel_ready already exchanged");
+		goto free_rbf_ctx;
+	}
 
 	/* Have you sent us everything we need yet ? */
 	if (!state->tx_state->remote_funding_sigs_rcvd)

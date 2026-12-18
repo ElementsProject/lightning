@@ -4358,7 +4358,6 @@ def test_open_includes_empty_upfront_shutdown(node_factory, dual_fund, upfront_f
     TEST_NETWORK != 'regtest',
     'elementsd doesnt yet support PSBT features we need',
 )
-@pytest.mark.xfail(strict=True)
 def test_v2_post_channel_ready_rbf_and_sigs(node_factory):
     """BOLT #2: ignore tx_signatures and reject tx_init_rbf after channel_ready."""
     l2priv = '03' * 32

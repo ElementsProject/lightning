@@ -2957,6 +2957,10 @@ json_openchannel_bump(struct command *cmd,
 				    " confirmed, cannot RBF",
 				    fmt_bitcoin_txid(tmpctx,
 						     &channel->funding.txid));
+	if (channel->remote_channel_ready)
+		return command_fail(cmd, FUNDING_STATE_INVALID,
+				    "Peer already sent channel_ready,"
+				    " cannot RBF");
 	if (channel->opener != LOCAL)
 		return command_fail(cmd, FUNDING_STATE_INVALID,
 				    "Only the channel opener can initiate an"
