@@ -1467,6 +1467,34 @@ def test_node_reannounce(node_factory, bitcoind, chainparams):
     assert set(msgs) != set(msgs2)
 
 
+def test_setleaserates_u16_bounds(node_factory):
+    l1 = node_factory.get_node()
+
+    # Values exceeding u16 max must be rejected instead of silently truncated
+    for bad_field in ('lease_fee_basis', 'funding_weight',
+                      'channel_fee_max_proportional_thousandths'):
+        bad_params = {'lease_fee_base_msat': '1000sat',
+                      'lease_fee_basis': 20,
+                      'funding_weight': 150,
+                      'channel_fee_max_base_msat': '2000msat',
+                      'channel_fee_max_proportional_thousandths': 22}
+        bad_params[bad_field] = 65536
+        with pytest.raises(RpcError,
+                           match="should be an unsigned 16 bit integer"):
+            l1.rpc.call('setleaserates', bad_params)
+
+    # Maximum u16 values (65535) must succeed for all three fields
+    ad = l1.rpc.call('setleaserates',
+                     {'lease_fee_base_msat': '1000sat',
+                      'lease_fee_basis': 65535,
+                      'funding_weight': 65535,
+                      'channel_fee_max_base_msat': '2000msat',
+                      'channel_fee_max_proportional_thousandths': 65535})
+    assert ad['lease_fee_basis'] == 65535
+    assert ad['funding_weight'] == 65535
+    assert ad['channel_fee_max_proportional_thousandths'] == 65535
+
+
 def test_gossipwith(node_factory):
     l1, l2 = node_factory.line_graph(2, wait_for_announce=True)
 
