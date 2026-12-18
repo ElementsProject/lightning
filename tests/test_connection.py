@@ -6379,7 +6379,6 @@ def test_reestablish_retransmit_ann_sigs(node_factory, bitcoind, drop_msgs, wait
         lc.connection.close()
 
 
-@pytest.mark.xfail(strict=True)
 def test_reestablish_legacy_ignores_per_commitment_point(node_factory, bitcoind):
     """BOLT #2: ignore my_current_per_commitment_point even without static_remotekey."""
     l2priv = '04' * 32

@@ -5903,10 +5903,7 @@ static void check_future_dataloss_fields(struct peer *peer,
  */
 static void check_current_dataloss_fields(struct peer *peer,
 			u64 next_revocation_number,
-			u64 next_commitment_number,
-			const struct secret *last_local_per_commit_secret,
-			/* NULL if option_static_remotekey */
-			const struct pubkey *remote_current_per_commitment_point)
+			const struct secret *last_local_per_commit_secret)
 {
 	struct secret old_commit_secret;
 
@@ -5914,11 +5911,6 @@ static void check_current_dataloss_fields(struct peer *peer,
 	 * number. */
 	assert(next_revocation_number == peer->next_index[LOCAL] - 2
 	       || next_revocation_number == peer->next_index[LOCAL] - 1);
-
-	/* By the time we're called, we've ensured we're within 1 of
-	 * their commitment chain */
-	assert(next_commitment_number == peer->next_index[REMOTE] ||
-	       next_commitment_number == peer->next_index[REMOTE] - 1);
 
 	if (!last_local_per_commit_secret)
 		return;
@@ -5947,54 +5939,10 @@ static void check_current_dataloss_fields(struct peer *peer,
 				fmt_secret(tmpctx, last_local_per_commit_secret),
 				fmt_secret(tmpctx, &old_commit_secret));
 
-	if (!remote_current_per_commitment_point) {
-		status_debug("option_static_remotekey: fields are correct");
-		return;
-	}
-
-	status_debug("Reestablish, comparing commitments. Remote's next local commitment number"
-			" is %"PRIu64". Our next remote is %"PRIu64" with %"PRIu64
-			" revocations received",
-			next_commitment_number,
-			peer->next_index[REMOTE],
-			peer->revocations_received);
-
-	/* Either they haven't received our commitment yet, or we're up to date */
-	if (next_commitment_number == peer->revocations_received + 1) {
-		if (!pubkey_eq(remote_current_per_commitment_point,
-				&peer->old_remote_per_commit)) {
-			peer_failed_warn(peer->pps,
-					 &peer->channel_id,
-					 "bad reestablish: remote's "
-					 "my_current_per_commitment_point %"PRIu64
-					 "is %s; expected %s (new is %s).",
-					 next_commitment_number - 1,
-					 fmt_pubkey(tmpctx,
-						    remote_current_per_commitment_point),
-					 fmt_pubkey(tmpctx,
-						    &peer->old_remote_per_commit),
-					 fmt_pubkey(tmpctx,
-						    &peer->remote_per_commit));
-		}
-	} else {
-		/* We've sent a commit sig but haven't gotten a revoke+ack back */
-		if (!pubkey_eq(remote_current_per_commitment_point,
-				&peer->remote_per_commit)) {
-			peer_failed_warn(peer->pps,
-					 &peer->channel_id,
-					 "bad reestablish: remote's "
-					 "my_current_per_commitment_point %"PRIu64
-					 "is %s; expected %s (old is %s).",
-					 next_commitment_number - 1,
-					 fmt_pubkey(tmpctx,
-						    remote_current_per_commitment_point),
-					 fmt_pubkey(tmpctx,
-						    &peer->remote_per_commit),
-					 fmt_pubkey(tmpctx,
-						    &peer->old_remote_per_commit));
-		}
-	}
-
+	/* BOLT #2:
+	 *  - MUST ignore `my_current_per_commitment_point`, but MAY require it
+	 *    to be a valid point.
+	 */
 	status_debug("option_data_loss_protect: fields are correct");
 }
 
@@ -6566,12 +6514,7 @@ static void peer_reconnect(struct peer *peer,
 	if (check_extra_fields)
 		check_current_dataloss_fields(peer,
 					      next_revocation_number,
-					      next_commitment_number,
-					      &last_local_per_commitment_secret,
-					      channel_has(peer->channel,
-							  OPT_STATIC_REMOTEKEY)
-					      ? NULL
-					      : &remote_current_per_commitment_point);
+					      &last_local_per_commitment_secret);
 
 	/* BOLT #2:
  	 * - if it has previously sent a `commitment_signed` that needs to be
