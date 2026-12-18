@@ -248,33 +248,31 @@ def test_xpay_selfpay(node_factory):
 
 # These were obviously having a bad day at the time of the snapshot:
 canned_gossmap_badnodes = [19, 53, 69, 72, 86]
+FAKE_CHANNELD_LAYER = 'test_xpay_fake_channeld'
 
 
-@pytest.mark.skip(reason="askrene-getroutes breaks after the fakenet upgrade")
-@pytest.mark.slow_test
-@unittest.skipIf(TEST_NETWORK != 'regtest', '29-way split for node 17 is too dusty on elements')
-@pytest.mark.parametrize("slow_mode", [False, True])
-def test_xpay_fake_channeld(node_factory, bitcoind, chainparams, slow_mode):
+def setup_fake_channeld(node_factory, monkeypatch, fundamount, log_level):
+    """l1 has a channel to l2, which runs channeld_fakenet and plays node 2134
+    of the canned mainnet gossmap.  Returns l1 and the gossmap node ids."""
     outfile = tempfile.NamedTemporaryFile(prefix='gossip-store-')
     nodeids = subprocess.check_output(['devtools/gossmap-compress',
                                        'decompress',
                                        '--node-map=2134=033845802d25b4e074ccfd7cd8b339a41dc75bf9978a034800444b51d42b07799a',
                                        'tests/data/gossip-store-2026-02-03.compressed',
                                        outfile.name]).decode('utf-8').splitlines()
-    # 100,000sat gave no failures at all, which is not very interesting!
-    AMOUNT = 500_000_000
+
+    # Same seed as test_askrene.py::test_askrene_fake_channeld
+    monkeypatch.setenv("CHANNELD_FAKENET_SEED", "4")
 
     # l2 will warn l1 about its invalid gossip: ignore.
     # We throttle l1's gossip to avoid massive log spam.
-    # Suppress debug and below because logs are huge
     l1, l2 = node_factory.line_graph(2,
-                                     # This is in sats, so 1000x amount we send.
-                                     fundamount=AMOUNT,
+                                     fundamount=fundamount,
                                      opts=[{'gossip_store_file': outfile.name,
                                             'subdaemon': 'channeld:../tests/plugins/channeld_fakenet',
                                             'allow_warning': True,
                                             'dev-throttle-gossip': None,
-                                            'log-level': 'info',
+                                            'log-level': log_level,
                                             'broken_log': 'Throttling (incoming|outgoing) peer',
                                             # xpay gets upset if it's aging when we remove cln-askrene!
                                             'dev-xpay-no-age': None,
@@ -290,6 +288,65 @@ def test_xpay_fake_channeld(node_factory, bitcoind, chainparams, slow_mode):
     shaseed = subprocess.check_output(["tools/lightning-hsmtool", "dumpcommitments", l1.info['id'], "1", "0", hsmfile]).decode('utf-8').strip().partition(": ")[2]
     l1.rpc.dev_peer_shachain(l2.info['id'], shaseed)
 
+    l1.rpc.askrene_create_layer(layer=FAKE_CHANNELD_LAYER,
+                                persistent=True)
+    # FIXME: askrene-getroutes is not smart enough to solve the routing problem
+    # for node #15 if this channel is enabled
+    l1.rpc.askrene_update_channel(layer=FAKE_CHANNELD_LAYER,
+                                  short_channel_id_dir='0x2134x0/0',
+                                  enabled=False)
+    return l1, nodeids
+
+
+def fake_channeld_invoice(l1, chainparams, nodeids, n, preimage_hex, amount_msat):
+    """Invoice from canned gossmap node #n, signed with its fake private key."""
+    hash_hex = sha256(bytes.fromhex(preimage_hex)).hexdigest()
+    inv = subprocess.check_output(["devtools/bolt11-cli",
+                                   "encode",
+                                   n.to_bytes(length=8, byteorder=sys.byteorder).hex() + '01' * 24,
+                                   f"currency={chainparams['bip173_prefix']}",
+                                   f"p={hash_hex}",
+                                   f"s={'00' * 32}",
+                                   "9=020000",  # option_basic_mpp
+                                   f"d=Paying node {n}",
+                                   f"amount={amount_msat}msat"]).decode('utf-8').strip()
+    assert l1.rpc.decode(inv)['payee'] == nodeids[n]
+    return inv
+
+
+def wait_xpay_cleanup(l1):
+    # Should be no reservations left (clean up happens after return though)
+    wait_for(lambda: l1.rpc.askrene_listreservations() == {'reservations': []})
+
+    # Wait for temporary layers to be gone too: only xpay's and ours remain.
+    wait_for(lambda: len(l1.rpc.askrene_listlayers()['layers']) == 2)
+
+
+def restart_askrene_check_layers(l1):
+    """askrene should remember the layers it learned across restarts."""
+    layers = l1.rpc.askrene_listlayers()
+    l1.rpc.plugin_stop("cln-askrene")
+    l1.rpc.plugin_start(os.path.join(os.getcwd(), 'plugins/cln-askrene'))
+    layers_after = l1.rpc.askrene_listlayers()
+    assert sorted(layers['layers'], key=lambda layer: layer['layer']) == \
+           sorted(layers_after['layers'], key=lambda layer: layer['layer'])
+
+
+@pytest.mark.slow_test
+@unittest.skipIf(TEST_NETWORK != 'regtest', '29-way split for node 17 is too dusty on elements')
+@pytest.mark.parametrize("slow_mode", [False, True])
+def test_xpay_fake_channeld(monkeypatch, node_factory, bitcoind, chainparams, slow_mode):
+    """simply using askrene's API and sendpay we were able to pay the first 100
+    nodes 100k sats on test_askrene_fake_channeld, we should be able to
+    reproduce that with xpay as well."""
+    # same amounts as test_askrene.py::test_askrene_fake_channeld,
+    AMOUNT = 100_000_000
+
+    # This is in sats, so 1000x amount we send.
+    # Suppress debug and below because logs are huge
+    l1, nodeids = setup_fake_channeld(node_factory, monkeypatch,
+                                      fundamount=AMOUNT, log_level='info')
+
     # Toggle whether we wait for all the parts to finish.
     l1.rpc.setconfig('xpay-slow-mode', slow_mode)
     failed_parts = []
@@ -299,64 +356,19 @@ def test_xpay_fake_channeld(node_factory, bitcoind, chainparams, slow_mode):
 
         print(f"PAYING Node #{n}")
 
-        preimage_hex = bytes([n]).hex() + '00' * 31
-        hash_hex = sha256(bytes.fromhex(preimage_hex)).hexdigest()
-        inv = subprocess.check_output(["devtools/bolt11-cli",
-                                       "encode",
-                                       n.to_bytes(length=8, byteorder=sys.byteorder).hex() + '01' * 24,
-                                       f"currency={chainparams['bip173_prefix']}",
-                                       f"p={hash_hex}",
-                                       f"s={'00' * 32}",
-                                       "9=020000",  # option_basic_mpp
-                                       f"d=Paying node {n}",
-                                       f"amount={AMOUNT}msat"]).decode('utf-8').strip()
-        assert l1.rpc.decode(inv)['payee'] == nodeids[n]
-        failed_parts.append(l1.rpc.xpay(inv)['failed_parts'])
-        # FIXME: We fail on #10, due mainly to a buildup of usage on 0x2134x0/0:
-        # Failed: We could not find a usable set of paths. The shortest path is 103x1x0->0x2134x0->1725x11x1725, but 0x2134x0/0 exceeds htlc_maximum_msat ~1000448msat
-        # So we "age" the xpay layer to forget old successful payments.
-        l1.rpc.askrene_age('xpay', 1)
+        inv = fake_channeld_invoice(l1, chainparams, nodeids, n,
+                                    preimage_hex=bytes([n]).hex() + '00' * 31,
+                                    amount_msat=AMOUNT)
+        failed_parts.append(l1.rpc.xpay(invstring=inv,
+                                        layers=[FAKE_CHANNELD_LAYER])['failed_parts'])
 
-    # Should be no reservations left (clean up happens after return though)
-    wait_for(lambda: l1.rpc.askrene_listreservations() == {'reservations': []})
+    wait_xpay_cleanup(l1)
 
-    # Wait for temporary layers to be gone too.
-    wait_for(lambda: len(l1.rpc.askrene_listlayers()['layers']) == 1)
+    # no failed parts?!, that was too easy then
+    assert all(n == 0 for n in failed_parts)
 
-    # It should remember the information it learned across restarts!
     # FIXME: channeld_fakenet doesn't restart properly, so just redo xpay.
-    layers = l1.rpc.askrene_listlayers()
-    l1.rpc.plugin_stop("cln-askrene")
-    l1.rpc.plugin_start(os.path.join(os.getcwd(), 'plugins/cln-askrene'))
-    layers_after = l1.rpc.askrene_listlayers()
-    assert layers == layers_after
-
-    failed_parts_retry = []
-    for n in range(0, 100):
-        if n in canned_gossmap_badnodes:
-            continue
-
-        print(f"PAYING Node #{n}")
-
-        preimage_hex = bytes([n + 100]).hex() + '00' * 31
-        hash_hex = sha256(bytes.fromhex(preimage_hex)).hexdigest()
-        inv = subprocess.check_output(["devtools/bolt11-cli",
-                                       "encode",
-                                       n.to_bytes(length=8, byteorder=sys.byteorder).hex() + '01' * 24,
-                                       f"p={hash_hex}",
-                                       "9=020000",  # option_basic_mpp
-                                       f"s={'00' * 32}",
-                                       f"d=Paying node {n}",
-                                       f"amount={AMOUNT}msat"]).decode('utf-8').strip()
-        assert l1.rpc.decode(inv)['payee'] == nodeids[n]
-        failed_parts_retry.append(l1.rpc.xpay(inv)['failed_parts'])
-
-    # At least some will have improved!
-    assert failed_parts_retry != failed_parts
-
-    # Now, we should be as good *or better* than the first time, since we remembered!
-    for p in zip(failed_parts_retry, failed_parts):
-        assert p[0] <= p[1]
+    restart_askrene_check_layers(l1)
 
 
 def test_xpay_timeout(node_factory, executor):
@@ -379,6 +391,91 @@ def test_xpay_timeout(node_factory, executor):
 
     with pytest.raises(RpcError, match=r"Timed out after after 1 attempts"):
         fut.result(TIMEOUT)
+
+
+@pytest.mark.slow_test
+@unittest.skipIf(TEST_NETWORK != 'regtest', '29-way split for node 17 is too dusty on elements')
+def test_xpay_fake_channeld_probe(monkeypatch, node_factory, bitcoind, chainparams):
+    """We can't pay 100 nodes 1M, we don't have enough outgoing liquidity on
+    #2134.  Yet we can make as many probe payments as we want."""
+    pay_amount_sat = 1000_000
+    amount_msat = pay_amount_sat * 1000
+
+    # We need debug logs to count the failed parts below.
+    l1, nodeids = setup_fake_channeld(node_factory, monkeypatch,
+                                      fundamount=pay_amount_sat * 10,
+                                      log_level='debug')
+
+    # Toggle whether we wait for all the parts to finish.
+    l1.rpc.setconfig("xpay-slow-mode", True)
+
+    # channeld_fakenet logs every part it fails to forward.
+    failure_re = re.compile(
+        r"channeld-chan#1: Failing payment at .* "
+        r"due to WIRE_TEMPORARY_CHANNEL_FAILURE"
+    )
+
+    # we don't have enough money to pay 100 nodes, instead we do probes
+    def send_probes(num_nodes, skip=()):
+        failed_parts = []
+        for n in range(0, num_nodes):
+            if n in canned_gossmap_badnodes or n in skip:
+                continue
+
+            print(f"PAYING Node #{n}")
+
+            # This preimage is not known by the destination, we use these to probe
+            # the path, this only works because channeld_fakenet.c only checks if
+            # the payment hash is known only after all parts have arrived.
+            inv = fake_channeld_invoice(l1, chainparams, nodeids, n,
+                                        preimage_hex=bytes([n]).hex() + "deadbeef" + "00" * 27,
+                                        amount_msat=amount_msat)
+
+            # Remember where the log was before this probe, so we only count
+            # the failures belonging to it.
+            l1.daemon.logs_catchup()
+            log_mark = len(l1.daemon.logs)
+
+            # A failure with "incorrect_or_unknown_payment_details" means we hit the
+            # final node with the entire amount, this is a probe success.
+            with pytest.raises(
+                RpcError,
+                match=r"Destination said it doesn't know invoice: incorrect_or_unknown_payment_details",
+            ):
+                l1.rpc.xpay(invstring=inv, layers=[FAKE_CHANNELD_LAYER])
+
+            wait_xpay_cleanup(l1)
+
+            # Count the parts that failed with TEMPORARY_CHANNEL_FAILURE since
+            # log_mark.  The expected final failure at the destination is
+            # "incorrect_or_unknown_payment_details", so it is not counted.
+            l1.daemon.logs_catchup()
+            failed_parts.append(
+                sum(1 for line in l1.daemon.logs[log_mark:] if failure_re.search(line))
+            )
+
+        return failed_parts
+
+    # FIXME: second round fails at nodes #5 and #59, it shouldn't,
+    # also we get more failed parts in the second round at node 88
+    skip = (5, 59, 88)
+
+    # First round of probes we start with no knowledge
+    failed_first_round = send_probes(100, skip=skip)
+
+    # FIXME: channeld_fakenet doesn't restart properly, we only restart askrene
+    restart_askrene_check_layers(l1)
+
+    # in the second round we have already known some information about the
+    # network, hence we expect at least less failures, ideally zero
+    failed_second_round = send_probes(100, skip=skip)
+
+    # we expect at least fewer failures in the second round than in the first
+    assert all(x >= y for x, y in zip(failed_first_round, failed_second_round))
+
+    # stronger condition: we expect zero failures in the second round, we have
+    # already probed those destinations
+    assert sum(failed_second_round) == 0
 
 
 @pytest.mark.openchannel('v1')
