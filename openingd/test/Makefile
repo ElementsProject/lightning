@@ -8,6 +8,7 @@ ALL_C_SOURCES += $(OPENINGD_TEST_SRC)
 ALL_TEST_PROGRAMS += $(OPENINGD_TEST_PROGRAMS)
 
 $(OPENINGD_TEST_PROGRAMS): libcommon.a
+openingd/test/run-fundee-temp-channel-id: openingd/openingd_wiregen.o openingd/common.o $(HSMD_CLIENT_OBJS)
 
 $(OPENINGD_TEST_OBJS): $(OPENINGD_HEADERS) $(OPENINGD_SRC) openingd/test/Makefile
 
