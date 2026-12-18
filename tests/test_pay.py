@@ -8003,6 +8003,43 @@ def test_htlc_set_sums_amt_to_forward(node_factory):
     assert paid_inv["amount_received_msat"] == total_msat + part_msat
 
 
+@pytest.mark.xfail(strict=True)
+def test_final_node_shutting_down_error(node_factory, executor):
+    """Final node receiving an HTLC while shutting down must not return permanent_channel_failure."""
+    l1, l2 = node_factory.line_graph(
+        2,
+        wait_for_announce=True,
+        opts=[
+            {"may_reconnect": True},
+            {"may_reconnect": True, "disconnect": ["$WIRE_SHUTDOWN"]},
+        ],
+    )
+
+    # Put l2 into CHANNELD_SHUTTING_DOWN while dropping its WIRE_SHUTDOWN so l1
+    # still sends a crossing update_add_htlc to l2 as the final node.
+    inv = l2.rpc.invoice(10000, "shuthtlc", "shuthtlc")
+    route = l1.single_route(l2.info["id"], 10000)
+    close_fut = executor.submit(l2.rpc.close, l1.info["id"])
+    l2.daemon.wait_for_log(r"dev_disconnect: \$WIRE_SHUTDOWN")
+    wait_for(
+        lambda: (
+            only_one(l2.rpc.listpeerchannels(l1.info["id"])["channels"])["state"]
+            == "CHANNELD_SHUTTING_DOWN"
+        )
+    )
+
+    l1.rpc.sendpay(route, inv["payment_hash"], payment_secret=inv["payment_secret"])
+    with pytest.raises(RpcError, match=r"WIRE_TEMPORARY_NODE_FAILURE") as err:
+        l1.rpc.waitsendpay(inv["payment_hash"])
+
+    assert err.value.error["data"]["failcode"] == 0x2002
+
+    # Reconnect so l2 resends WIRE_SHUTDOWN and completes mutual close cleanly.
+    l1.rpc.disconnect(l2.info["id"], force=True)
+    l1.rpc.connect(l2.info["id"], "localhost", l2.port)
+    close_fut.result(TIMEOUT)
+
+
 def test_offer_currency_no_amount(node_factory):
     l1 = node_factory.get_node()
     with pytest.raises(RpcError, match="currency with no amount"):
