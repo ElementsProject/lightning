@@ -831,7 +831,7 @@ static u8 *funder_channel_complete(struct state *state)
 static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 {
 	struct peer_feerate_error feerate_error;
-	struct channel_id id_in;
+	struct channel_id id_in, cid;
 	struct basepoints theirs;
 	struct pubkey their_funding_pubkey;
 	struct bitcoin_signature theirsig, sig;
@@ -1163,9 +1163,18 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 		status_failed(STATUS_FAIL_HSM_IO, "Bad setup_channel_reply %s",
 			      tal_hex(tmpctx, msg));
 
+	/* BOLT #2:
+	 *
+	 * This message introduces the `channel_id` to identify the
+	 * channel. It's derived from the funding transaction by combining the
+	 * `funding_txid` and the `funding_output_index`, using big-endian
+	 * exclusive-OR (i.e. `funding_output_index` alters the last 2 bytes).
+	 */
+	derive_channel_id(&cid, &state->funding);
+
 	/* Now we can create the channel structure. */
 	state->channel = new_initial_channel(state,
-					     &state->channel_id,
+					     &cid,
 					     &state->funding,
 					     0,
 					     state->minimum_depth,
@@ -1231,15 +1240,6 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 					       &their_funding_pubkey));
 	}
 
-	/* BOLT #2:
-	 *
-	 * This message introduces the `channel_id` to identify the
-	 * channel. It's derived from the funding transaction by combining the
-	 * `funding_txid` and the `funding_output_index`, using big-endian
-	 * exclusive-OR (i.e. `funding_output_index` alters the last 2 bytes).
-	 */
-	derive_channel_id(&state->channel_id, &state->funding);
-
 	/*~ We generate the `funding_signed` message here, since we have all
 	 * the data and it's only applicable in the fundee case.
 	 *
@@ -1282,6 +1282,8 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 	if (!fromwire_hsmd_sign_tx_reply(msg, &sig))
 		status_failed(STATUS_FAIL_HSM_IO,
 			      "Bad sign_tx_reply %s", tal_hex(tmpctx, msg));
+
+	state->channel_id = cid;
 
 	/* We don't send this ourselves: channeld does, because master needs
 	 * to save state to disk before doing so. */
