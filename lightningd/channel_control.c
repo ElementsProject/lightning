@@ -2052,7 +2052,8 @@ bool peer_start_channeld(struct channel *channel,
 				       pbases,
 				       cast_const2(const struct inflight **,
 						   inflights),
-				       *channel->alias[LOCAL]);
+				       *channel->alias[LOCAL],
+				       channel_gossip_wants_announce_sigs(channel));
 
 	/* We don't expect a response: we are triggered by funding_depth_cb. */
 	subd_send_msg(channel->owner, take(initmsg));

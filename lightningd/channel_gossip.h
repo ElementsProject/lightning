@@ -46,6 +46,9 @@ void channel_gossip_init_done(struct lightningd *ld);
 void channel_gossip_channel_reestablished(struct channel *channel,
 					  bool announcement_sigs_requested);
 
+/* Does this announced channel still need peer's announcement_signatures? */
+bool channel_gossip_wants_announce_sigs(const struct channel *channel);
+
 /* Peer has disconnected */
 void channel_gossip_channel_disconnect(struct channel *channel);
 

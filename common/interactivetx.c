@@ -581,6 +581,21 @@ char *process_interactivetx_updates(const tal_t *ctx,
 						       " Should be %s",
 						       fmt_bitcoin_txid(ctx, tlvs->shared_input_txid),
 						       fmt_bitcoin_txid(ctx, &ictx->shared_outpoint->txid));
+				/* BOLT #2:
+				 * The receiving node:
+				 *...
+				 *   - MUST fail the negotiation if:
+				 *...
+				 *     - if `prevtx_len` is `0`:
+				 *...
+				 *       - `shared_input_txid` and `prevtx_vout` don't match the previous funding output
+				 */
+				if (outpoint.n != ictx->shared_outpoint->n)
+					return tal_fmt(ctx, "prevtx_vout value"
+						       " %u unrecognized."
+						       " Should be %u",
+						       outpoint.n,
+						       ictx->shared_outpoint->n);
 				if (!ictx->funding_tx)
 					return tal_fmt(ctx, "Internal error"
 						       " did not set"
@@ -896,8 +911,11 @@ char *process_interactivetx_updates(const tal_t *ctx,
 				       tal_hex(ctx, msg));
 		}
 
-		if (!(we_complete && they_complete))
-			send_next(ctx, ictx, &we_complete);
+		if (!(we_complete && they_complete)) {
+			error = send_next(ctx, ictx, &we_complete);
+			if (error)
+				return error;
+		}
 	}
 
 	/* Sort psbt! */

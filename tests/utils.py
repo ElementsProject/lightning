@@ -4,6 +4,7 @@ import bitstring
 from pyln.client import Millisatoshi
 from pyln.testing.utils import EXPERIMENTAL_DUAL_FUND
 from pyln.proto.onion import TlvPayload
+from pyln.proto import wire
 import struct
 import subprocess
 import tempfile
@@ -684,3 +685,27 @@ def check_feerate(nodes, actual_feerate, expected_feerate):
             return
     # Use assert as it shows the actual values on failure
     assert actual_feerate < expected_feerate + 2
+
+
+def raw_wire_connect(privkey, node):
+    """Connect a raw BOLT #8 peer to `node` and echo its `init` message."""
+    if isinstance(privkey, str):
+        privkey = bytes.fromhex(privkey)
+    lc = wire.connect(
+        wire.PrivateKey(privkey),
+        wire.PublicKey(bytes.fromhex(node.info['id'])),
+        '127.0.0.1',
+        node.port,
+    )
+    init = lc.read_message()
+    assert int.from_bytes(init[:2], 'big') == 16
+    lc.send_message(init)
+    return lc
+
+
+def read_wire_msg_type(lc, msgtype):
+    """Read messages from `lc` until one has wire type `msgtype`."""
+    while True:
+        msg = lc.read_message()
+        if int.from_bytes(msg[:2], 'big') == msgtype:
+            return msg
