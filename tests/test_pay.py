@@ -7949,6 +7949,61 @@ def test_invoice_amount_override(node_factory):
     assert l1.rpc.waitsendpay(inv["payment_hash"])["status"] == "complete"
 
 
+@pytest.mark.xfail(strict=True)
+def test_htlc_set_sums_amt_to_forward(node_factory):
+    """HTLC set aggregation must sum amt_to_forward, not incoming HTLC amount_msat."""
+    l1, l2 = node_factory.line_graph(2, wait_for_announce=True)
+
+    total_msat = 20000
+    part_msat = 10000
+    inv = l2.rpc.invoice(total_msat, "amtfwd", "amtfwd")
+    secret = bytes.fromhex(inv["payment_secret"])
+    cltv = l1.rpc.getinfo()["blockheight"] + 18
+
+    def send_part(partid, htlc_msat, fwd_msat):
+        tlv = TlvPayload()
+        tlv.add_field(2, tu64_encode(fwd_msat))
+        tlv.add_field(4, tu64_encode(cltv))
+        tlv.add_field(8, secret + tu64_encode(total_msat))
+        onion = l1.rpc.createonion(
+            hops=[{"pubkey": l2.info["id"], "payload": tlv.to_bytes().hex()}],
+            assocdata=inv["payment_hash"],
+        )
+        l1.rpc.call(
+            "sendonion",
+            {
+                "onion": onion["onion"],
+                "first_hop": {
+                    "id": l2.info["id"],
+                    "amount_msat": htlc_msat,
+                    "delay": 18,
+                },
+                "payment_hash": inv["payment_hash"],
+                "shared_secrets": onion["shared_secrets"],
+                "partid": partid,
+                "groupid": 1,
+                "amount_msat": htlc_msat,
+            },
+        )
+
+    # Part 1 carries incoming amount_msat == total_msat (20000), but its onion
+    # amt_to_forward is only half (10000). Per BOLT #4, l2 must NOT fulfill yet.
+    send_part(1, total_msat, part_msat)
+    l2.daemon.wait_for_log(r"HTLC set contains 1 HTLCs, for a total of")
+    assert l2.daemon.is_in_log(
+        r"HTLC set contains 1 HTLCs, for a total of 10000msat out of 20000msat"
+    )
+    assert only_one(l2.rpc.listinvoices("amtfwd")["invoices"])["status"] == "unpaid"
+
+    # Part 2 brings total amt_to_forward to 20000msat; now both parts fulfill.
+    send_part(2, part_msat, part_msat)
+    assert l1.rpc.waitsendpay(inv["payment_hash"], partid=1)["status"] == "complete"
+    assert l1.rpc.waitsendpay(inv["payment_hash"], partid=2)["status"] == "complete"
+    paid_inv = only_one(l2.rpc.listinvoices("amtfwd")["invoices"])
+    assert paid_inv["status"] == "paid"
+    assert paid_inv["amount_received_msat"] == total_msat + part_msat
+
+
 def test_offer_currency_no_amount(node_factory):
     l1 = node_factory.get_node()
     with pytest.raises(RpcError, match="currency with no amount"):
