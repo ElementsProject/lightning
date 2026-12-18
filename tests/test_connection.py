@@ -14,6 +14,7 @@ from utils import (
     check_coin_moves, first_channel_id, account_balance, basic_fee,
     scriptpubkey_addr, default_ln_port,
     mine_funding_to_announce, first_scid,
+    raw_wire_connect, read_wire_msg_type,
     CHANNEL_SIZE
 )
 from pyln.testing.utils import VALGRIND, ASAN, EXPERIMENTAL_DUAL_FUND, FUNDAMOUNT, RUST, SLOW_MACHINE
@@ -6332,3 +6333,48 @@ def test_oversized_gossip_no_stall(node_factory):
         )
 
     lconn.connection.close()
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.parametrize(
+    'drop_msgs,wait_log',
+    [
+        (['$WIRE_ANNOUNCEMENT_SIGNATURES'], 'CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS'),
+        (['$WIRE_ANNOUNCEMENT_SIGNATURES', '$WIRE_CHANNEL_READY'], 'peer_out WIRE_CHANNEL_READY'),
+    ],
+)
+def test_reestablish_retransmit_ann_sigs(node_factory, bitcoind, drop_msgs, wait_log):
+    """BOLT #2: set retransmit_flags bit 0 when peer announcement_signatures are needed."""
+    l2priv = '02' * 32
+    l1, l2 = node_factory.get_nodes(
+        2,
+        opts=[
+            {'may_reconnect': True},
+            {
+                'dev-force-privkey': l2priv,
+                'may_reconnect': True,
+                'disconnect': drop_msgs,
+            },
+        ],
+    )
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6)
+    bitcoind.generate_block(3, wait_for_mempool=1)
+
+    l1.daemon.wait_for_log(wait_log)
+    l2_id = l2.info['id']
+    l2.stop()
+    wait_for(lambda: l1.rpc.getpeer(l2_id)['connected'] is False)
+
+    lc = raw_wire_connect(l2priv, l1)
+    try:
+        msg = read_wire_msg_type(lc, 136)
+        tlvs = TlvPayload.from_bytes(msg[115:], skip_length=True)
+        my_locked = tlvs.get(5)
+        assert my_locked is not None
+        assert len(my_locked.value) == 33
+        retransmit_flags = my_locked.value[32]
+        assert retransmit_flags & 1 == 1
+    finally:
+        lc.connection.close()
