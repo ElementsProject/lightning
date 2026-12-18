@@ -170,17 +170,8 @@ static bool handle_blinded_terminal(const tal_t *ctx,
 	p->forward_channel = NULL;
 	p->forward_node_id = NULL;
 
-	if (tlv->total_amount_msat) {
-		p->total_msat = tal(p, struct amount_msat);
-		*p->total_msat = amount_msat(*tlv->total_amount_msat);
-	} else {
-		/* BOLT #4:
-		 * - If it is the final node:
-		 *   - MUST treat `total_msat` as if it were equal to
-		 *     `amt_to_forward` if it is not present. */
-		p->total_msat = tal_dup(p, struct amount_msat,
-					&p->amt_to_forward);
-	}
+	p->total_msat = tal(p, struct amount_msat);
+	*p->total_msat = amount_msat(*tlv->total_amount_msat);
 	return true;
 }
 
@@ -424,28 +415,23 @@ struct onion_payload *onion_decode(const tal_t *ctx,
 		p->forward_channel = tal_dup(p, struct short_channel_id,
 					     p->tlv->short_channel_id);
 		p->total_msat = NULL;
+		p->payment_secret = NULL;
 	} else {
 		p->forward_channel = NULL;
-		/* BOLT #4:
-		 * - If it is the final node:
-		 *   - MUST treat `total_msat` as if it were equal to
-		 *     `amt_to_forward` if it is not present. */
-		p->total_msat = tal_dup(p, struct amount_msat,
-					&p->amt_to_forward);
+		if (p->tlv->payment_data) {
+			p->payment_secret = tal_dup(p, struct secret,
+						    &p->tlv->payment_data->payment_secret);
+			p->total_msat = tal(p, struct amount_msat);
+			*p->total_msat
+				= amount_msat(p->tlv->payment_data->total_msat);
+		} else {
+			p->payment_secret = NULL;
+			p->total_msat = NULL;
+		}
 	}
 
 	/* Non-blinded is (currently) always by scid */
 	p->forward_node_id = NULL;
-
-	p->payment_secret = NULL;
-	if (p->tlv->payment_data) {
-		p->payment_secret = tal_dup(p, struct secret,
-					    &p->tlv->payment_data->payment_secret);
-		tal_free(p->total_msat);
-		p->total_msat = tal(p, struct amount_msat);
-		*p->total_msat
-			= amount_msat(p->tlv->payment_data->total_msat);
-	}
 	if (p->tlv->payment_metadata)
 		p->payment_metadata
 			= tal_dup_talarr(p, u8, p->tlv->payment_metadata);

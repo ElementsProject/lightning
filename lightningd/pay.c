@@ -2035,6 +2035,10 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 	if (payload->final) {
 		struct selfpay *selfpay;
 
+		if (!payload->total_msat)
+			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+					    "Final onion payload missing total_msat");
+
 		if (command_check_only(cmd))
 			return command_check_done(cmd);
 

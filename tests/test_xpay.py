@@ -53,7 +53,8 @@ def test_pay_fakenet(node_factory):
                            'channel': '0x1x0',
                            'delay': 18,
                            'amount_msat': 100000}],
-                   payment_hash=failhash)
+                   payment_hash=failhash,
+                   payment_secret=failhash)
 
     with pytest.raises(RpcError, match="WIRE_INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS") as err:
         l1.rpc.waitsendpay(payment_hash=failhash, timeout=TIMEOUT)
@@ -69,7 +70,8 @@ def test_pay_fakenet(node_factory):
                            'channel': '0x1x0',
                            'delay': 18,
                            'amount_msat': 100000}],
-                   payment_hash=hash1)
+                   payment_hash=hash1,
+                   payment_secret=hash1)
     l1.rpc.waitsendpay(payment_hash=hash1, timeout=TIMEOUT)
 
     # Failure from node 2 (unknown scid)

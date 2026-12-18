@@ -791,6 +791,11 @@ static void forward_htlc(struct info *info,
 
 	tal_arr_expand(&htlc->secrets, shared_secret);
 	if (!next_onion_packet) {
+		if (!payload->total_msat) {
+			fail(info, htlc, payload,
+			     WIRE_INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS);
+			return;
+		}
 		if (cltv_expiry < payload->outgoing_cltv) {
 			fail(info, htlc, payload,
 			     WIRE_FINAL_INCORRECT_CLTV_EXPIRY);

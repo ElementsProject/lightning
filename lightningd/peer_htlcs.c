@@ -479,13 +479,26 @@ static void htlc_set_fulfill_htlc(struct htlc_in *hin,
 static void handle_localpay(struct htlc_in *hin,
 			    struct amount_msat amt_to_forward,
 			    u32 outgoing_cltv_value,
-			    struct amount_msat total_msat,
+			    const struct amount_msat *total_msat,
 			    const struct amount_msat *invoice_msat_override,
 			    const struct secret *payment_secret,
 			    const u8 *payment_metadata)
 {
 	const u8 *failmsg;
 	struct lightningd *ld = hin->key.channel->peer->ld;
+
+	/* BOLT-807aaf8a6a6bf676840a17598786b152bef6623f #4:
+	 * - If it is the final node:
+	 *   - MUST return an error if:
+	 *     - `total_msat` is not present
+	 */
+	if (!total_msat) {
+		log_debug(hin->key.channel->log,
+			  "HTLC %"PRIu64" missing total_msat (payment_data)",
+			  hin->key.id);
+		failmsg = failmsg_incorrect_or_unknown(NULL, ld, hin->msat);
+		goto fail;
+	}
 
 	/* BOLT #4:
 	 *   - If it is the final node:
@@ -582,7 +595,7 @@ static void handle_localpay(struct htlc_in *hin,
 	}
 
 	htlc_set_add(ld, hin->key.channel->log,
-		     hin->msat, total_msat,
+		     hin->msat, *total_msat,
 		     invoice_msat_override,
 		     &hin->payment_hash,
 		     payment_secret,
@@ -1383,7 +1396,7 @@ htlc_accepted_hook_final(struct htlc_accepted_hook_payload *request STEALS)
 		handle_localpay(hin,
 				request->payload->amt_to_forward,
 				request->payload->outgoing_cltv,
-				*request->payload->total_msat,
+				request->payload->total_msat,
 				request->invoice_msat,
 				request->payload->payment_secret,
 				request->payload->payment_metadata);
