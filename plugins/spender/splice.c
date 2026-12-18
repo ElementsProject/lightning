@@ -40,7 +40,7 @@ static const char *cmd_state_string(enum splice_cmd_state state)
 		case SPLICE_CMD_DONE:
 			return "        DONE        ";
 	}
-	return NULL;
+	abort();
 }
 
 static void add_to_debug_log(struct splice_cmd *scmd, const char *phase)
