@@ -299,9 +299,7 @@ static u8 *funder_channel_start(struct state *state, u8 channel_flags,
 
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
 	state->channel_type = channel_type_dup(state, ctype);
 	/* We set scid alias if we're not announcing */
@@ -1074,9 +1072,7 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
 	if (reserve != NULL) {
 		set_reserve_absolute(state, state->remoteconf.dust_limit,

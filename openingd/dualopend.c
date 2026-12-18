@@ -2867,17 +2867,9 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	struct tlv_accept_tlvs *a_tlv = tlv_accept_tlvs_new(tmpctx);
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
-	if (tal_bytelen(state->upfront_shutdown_script[LOCAL])) {
-		a_tlv->upfront_shutdown_script
-			= tal_dup_arr(a_tlv, u8,
-				      state->upfront_shutdown_script[LOCAL],
-				      tal_count(state->upfront_shutdown_script[LOCAL]),
-				      0);
-	}
+	a_tlv->upfront_shutdown_script = state->upfront_shutdown_script[LOCAL];
 
 	/* BOLT #2:
 	 *  - MUST set `channel_type` to the `channel_type` from `open_channel`
@@ -3208,16 +3200,10 @@ static void opener_start(struct state *state, u8 *msg)
 
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
-	if (tal_bytelen(state->upfront_shutdown_script[LOCAL])) {
-		open_tlv->upfront_shutdown_script =
-			tal_dup_arr(open_tlv, u8,
-				    state->upfront_shutdown_script[LOCAL],
-				    tal_bytelen(state->upfront_shutdown_script[LOCAL]), 0);
-	}
+	open_tlv->upfront_shutdown_script
+		= state->upfront_shutdown_script[LOCAL];
 
 	if (state->requested_lease) {
 		open_tlv->request_funds =

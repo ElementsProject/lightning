@@ -4312,7 +4312,6 @@ def test_openingd_dev_memleak_during_hook(node_factory, executor):
     fut.result()
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.parametrize(
     'dual_fund,upfront_feature',
     [(False, False), (True, True), (True, False)],
