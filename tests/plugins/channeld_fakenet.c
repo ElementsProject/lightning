@@ -19,7 +19,6 @@
 #include <ccan/tal/str/str.h>
 #include <channeld/channeld_wiregen.h>
 #include <channeld/full_channel.h>
-#include <common/blinding.h>
 #include <common/daemon_conn.h>
 #include <common/derive_basepoints.h>
 #include <common/ecdh.h>
@@ -766,7 +765,6 @@ static void forward_htlc(struct info *info,
 	struct gossmap_chan *c;
 	struct short_channel_id_dir scidd;
 	struct amount_msat amt_expected, htlc_min, htlc_max;
-	struct pubkey *next_path_key;
 	struct oneshot *timer;
 	struct delayed_forward *dfwd;
 	unsigned int msec_delay;
@@ -899,24 +897,14 @@ found_next:
 	/* When we resolve the HTLC, we'll cancel the reservations */
 	add_reservation(htlc, info, &scidd, amount, htlc->htlc_id);
 
-	if (payload->path_key) {
-		struct sha256 sha;
-		blinding_hash_e_and_ss(payload->path_key,
-				       &payload->blinding_ss,
-				       &sha);
-		next_path_key = tal(tmpctx, struct pubkey);
-		blinding_next_path_key(payload->path_key, &sha,
-				       next_path_key);
-	} else
-		next_path_key = NULL;
-
 	dfwd = tal(NULL, struct delayed_forward);
 	dfwd->info = info;
 	dfwd->htlc = htlc;
 	dfwd->amount = payload->amt_to_forward;
 	dfwd->cltv_expiry = payload->outgoing_cltv;
 	dfwd->onion_routing_packet = tal_steal(dfwd, next_onion_packet);
-	dfwd->path_key = tal_steal(dfwd, next_path_key);
+	dfwd->path_key = tal_dup_or_null(dfwd, struct pubkey,
+					 payload->next_path_key);
 	dfwd->expected = next;
 
 	/* Delay 1 - 100 milliseconds, but skewed lower */

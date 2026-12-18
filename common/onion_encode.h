@@ -22,9 +22,9 @@ struct onion_payload {
 	struct secret *payment_secret;
 	u8 *payment_metadata;
 
-	/* If path_key is set, blinding_ss is the shared secret.*/
+	/* If path_key is set, next_path_key is set for non-final hops. */
 	struct pubkey *path_key;
-	struct secret blinding_ss;
+	struct pubkey *next_path_key;
 
 	/* The raw TLVs contained in the payload. */
 	struct tlv_payload *tlv;

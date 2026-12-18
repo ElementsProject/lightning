@@ -226,6 +226,7 @@ struct onion_payload *onion_decode(const tal_t *ctx,
 	 */
 	if (p->tlv->encrypted_recipient_data) {
 		struct tlv_encrypted_data_tlv *enc;
+		struct secret blinding_ss;
 
 		/* BOLT #4:
 		 *
@@ -262,8 +263,8 @@ struct onion_payload *onion_decode(const tal_t *ctx,
 		 *      not decrypt using the `path_key` as described in
 		 *      [Route Blinding](#route-blinding).
 		 */
-		ecdh(p->path_key, &p->blinding_ss);
-		enc = decrypt_encrypted_data(tmpctx, &p->blinding_ss,
+		ecdh(p->path_key, &blinding_ss);
+		enc = decrypt_encrypted_data(tmpctx, &blinding_ss,
 					     p->tlv->encrypted_recipient_data);
 		if (!enc) {
 			if (explanation)
@@ -345,9 +346,14 @@ struct onion_payload *onion_decode(const tal_t *ctx,
 			if (!handle_blinded_forward(ctx, p, amount_in, cltv_expiry,
 						    p->tlv, enc, failtlvtype, explanation))
 				goto field_bad;
+			p->next_path_key = tal(p, struct pubkey);
+			blindedpath_next_path_key(enc, p->path_key,
+						  &blinding_ss,
+						  p->next_path_key);
 		} else {
 			if (!handle_blinded_terminal(ctx, p, p->tlv, enc, failtlvtype, explanation))
 				goto field_bad;
+			p->next_path_key = NULL;
 		}
 
 		/* We stash path_id (if present and valid!) in payment_secret for final hop */
@@ -439,6 +445,7 @@ struct onion_payload *onion_decode(const tal_t *ctx,
 		p->payment_metadata = NULL;
 
 	p->path_key = NULL;
+	p->next_path_key = NULL;
 
 	return p;
 

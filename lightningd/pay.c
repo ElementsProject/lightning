@@ -2,7 +2,6 @@
 #include <ccan/json_escape/json_escape.h>
 #include <ccan/mem/mem.h>
 #include <ccan/tal/str/str.h>
-#include <common/blinding.h>
 #include <common/bolt12_merkle.h>
 #include <common/clock_time.h>
 #include <common/json_command.h>
@@ -2154,16 +2153,7 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 	}
 
 	/* We could have blinding from cmdline or from inside onion. */
-	if (payload->path_key) {
-		struct sha256 sha;
-		blinding_hash_e_and_ss(payload->path_key,
-				       &payload->blinding_ss,
-				       &sha);
-		next_path_key = tal(tmpctx, struct pubkey);
-		blinding_next_path_key(payload->path_key, &sha,
-				       next_path_key);
-	} else
-		next_path_key = NULL;
+	next_path_key = payload->next_path_key;
 
 	/* We cant deliver more than we forward */
 	if (amount_msat_greater(*destination_msat, payload->amt_to_forward))

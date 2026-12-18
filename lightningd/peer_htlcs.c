@@ -4,7 +4,6 @@
 #include <ccan/tal/str/str.h>
 #include <channeld/channeld_wiregen.h>
 #include <common/amount.h>
-#include <common/blinding.h>
 #include <common/ecdh.h>
 #include <common/json_command.h>
 #include <common/json_parse.h>
@@ -1649,16 +1648,10 @@ static bool peer_accepted_htlc(const tal_t *ctx,
 	hook_payload->next_onion = serialize_onionpacket(hook_payload, rs->next);
 
 	/* We could have blinding from hin or from inside onion. */
-	if (hook_payload->payload && hook_payload->payload->path_key) {
-		struct sha256 sha;
-		blinding_hash_e_and_ss(hook_payload->payload->path_key,
-				       &hook_payload->payload->blinding_ss,
-				       &sha);
-		hook_payload->next_path_key = tal(hook_payload, struct pubkey);
-		blinding_next_path_key(hook_payload->payload->path_key, &sha,
-				       hook_payload->next_path_key);
-	} else
-		hook_payload->next_path_key = NULL;
+	hook_payload->next_path_key = hook_payload->payload
+		? tal_dup_or_null(hook_payload, struct pubkey,
+				  hook_payload->payload->next_path_key)
+		: NULL;
 
 	/* The scid is merely used to indicate the next peer, it is not
 	 * a requirement (nor, ideally, observable anyway).  We can change
