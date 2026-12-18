@@ -1861,7 +1861,7 @@ static bool run_tx_interactive(struct state *state,
 			 *   - if has received 4096 `tx_add_input`
 			 *   messages during this negotiation
 			 */
-			if (++tx_state->tx_msg_count[TX_ADD_INPUT] > MAX_TX_MSG_RCVD) {
+			if (++tx_state->tx_msg_count[TX_ADD_INPUT] >= MAX_TX_MSG_RCVD) {
 				open_abort(state, "Too many `tx_add_input`s"
 					   " received %d", MAX_TX_MSG_RCVD);
 				return false;
@@ -2048,7 +2048,7 @@ static bool run_tx_interactive(struct state *state,
 			 *   - it has received 4096 `tx_add_output`
 			 *   messages during this negotiation
 			 */
-			if (++tx_state->tx_msg_count[TX_ADD_OUTPUT] > MAX_TX_MSG_RCVD) {
+			if (++tx_state->tx_msg_count[TX_ADD_OUTPUT] >= MAX_TX_MSG_RCVD) {
 				open_abort(state,
 					   "Too many `tx_add_output`s"
 					   " received (%d)",

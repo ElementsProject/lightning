@@ -4473,7 +4473,6 @@ def test_announce_scid_alias_rejected(node_factory, dual_fund):
     TEST_NETWORK != 'regtest',
     'elementsd doesnt yet support PSBT features we need',
 )
-@pytest.mark.xfail(strict=True)
 def test_v2_tx_add_output_4096_cap(node_factory, bitcoind):
     """BOLT #2: fail v2 tx negotiation upon receiving the 4096th tx_add_output."""
     import socket
