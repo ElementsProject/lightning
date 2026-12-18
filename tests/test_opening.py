@@ -4,7 +4,7 @@ from pyln.client import RpcError, Millisatoshi
 from pyln.proto.onion import TlvPayload
 from utils import (
     only_one, wait_for, sync_blockheight, first_channel_id, calc_lease_fee, check_coin_moves,
-    scriptpubkey_addr, TIMEOUT
+    scriptpubkey_addr, raw_wire_connect, read_wire_msg_type, TIMEOUT
 )
 from pyln.testing.utils import FUNDAMOUNT, VALGRIND
 from bitcoin.rpc import JSONRPCError
@@ -4352,3 +4352,85 @@ def test_open_includes_empty_upfront_shutdown(node_factory, dual_fund, upfront_f
     assert accept_tlvs.get(1) is not None
     assert accept_tlvs.get(0) is not None
     assert accept_tlvs.get(0).value == b''
+
+
+@unittest.skipIf(
+    TEST_NETWORK != 'regtest',
+    'elementsd doesnt yet support PSBT features we need',
+)
+@pytest.mark.xfail(strict=True)
+def test_v2_post_channel_ready_rbf_and_sigs(node_factory):
+    """BOLT #2: ignore tx_signatures and reject tx_init_rbf after channel_ready."""
+    l2priv = '03' * 32
+    l1, l2 = node_factory.get_nodes(
+        2,
+        opts=[
+            {
+                'experimental-dual-fund': None,
+                'may_reconnect': True,
+            },
+            {
+                'experimental-dual-fund': None,
+                'dev-force-privkey': l2priv,
+            },
+        ],
+    )
+    l2.fundwallet(10**7)
+    l2.rpc.connect(l1.info['id'], 'localhost', l1.port)
+    fc = l2.rpc.fundchannel(l1.info['id'], 10**6)
+    channel_id = fc['channel_id']
+    funding_txid = fc['txid']
+
+    l2_id = l2.info['id']
+    l2.stop()
+    wait_for(lambda: l1.rpc.getpeer(l2_id)['connected'] is False)
+
+    lc = raw_wire_connect(l2priv, l1)
+    try:
+        read_wire_msg_type(lc, 136)
+
+        lc.send_message(
+            bytes.fromhex('0088')
+            + bytes.fromhex(channel_id)
+            + (1).to_bytes(8, 'big')
+            + (0).to_bytes(8, 'big')
+            + bytes(32)
+            + bytes.fromhex(l2_id)
+        )
+
+        # Send channel_ready (36) from peer while l1 is still in DUALOPEND_AWAITING_LOCKIN.
+        lc.send_message(
+            (36).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + bytes.fromhex(l2_id)
+        )
+        l1.daemon.wait_for_log('Got channel_ready')
+
+        # tx_signatures (71) after remote channel_ready must be ignored (no warning/disconnect).
+        lc.send_message(
+            (71).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + bytes.fromhex(funding_txid)[::-1]
+            + (0).to_bytes(2, 'big')
+        )
+
+        # tx_init_rbf (72) after remote channel_ready must be rejected with tx_abort (74).
+        lc.send_message(
+            (72).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + (0).to_bytes(4, 'big')
+            + (100000).to_bytes(4, 'big')
+        )
+
+        got_abort = False
+        for _ in range(20):
+            reply = lc.read_message()
+            mtype = int.from_bytes(reply[:2], 'big')
+            assert mtype != 1, f'Unexpected warning: {reply[36:]!r}'
+            if mtype == 74:  # tx_abort
+                got_abort = True
+                break
+        assert got_abort, 'Expected tx_abort for tx_init_rbf after channel_ready'
+        l1.daemon.wait_for_log('Got WIRE_TX_SIGNATURES after channel_ready')
+    finally:
+        lc.connection.close()
