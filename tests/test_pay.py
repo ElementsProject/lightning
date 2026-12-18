@@ -8039,6 +8039,40 @@ def test_final_node_shutting_down_error(node_factory, executor):
     close_fut.result(TIMEOUT)
 
 
+@pytest.mark.xfail(strict=True)
+def test_htlc_accepted_bad_preimage_full_error(node_factory):
+    """Plugin returning a mismatched preimage must produce full incorrect_or_unknown_payment_details."""
+
+    def bad_preimage_plugin(plugin):
+        @plugin.hook("htlc_accepted")
+        def on_htlc_accepted(htlc, onion, plugin, **kwargs):
+            return {"result": "resolve", "payment_key": "00" * 32}
+
+    l1 = node_factory.get_node()
+    l2 = node_factory.get_node(
+        broken_log=r"Plugin returned a preimage.*doesn't match the HTLC hash",
+        inline_plugin=bad_preimage_plugin,
+    )
+    node_factory.join_nodes([l1, l2], wait_for_announce=True)
+
+    amt = 12345
+    inv = l2.rpc.invoice(amt, "badpre", "badpre")
+    route = l1.single_route(l2.info["id"], amt)
+    l1.rpc.sendpay(route, inv["payment_hash"], payment_secret=inv["payment_secret"])
+    with pytest.raises(
+        RpcError, match=r"WIRE_INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS"
+    ) as err:
+        l1.rpc.waitsendpay(inv["payment_hash"])
+
+    data = err.value.error["data"]
+    assert data["failcode"] == 0x400F
+    raw = bytes.fromhex(data["raw_message"])
+    assert len(raw) == 14
+    assert int.from_bytes(raw[:2], "big") == 0x400F
+    assert int.from_bytes(raw[2:10], "big") == amt
+    assert int.from_bytes(raw[10:14], "big") == l2.rpc.getinfo()["blockheight"]
+
+
 def test_offer_currency_no_amount(node_factory):
     l1 = node_factory.get_node()
     with pytest.raises(RpcError, match="currency with no amount"):
