@@ -4433,3 +4433,38 @@ def test_v2_post_channel_ready_rbf_and_sigs(node_factory):
         l1.daemon.wait_for_log('Got WIRE_TX_SIGNATURES after channel_ready')
     finally:
         lc.connection.close()
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.parametrize('dual_fund', [False, True])
+def test_announce_scid_alias_rejected(node_factory, dual_fund):
+    """BOLT #2: reject announce_channel=1 combined with option_scid_alias on send and receive."""
+    if dual_fund and TEST_NETWORK != 'regtest':
+        pytest.skip('elementsd doesnt yet support PSBT features we need')
+    base = {'experimental-dual-fund': None} if dual_fund else {}
+    l1, l2, l3 = node_factory.get_nodes(
+        3, opts=[base, base, {**base, 'dev-any-channel-type': None}]
+    )
+    l1.fundwallet(10**7)
+    l3.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l3.rpc.connect(l2.info['id'], 'localhost', l2.port)
+
+    scid_alias_ctype = [12, 46]
+
+    # Sender must refuse announce=True with option_scid_alias.
+    with pytest.raises(RpcError, match=r'channel_type not supported'):
+        l1.rpc.fundchannel(
+            l2.info['id'], 10**6, announce=True, channel_type=scid_alias_ctype
+        )
+
+    # Receiver must refuse announce=True with option_scid_alias even if sender forces it.
+    with pytest.raises(RpcError, match=r'Did not support channel_type'):
+        l3.rpc.fundchannel(
+            l2.info['id'], 10**6, announce=True, channel_type=scid_alias_ctype
+        )
+
+    # Unannounced channel with option_scid_alias still succeeds.
+    l1.rpc.fundchannel(
+        l2.info['id'], 10**6, announce=False, channel_type=scid_alias_ctype
+    )
