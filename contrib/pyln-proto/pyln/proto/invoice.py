@@ -21,7 +21,9 @@ def shorten_amount(amount):
     amount = int(amount * 10**12)
     units = ['p', 'n', 'u', 'm', '']
     for unit in units:
-        if amount % 1000 == 0:
+        # `unit` is the unit of `amount`: there is no multiplier above whole
+        # bitcoin, so once we are there stop dividing.
+        if unit and amount % 1000 == 0:
             amount //= 1000
         else:
             break
