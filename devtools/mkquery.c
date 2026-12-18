@@ -46,8 +46,8 @@ int main(int argc, char *argv[])
 		} else
 			usage();
 		msg = towire_query_channel_range(ctx, &chainhash,
-						 strtol(argv[3], NULL, 0),
-						 strtol(argv[4], NULL, 0),
+						 strtoul(argv[3], NULL, 0),
+						 strtoul(argv[4], NULL, 0),
 						 tlvs);
 	} else if (streq(argv[1], "query_short_channel_ids")) {
 		struct tlv_query_short_channel_ids_tlvs *tlvs = NULL;
