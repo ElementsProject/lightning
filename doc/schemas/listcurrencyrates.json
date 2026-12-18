@@ -63,5 +63,24 @@
   ],
   "resources": [
     "Main web site: [https://github.com/ElementsProject/lightning](https://github.com/ElementsProject/lightning)"
+  ],
+  "examples": [
+    {
+      "request": {
+        "id": "example:listcurrencyrates#1",
+        "method": "listcurrencyrates",
+        "params": {
+          "currency": "USD"
+        }
+      },
+      "response": {
+        "currencyrates": [
+          {
+            "amount": 100000000.0,
+            "source": "fast"
+          }
+        ]
+      }
+    }
   ]
 }
