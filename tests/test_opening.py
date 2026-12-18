@@ -4467,3 +4467,72 @@ def test_announce_scid_alias_rejected(node_factory, dual_fund):
     l1.rpc.fundchannel(
         l2.info['id'], 10**6, announce=False, channel_type=scid_alias_ctype
     )
+
+
+@unittest.skipIf(
+    TEST_NETWORK != 'regtest',
+    'elementsd doesnt yet support PSBT features we need',
+)
+@pytest.mark.xfail(strict=True)
+def test_v2_tx_add_output_4096_cap(node_factory, bitcoind):
+    """BOLT #2: fail v2 tx negotiation upon receiving the 4096th tx_add_output."""
+    import socket
+    import struct
+    from coincurve import PrivateKey as CCPrivateKey
+
+    l1 = node_factory.get_node(options={'experimental-dual-fund': None})
+    chain_hash = bytes.fromhex(bitcoind.rpc.getblockhash(0))[::-1]
+
+    lc = raw_wire_connect(bytes([8] * 32), l1)
+    try:
+        lc.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        lc.connection.settimeout(15)
+
+        keys = [
+            CCPrivateKey((i + 1).to_bytes(32, 'big')).public_key.format(compressed=True)
+            for i in range(7)
+        ]
+        temp_cid = hashlib.sha256(bytes(33) + keys[1]).digest()
+        open2 = b''.join([
+            struct.pack('>H', 64),
+            chain_hash,
+            temp_cid,
+            struct.pack('>IIQQQQHHI', 253, 253, 100_000, 546, 100_000_000, 0, 6, 30, 0),
+            *keys,
+            b'\x00',
+            bytes.fromhex('0103401000'),
+        ])
+        lc.send_message(open2)
+        reply = read_wire_msg_type(lc, 65)  # accept_channel2
+
+        # Compute final channel_id from both revocation basepoints.
+        their_rev = reply[107:140]
+        cid = hashlib.sha256(min(keys[1], their_rev) + max(keys[1], their_rev)).digest()
+        script = b'\x00\x14' + bytes(20)
+
+        def read_tx_reply():
+            while True:
+                r = lc.read_message()
+                mt = int.from_bytes(r[:2], 'big')
+                if mt in (70, 74, 17, 1):
+                    return mt, r
+
+        for i in range(4096):
+            serial = 2 * i
+            lc.send_message(
+                struct.pack('>H', 67)
+                + cid
+                + struct.pack('>QQH', serial, 10_000, len(script))
+                + script
+            )
+            mt, r = read_tx_reply()
+            if i < 4095:
+                assert mt == 70, f'Unexpected message {mt} at i={i}: {r[36:]!r}'
+                lc.send_message(struct.pack('>H', 69) + cid + struct.pack('>Q', serial))
+                mt2, _ = read_tx_reply()
+                assert mt2 == 70
+            else:
+                assert mt == 74, f'Expected tx_abort (74) on 4096th tx_add_output, got {mt}'
+                lc.send_message(struct.pack('>H', 74) + cid + struct.pack('>H', 0))
+    finally:
+        lc.connection.close()
