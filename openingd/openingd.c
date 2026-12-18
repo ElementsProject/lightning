@@ -901,7 +901,8 @@ static u8 *fundee_channel(struct state *state, const u8 *open_channel_msg)
 	 *   - the `channel_type` includes `option_zeroconf` and it does not trust the sender to open an unconfirmed channel.
 	 */
 	state->channel_type = channel_type_accept(
-		state, open_tlvs->channel_type, state->our_features);
+		state, open_tlvs->channel_type, state->our_features,
+		(channel_flags & CHANNEL_FLAGS_ANNOUNCE_CHANNEL) != 0);
 	if (!state->channel_type) {
 		if (state->dev_accept_any_channel_type) {
 			status_unusual("dev-any-channel-type: accepting %s",

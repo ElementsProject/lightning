@@ -4435,7 +4435,6 @@ def test_v2_post_channel_ready_rbf_and_sigs(node_factory):
         lc.connection.close()
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.parametrize('dual_fund', [False, True])
 def test_announce_scid_alias_rejected(node_factory, dual_fund):
     """BOLT #2: reject announce_channel=1 combined with option_scid_alias on send and receive."""

@@ -3619,7 +3619,8 @@ static struct command_result *json_openchannel_init(struct command *cmd,
 	if (!cmd->ld->dev_any_channel_type &&
 	    !channel_type_accept(tmpctx,
 				 info->ctype->features,
-				 cmd->ld->our_features)) {
+				 cmd->ld->our_features,
+				 *info->announce_channel)) {
 		return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
 				    "channel_type not supported");
 	}

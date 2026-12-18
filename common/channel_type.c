@@ -108,9 +108,22 @@ struct channel_type *channel_type_from(const tal_t *ctx,
 
 struct channel_type *channel_type_accept(const tal_t *ctx,
 					 const u8 *t,
-					 const struct feature_set *our_features)
+					 const struct feature_set *our_features,
+					 bool announce_channel)
 {
 	struct channel_type *ctype, proposed;
+
+	/* BOLT #2:
+	 * - if it includes `open_channel_tlvs`:
+	 *...
+	 *   - MUST set `channel_type`:
+	 *...
+	 *     - if `announce_channel` is `true` (not `0`):
+	 *       - MUST NOT send `channel_type` with the `option_scid_alias` bit set.
+	 */
+	if (announce_channel && feature_offered(t, OPT_SCID_ALIAS))
+		return NULL;
+
 	/* Need to copy since we're going to blank variant bits for equality. */
 	proposed.features = tal_dup_talarr(tmpctx, u8, t);
 

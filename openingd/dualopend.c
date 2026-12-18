@@ -2615,7 +2615,8 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	state->channel_type =
 		channel_type_accept(state,
 				    open_tlv->channel_type,
-				    state->our_features);
+				    state->our_features,
+				    (state->channel_flags & CHANNEL_FLAGS_ANNOUNCE_CHANNEL) != 0);
 	if (!state->channel_type) {
 		if (state->dev_accept_any_channel_type) {
 			status_unusual("dev-any-channel-type: accepting %s",
