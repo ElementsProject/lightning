@@ -2059,7 +2059,8 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 		/* Mark it pending now, though htlc_set_add might
 		 * not resolve immediately */
 		fixme_ignore(command_still_pending(cmd));
-		htlc_set_add(cmd->ld, cmd->ld->log, payload->amt_to_forward, *payload->total_msat,
+		htlc_set_add(cmd->ld, cmd->ld->log, payload->amt_to_forward,
+			     payload->amt_to_forward, *payload->total_msat,
 			     NULL, payment_hash, payload->payment_secret,
 			     selfpay_mpp_fail, selfpay_mpp_succeeded,
 			     selfpay);

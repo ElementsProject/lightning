@@ -27,7 +27,7 @@ struct incoming_payment {
 /* Set of incoming HTLCs for multi-part-payments */
 struct htlc_set {
 	struct lightningd *ld;
-	struct amount_msat total_msat, so_far;
+	struct amount_msat total_msat, so_far, received_msat;
 	struct sha256 payment_hash;
 	struct incoming_payment **inpays;
 	struct oneshot *timeout;
@@ -59,6 +59,7 @@ HTABLE_DEFINE_NODUPS_TYPE(struct htlc_set,
 void htlc_set_add_(struct lightningd *ld,
 		   struct logger *log,
 		   struct amount_msat msat,
+		   struct amount_msat amt_to_forward,
 		   struct amount_msat total_msat,
 		   const struct amount_msat *invoice_msat_override,
 		   const struct sha256 *payment_hash,
@@ -67,11 +68,12 @@ void htlc_set_add_(struct lightningd *ld,
 		   void (*succeeded)(void *, const struct preimage *),
 		   void *arg);
 
-#define htlc_set_add(ld, log, msat, total_msat, invoice_msat_override,  \
-		     payment_hash, payment_secret, fail, succeeded, arg)\
-	htlc_set_add_((ld), (log), (msat), (total_msat),		\
-		      (invoice_msat_override), (payment_hash),		\
-		      (payment_secret),					\
+#define htlc_set_add(ld, log, msat, amt_to_forward, total_msat,		\
+		     invoice_msat_override, payment_hash,		\
+		     payment_secret, fail, succeeded, arg)		\
+	htlc_set_add_((ld), (log), (msat), (amt_to_forward),		\
+		      (total_msat), (invoice_msat_override),		\
+		      (payment_hash), (payment_secret),			\
 		      typesafe_cb_postargs(void, void *,		\
 					   (fail), (arg),		\
 					   const u8 *),			\

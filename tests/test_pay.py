@@ -7949,7 +7949,6 @@ def test_invoice_amount_override(node_factory):
     assert l1.rpc.waitsendpay(inv["payment_hash"])["status"] == "complete"
 
 
-@pytest.mark.xfail(strict=True)
 def test_htlc_set_sums_amt_to_forward(node_factory):
     """HTLC set aggregation must sum amt_to_forward, not incoming HTLC amount_msat."""
     l1, l2 = node_factory.line_graph(2, wait_for_announce=True)

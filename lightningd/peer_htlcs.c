@@ -594,7 +594,7 @@ static void handle_localpay(struct htlc_in *hin,
 	}
 
 	htlc_set_add(ld, hin->key.channel->log,
-		     hin->msat, *total_msat,
+		     hin->msat, amt_to_forward, *total_msat,
 		     invoice_msat_override,
 		     &hin->payment_hash,
 		     payment_secret,
