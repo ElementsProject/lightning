@@ -208,6 +208,9 @@ struct peer {
 
 	/* We allow a 'tx-sigs' message between reconnect + channel_ready */
 	bool tx_sigs_allowed;
+
+	/* Announced channel still needs peer's announcement_signatures. */
+	bool need_announce_sigs;
 };
 
 static void start_commit_timer(struct peer *peer);
@@ -6140,6 +6143,7 @@ static void peer_reconnect(struct peer *peer,
 	 */
 	if (feature_negotiated(peer->our_features, peer->their_features,
 			       OPT_SPLICE)) {
+		bool splice_locked_offline = false;
 		if (!send_tlvs) {
 			/* Subtle: we free tmpctx below as we loop, so
 			 * tal off peer */
@@ -6152,6 +6156,7 @@ static void peer_reconnect(struct peer *peer,
 				peer->splice_state->short_channel_id = *itr->locked_scid;
 				peer->splice_state->locked_txid = itr->outpoint.txid;
 				peer->splice_state->locked_ready[LOCAL] = true;
+				splice_locked_offline = true;
 			}
 		}
 
@@ -6193,6 +6198,18 @@ static void peer_reconnect(struct peer *peer,
 				     fmt_bitcoin_txid(tmpctx,
 				     		      &peer->channel->funding.txid));
 			assert(!send_tlvs->my_current_funding_locked);
+		}
+
+		/* BOLT #2:
+		 *    - if `my_current_funding_locked` is included:
+		 *      - if `announce_channel` is set for this channel:
+		 *        - if it has not received `announcement_signatures` for that transaction:
+		 *          - MUST set the `announcement_signatures` bit to `1` in `retransmit_flags`.
+		 */
+		if (send_tlvs->my_current_funding_locked
+		    && (peer->channel_flags & CHANNEL_FLAGS_ANNOUNCE_CHANNEL)
+		    && (peer->need_announce_sigs || splice_locked_offline)) {
+			send_tlvs->my_current_funding_locked->retransmit_flags |= 1;
 		}
 	}
 
@@ -7347,7 +7364,8 @@ static void init_channel(struct peer *peer)
 				    &peer->dev_disable_commit,
 				    &pbases,
 				    &peer->splice_state->inflights,
-				    &peer->local_alias)) {
+				    &peer->local_alias,
+				    &peer->need_announce_sigs)) {
 		master_badmsg(WIRE_CHANNELD_INIT, msg);
 	}
 

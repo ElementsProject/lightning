@@ -1315,6 +1315,34 @@ void channel_gossip_channel_disconnect(struct channel *channel)
 	channel->reestablished = false;
 }
 
+bool channel_gossip_wants_announce_sigs(const struct channel *channel)
+{
+	const struct channel_gossip *cg = channel->channel_gossip;
+
+	if (!cg)
+		return false;
+
+	switch (cg->state) {
+	case CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS:
+		return true;
+	case CGOSSIP_WAITING_FOR_USABLE:
+	case CGOSSIP_WAITING_FOR_SCID:
+		return !(channel->scid && cg->remote_sigs
+			 && short_channel_id_eq(cg->remote_sigs->scid,
+						*channel->scid));
+	case CGOSSIP_WAITING_FOR_ANNOUNCE_DEPTH:
+	case CGOSSIP_ANNOUNCED:
+	case CGOSSIP_PRIVATE_WAITING_FOR_USABLE:
+	case CGOSSIP_PRIVATE:
+	case CGOSSIP_CHANNEL_DEAD:
+	case CGOSSIP_CHANNEL_UNANNOUNCED_DYING:
+	case CGOSSIP_CHANNEL_ANNOUNCED_DYING:
+	case CGOSSIP_CHANNEL_ANNOUNCED_DEAD:
+		return false;
+	}
+	fatal("Bad channel_gossip_state %u", cg->state);
+}
+
 /* We *could* send channel_updates for private channels, or
  * unannounced.  We do not */
 const u8 *channel_gossip_update_for_error(const tal_t *ctx,

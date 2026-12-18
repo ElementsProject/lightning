@@ -6335,7 +6335,6 @@ def test_oversized_gossip_no_stall(node_factory):
     lconn.connection.close()
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.parametrize(
     'drop_msgs,wait_log',
     [
