@@ -4147,6 +4147,9 @@ check_future_dataloss_fields(struct state *state,
 	/* We're always at zero in dualopend */
 	assert(next_revocation_number > 0);
 
+	if (next_revocation_number - 1 >= SHACHAIN_MAX_COMMITS)
+		open_err_fatal(state, "Invalid next_revocation_number value");
+
 	msg = towire_hsmd_check_future_secret(NULL,
 					      next_revocation_number - 1,
 					      last_local_per_commit_secret);

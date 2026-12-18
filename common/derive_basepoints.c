@@ -95,7 +95,7 @@ bool per_commit_secret(const struct sha256 *shaseed,
 {
 	struct sha256 s;
 
-	if (per_commit_index >= (1ULL << SHACHAIN_BITS))
+	if (per_commit_index >= SHACHAIN_MAX_COMMITS)
 		return false;
 
 	shachain_from_seed(shaseed, shachain_index(per_commit_index), &s);
@@ -256,7 +256,7 @@ bool shachain_get_secret(const struct shachain *shachain,
 {
 	struct sha256 sha;
 
-	if (commit_num >= (1ULL << SHACHAIN_BITS))
+	if (commit_num >= SHACHAIN_MAX_COMMITS)
 		return false;
 
 	if (!shachain_get_hash(shachain, shachain_index(commit_num), &sha))
