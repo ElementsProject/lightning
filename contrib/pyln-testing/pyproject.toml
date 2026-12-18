@@ -18,6 +18,7 @@ dependencies = [
   "psutil>=5.9.0",
   "requests>=2.32.0",
   "mnemonic>=0.21",
+  "pytest-globalfixtures>=0.1",
 ]
 
 [dependency-groups]

@@ -1,0 +1,24 @@
+[project]
+name = "pytest-globalfixtures"
+version = "0.1.0"
+description = "A pytest plugin to share service fixtures (postgres and friends) across xdist workers"
+authors = [
+    {name = "Lightning Development Team"}
+]
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pytest>=7.0.0",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "psycopg2-binary",
+]
+
+[project.entry-points.pytest11]
+globalfixtures = "pytest_globalfixtures.plugin"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -7,13 +7,13 @@ resolution-markers = [
     "python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_machine == 'arm64' and sys_platform == 'darwin'",
     "python_full_version == '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
-    "(python_full_version == '3.14.*' and platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version == '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version == '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.14.*' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version == '3.14.*' and platform_machine == 'aarch64' and sys_platform == 'win32') or (python_full_version == '3.14.*' and platform_machine == 'arm64' and sys_platform == 'win32') or (python_full_version == '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.14.*' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.14.*' and ((platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'AMD64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'linux') or (platform_machine == 'arm64' and sys_platform == 'linux') or (platform_machine == 'aarch64' and sys_platform == 'win32') or (platform_machine == 'arm64' and sys_platform == 'win32') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'))",
     "python_full_version != '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "python_full_version != '3.14.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
     "python_full_version != '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version != '3.14.*' and platform_machine == 'arm64' and sys_platform == 'darwin'",
     "python_full_version != '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
-    "(python_full_version != '3.14.*' and platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version != '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'darwin') or (python_full_version != '3.14.*' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version != '3.14.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version != '3.14.*' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version != '3.14.*' and platform_machine == 'aarch64' and sys_platform == 'win32') or (python_full_version != '3.14.*' and platform_machine == 'arm64' and sys_platform == 'win32') or (python_full_version != '3.14.*' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version != '3.14.*' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version != '3.14.*' and ((platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'AMD64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'AMD64' and sys_platform == 'linux') or (platform_machine == 'arm64' and sys_platform == 'linux') or (platform_machine == 'aarch64' and sys_platform == 'win32') or (platform_machine == 'arm64' and sys_platform == 'win32') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'))",
 ]
 
 [manifest]
@@ -27,6 +27,7 @@ members = [
     "pyln-grpc-proto",
     "pyln-proto",
     "pyln-testing",
+    "pytest-globalfixtures",
     "pytest-trackflaky",
 ]
 
@@ -1521,6 +1522,7 @@ dependencies = [
     { name = "psycopg2-binary" },
     { name = "pyln-client" },
     { name = "pytest" },
+    { name = "pytest-globalfixtures" },
     { name = "python-bitcoinlib" },
     { name = "requests" },
 ]
@@ -1550,6 +1552,7 @@ requires-dist = [
     { name = "pyln-client", editable = "contrib/pyln-client" },
     { name = "pyln-grpc-proto", marker = "extra == 'grpc'", editable = "contrib/pyln-grpc-proto" },
     { name = "pytest", specifier = ">=8.0.0" },
+    { name = "pytest-globalfixtures", editable = "contrib/pytest-globalfixtures" },
     { name = "python-bitcoinlib", specifier = ">=0.11.0" },
     { name = "requests", specifier = ">=2.32.0" },
 ]
@@ -1612,6 +1615,26 @@ sdist = { url = "https://files.pythonhosted.org/packages/92/9d/e1eb0af5e96a5c34f
 wheels = [
     { url = "https://files.pythonhosted.org/packages/35/a0/effb6cbbccfd1c106c572d3d619b3418d71093afb4cd4f91f51e6a1799d2/pytest_custom_exit_code-0.3.0-py3-none-any.whl", hash = "sha256:6e0ce6e57ce3a583cb7e5023f7d1021e19dfec22be41d9ad345bae2fc61caf3b", size = 4055, upload-time = "2019-08-07T09:45:13.767Z" },
 ]
+
+[[package]]
+name = "pytest-globalfixtures"
+version = "0.1.0"
+source = { editable = "contrib/pytest-globalfixtures" }
+dependencies = [
+    { name = "pytest" },
+]
+
+[package.optional-dependencies]
+postgres = [
+    { name = "psycopg2-binary" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "psycopg2-binary", marker = "extra == 'postgres'" },
+    { name = "pytest", specifier = ">=7.0.0" },
+]
+provides-extras = ["postgres"]
 
 [[package]]
 name = "pytest-rerunfailures"
