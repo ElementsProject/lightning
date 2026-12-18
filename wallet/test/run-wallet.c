@@ -387,6 +387,7 @@ const char *hsmd_wire_name(int e UNNEEDED)
 void htlc_set_add_(struct lightningd *ld UNNEEDED,
 		   struct logger *log UNNEEDED,
 		   struct amount_msat msat UNNEEDED,
+		   struct amount_msat amt_to_forward UNNEEDED,
 		   struct amount_msat total_msat UNNEEDED,
 		   const struct amount_msat *invoice_msat_override UNNEEDED,
 		   const struct sha256 *payment_hash UNNEEDED,

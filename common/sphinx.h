@@ -150,13 +150,16 @@ struct onionreply *create_onionreply(const tal_t *ctx,
 				     const struct secret *shared_secret,
 				     const u8 *failure_msg);
 
+/* Maximum length of a return packet per BOLT #4 (32 KiB). */
+#define ONION_REPLY_MAX_LEN 32768
+
 /**
  * wrap_onionreply - Add another encryption layer to the reply.
  *
  * @ctx: tal context to allocate from
  * @shared_secret: the shared secret associated with the HTLC, used for the
  *     encryption.
- * @reply: the reply to wrap
+ * @reply: the reply to wrap (truncated to ONION_REPLY_MAX_LEN bytes per BOLT #4)
  */
 struct onionreply *wrap_onionreply(const tal_t *ctx,
 				   const struct secret *shared_secret,
