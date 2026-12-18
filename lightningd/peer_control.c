@@ -2551,6 +2551,10 @@ void update_channel_from_inflight(struct lightningd *ld,
 				  const struct channel_inflight *inflight,
 				  bool is_splice)
 {
+	struct amount_msat prev_max_possible, new_max_possible;
+
+	prev_max_possible = htlc_max_possible_send(channel);
+
 	channel->funding = inflight->funding->outpoint;
 	channel->funding_tx_index = inflight->funding_tx_index;
 	channel->funding_sats = inflight->funding->total_funds;
@@ -2614,6 +2618,18 @@ void update_channel_from_inflight(struct lightningd *ld,
 	channel_update_reserve(channel,
 			       &channel->channel_info.their_config,
 			       inflight->funding->total_funds);
+
+	/* Track the default ceiling across capacity changes; preserve an explicit
+	 * lower cap unless the channel shrank below it. */
+	new_max_possible = htlc_max_possible_send(channel);
+	if (amount_msat_eq(channel->htlc_maximum_msat, prev_max_possible))
+		channel->htlc_maximum_msat
+			= amount_msat_min(new_max_possible,
+					  ld->config.htlc_maximum_msat);
+	else
+		channel->htlc_maximum_msat
+			= amount_msat_min(channel->htlc_maximum_msat,
+					  new_max_possible);
 
 	wallet_channel_save(ld->wallet, channel);
 }
