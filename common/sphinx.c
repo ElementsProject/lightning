@@ -829,9 +829,10 @@ struct onionreply *create_onionreply(const tal_t *ctx,
 	return reply;
 }
 
-struct onionreply *wrap_onionreply(const tal_t *ctx,
-				   const struct secret *shared_secret,
-				   const struct onionreply *reply)
+static struct onionreply *obfuscate_onionreply(const tal_t *ctx,
+					       const struct secret *shared_secret,
+					       const u8 *contents,
+					       size_t len)
 {
 	struct secret key;
 	struct onionreply *result = tal(ctx, struct onionreply);
@@ -843,9 +844,26 @@ struct onionreply *wrap_onionreply(const tal_t *ctx,
 	 * in turn applied to the packet using `XOR`.
 	 */
 	subkey_from_hmac("ammag", shared_secret, &key);
-	result->contents = tal_dup_talarr(result, u8, reply->contents);
-	xor_cipher_stream(result->contents, &key, tal_bytelen(result->contents));
+	result->contents = tal_dup_arr(result, u8, contents, len, 0);
+	xor_cipher_stream(result->contents, &key, len);
 	return result;
+}
+
+struct onionreply *wrap_onionreply(const tal_t *ctx,
+				   const struct secret *shared_secret,
+				   const struct onionreply *reply)
+{
+	size_t len = tal_bytelen(reply->contents);
+
+	/* BOLT-152897261850d93c4f4597f39cf22d7d22d6ede6 #4:
+	 * The _intermediate node_:
+	 *   - if the return packet received from downstream is longer than 32768 bytes:
+	 *     - MUST truncate it to its first 32768 bytes before transforming the return packet or updating `attribution_data`
+	 */
+	if (len > ONION_REPLY_MAX_LEN)
+		len = ONION_REPLY_MAX_LEN;
+
+	return obfuscate_onionreply(ctx, shared_secret, reply->contents, len);
 }
 
 u8 *unwrap_onionreply(const tal_t *ctx,
@@ -889,7 +907,8 @@ u8 *unwrap_onionreply(const tal_t *ctx,
 
 		/* Since the encryption is just XORing with the cipher
 		 * stream encryption is identical to decryption */
-		r = wrap_onionreply(tmpctx, &ss, r);
+		r = obfuscate_onionreply(tmpctx, &ss, r->contents,
+					 tal_bytelen(r->contents));
 
 		/* Check if the HMAC matches, this means that this is
 		 * the origin */
