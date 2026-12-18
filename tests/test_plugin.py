@@ -753,7 +753,6 @@ def test_invoice_payment_hook_hold(node_factory, executor):
     f.result(TIMEOUT)
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.openchannel('v1')
 @pytest.mark.openchannel('v2')
 def test_openchannel_hook(node_factory, bitcoind):
