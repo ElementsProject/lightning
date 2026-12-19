@@ -2673,6 +2673,7 @@
             "ListConfigs.configs.experimental-peer-storage": 26,
             "ListConfigs.configs.experimental-shutdown-wrong-funding": 25,
             "ListConfigs.configs.experimental-simple-close": 76,
+            "ListConfigs.configs.experimental-simple-taproot": 85,
             "ListConfigs.configs.experimental-splicing": 22,
             "ListConfigs.configs.fee-base": 39,
             "ListConfigs.configs.fee-per-satoshi": 41,
@@ -2876,6 +2877,10 @@
         "ListconfigsConfigsExperimental-simple-close": {
             "ListConfigs.configs.experimental-simple-close.set": 1,
             "ListConfigs.configs.experimental-simple-close.source": 2
+        },
+        "ListconfigsConfigsExperimental-simple-taproot": {
+            "ListConfigs.configs.experimental-simple-taproot.set": 1,
+            "ListConfigs.configs.experimental-simple-taproot.source": 2
         },
         "ListconfigsConfigsExperimental-splicing": {
             "ListConfigs.configs.experimental-splicing.set": 1,
@@ -6809,6 +6814,7 @@
             "82": "optional message",
             "83": "optional message",
             "84": "optional message",
+            "85": "optional message",
             "9": "optional message"
         },
         "ListconfigsConfigsAccepthtlctlvtype": {
@@ -6943,6 +6949,10 @@
             "2": "plain string"
         },
         "ListconfigsConfigsExperimentalsimpleclose": {
+            "1": "plain bool",
+            "2": "plain string"
+        },
+        "ListconfigsConfigsExperimentalsimpletaproot": {
             "1": "plain bool",
             "2": "plain string"
         },
@@ -14453,6 +14463,18 @@
         },
         "ListConfigs.configs.experimental-simple-close.source": {
             "added": "v26.12",
+            "deprecated": null
+        },
+        "ListConfigs.configs.experimental-simple-taproot": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "ListConfigs.configs.experimental-simple-taproot.set": {
+            "added": "v27.03",
+            "deprecated": null
+        },
+        "ListConfigs.configs.experimental-simple-taproot.source": {
+            "added": "v27.03",
             "deprecated": null
         },
         "ListConfigs.configs.experimental-splicing": {

@@ -4868,6 +4868,30 @@ def test_peer_disconnected_reflected_in_channel_state(node_factory):
     wait_for(lambda: only_one(l1.rpc.listpeerchannels(l2.info['id'])['channels'])['peer_connected'] is False)
 
 
+def test_simple_taproot_feature(node_factory, bitcoind):
+    """--experimental-simple-taproot advertises bits 81 and 61, nothing more (yet)"""
+    # option_simple_taproot (81) depends on option_simple_close (61).
+    expected = expected_peer_features(extra=[61, 81])
+    l1, l2, l3 = node_factory.get_nodes(3, opts=[{'experimental-simple-taproot': None},
+                                                 {'experimental-simple-taproot': None},
+                                                 {}])
+    assert l1.rpc.getinfo()['our_features']['init'] == expected
+    assert l1.rpc.listconfigs('experimental-simple-taproot')['configs']['experimental-simple-taproot']['set'] is True
+    # Not set (and no simple close) by default.
+    assert l3.rpc.getinfo()['our_features']['init'] == expected_peer_features()
+
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.connect(l3.info['id'], 'localhost', l3.port)
+    assert only_one(l1.rpc.listpeers(l2.info['id'])['peers'])['features'] == expected
+    assert only_one(l2.rpc.listpeers(l1.info['id'])['peers'])['features'] == expected
+
+    # Channels are not taproot yet, even if both sides advertise it.
+    l1.fundchannel(l2, 10**6)
+    names = only_one(l1.rpc.listpeerchannels(l2.info['id'])['channels'])['channel_type']['names']
+    assert 'simple_taproot/even' not in names
+    assert names == only_one(l2.rpc.listpeerchannels(l1.info['id'])['channels'])['channel_type']['names']
+
+
 def test_peer_disconnected_has_featurebits(node_factory):
     """
     Make sure that if a node is restarted, it still remembers feature

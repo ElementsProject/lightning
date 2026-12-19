@@ -3333,6 +3333,7 @@ message ListconfigsConfigs {
 	optional ListconfigsConfigsMinemergencymsat min_emergency_msat = 82;
 	optional ListconfigsConfigsPaymentfrontingnode payment_fronting_node = 83;
 	optional ListconfigsConfigsRecover recover = 84;
+	optional ListconfigsConfigsExperimentalsimpletaproot experimental_simple_taproot = 85;
 	reserved 23, 24, 65, 72, 73;
 	reserved "accept_htlc_tlv_types", "add_source", "disable_source", "experimental_offers", "experimental_onion_messages";
 }
@@ -3511,6 +3512,11 @@ message ListconfigsConfigsExperimentalshutdownwrongfunding {
 }
 
 message ListconfigsConfigsExperimentalsimpleclose {
+	bool set = 1;
+	string source = 2;
+}
+
+message ListconfigsConfigsExperimentalsimpletaproot {
 	bool set = 1;
 	string source = 2;
 }
