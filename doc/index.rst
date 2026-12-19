@@ -25,6 +25,7 @@ Core Lightning Documentation
    askrene-inform-channel <askrene-inform-channel.7.md>
    askrene-listlayers <askrene-listlayers.7.md>
    askrene-listreservations <askrene-listreservations.7.md>
+   askrene-remove-channel-update <askrene-remove-channel-update.7.md>
    askrene-remove-layer <askrene-remove-layer.7.md>
    askrene-reserve <askrene-reserve.7.md>
    askrene-unreserve <askrene-unreserve.7.md>
