@@ -322,6 +322,16 @@ static void test_feature_check_depends(void)
 
 	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_SHUTDOWN_ANYSEGWIT));
 	assert(feature_check_depends(bits, &depender, &missing));
+
+	/* connectd runs this on every peer, flag or not: a peer offering
+	 * option_simple_taproot alone must not be disconnected. */
+	bits = tal_arr(tmpctx, u8, 0);
+	set_feature_bit(&bits, OPTIONAL_FEATURE(OPT_SIMPLE_TAPROOT));
+	assert(feature_check_depends(bits, &depender, &missing));
+	assert(streq(feature_name(tmpctx, OPT_SIMPLE_TAPROOT),
+		     "option_simple_taproot/even"));
+	assert(streq(feature_name(tmpctx, OPTIONAL_FEATURE(OPT_SIMPLE_TAPROOT)),
+		     "option_simple_taproot/odd"));
 }
 
 int main(int argc, char *argv[])

@@ -128,6 +128,9 @@ struct feature_set *feature_set_dup(const tal_t *ctx,
 /* BOLT-splice #9:
  * | 62/63 | `option_splice`                   |... IN ...
  */
+/* Simple Taproot Channels (bolt-simple-taproot.md):
+ * | 80/81 | `option_simple_taproot`           |... IN ...
+ */
 #define OPT_DATA_LOSS_PROTECT			0
 #define OPT_UPFRONT_SHUTDOWN_SCRIPT		4
 #define OPT_GOSSIP_QUERIES				6
@@ -151,6 +154,7 @@ struct feature_set *feature_set_dup(const tal_t *ctx,
 #define OPT_ZEROCONF					50
 #define OPT_SIMPLE_CLOSE				60
 #define OPT_SPLICE						62
+#define OPT_SIMPLE_TAPROOT				80
 
 /* The old pre-zero-fee-anchors were deprecated, and we never supported them
  * outside experimental options */

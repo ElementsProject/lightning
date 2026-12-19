@@ -163,6 +163,13 @@ int main(int argc, char *argv[])
 	assert_names_eq(channel_type_name(tmpctx, channel_type_anchors_zero_fee_htlc(tmpctx)),
 			"static_remotekey/even anchors/even");
 
+	assert_names_eq(channel_type_name(tmpctx, channel_type_simple_taproot(tmpctx)),
+			"simple_taproot/even");
+	assert(channel_type_has(channel_type_simple_taproot(tmpctx),
+				OPT_SIMPLE_TAPROOT));
+	assert(!channel_type_has(channel_type_anchors_zero_fee_htlc(tmpctx),
+				 OPT_SIMPLE_TAPROOT));
+
 	assert(calc_channel_state_max() == CHANNEL_STATE_MAX);
 
 	t.features = tal_arr(tmpctx, u8, 0);

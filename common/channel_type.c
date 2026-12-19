@@ -73,6 +73,19 @@ struct channel_type *channel_type_anchors_zero_fee_htlc(const tal_t *ctx)
 	return type;
 }
 
+/* Simple Taproot Channels (bolt-simple-taproot.md):
+ * The `option_simple_taproot` feature bit also becomes a defined channel type
+ * feature bit for explicit channel negotiation.
+ */
+struct channel_type *channel_type_simple_taproot(const tal_t *ctx)
+{
+	struct channel_type *type = new_channel_type(ctx);
+
+	set_feature_bit(&type->features,
+			COMPULSORY_FEATURE(OPT_SIMPLE_TAPROOT));
+	return type;
+}
+
 bool channel_type_has(const struct channel_type *type, int feature)
 {
 	return feature_offered(type->features, feature);
