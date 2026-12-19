@@ -1,0 +1,15 @@
+# BuildKit reads `Dockerfile.dockerignore` next to the Dockerfile it builds
+# (-f contrib/ci/Dockerfile) instead of the root .dockerignore, so this image
+# gets the whole tree minus build leftovers even though the runtime image at
+# the repository root restricts its context to the entrypoint alone.
+config.vars
+.cargo/
+.vscode/
+.venv/
+dist/
+target/
+release/
+focal/
+jammy/
+noble/
+resolute/
