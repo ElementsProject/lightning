@@ -404,8 +404,9 @@ class Invoice(object):
             # A reader:...
             #   - if a valid `n` field is provided:
             #     - MUST use the `n` field to validate the signature instead of performing public-key recovery.
-            inv.signature = inv.pubkey.ecdsa_deserialize_compact(sigdecoded[0:64])
-            if not inv.pubkey.ecdsa_verify(bytearray([ord(c) for c in hrp]) + data.tobytes(), inv.signature):
+            inv.signature = coincurve.ecdsa.deserialize_compact(sigdecoded[0:64])
+            if not inv.pubkey.verify(coincurve.ecdsa.cdata_to_der(inv.signature),
+                                     bytearray([ord(c) for c in hrp]) + data.tobytes()):
                 raise ValueError('Invalid signature')
         else:  # Recover pubkey from signature.
             inv.signature = coincurve.ecdsa.deserialize_recoverable(
