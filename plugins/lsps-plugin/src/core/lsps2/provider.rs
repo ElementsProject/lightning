@@ -37,6 +37,7 @@ pub trait DatastoreProvider: Send + Sync {
 pub trait LightningProvider: Send + Sync {
     async fn fund_jit_channel(&self, peer_id: &PublicKey, amount: &Msat) -> Result<(Hash, String)>;
     async fn is_channel_ready(&self, peer_id: &PublicKey, channel_id: &Hash) -> Result<bool>;
+    async fn is_peer_connected(&self, peer_id: &PublicKey) -> Result<bool>;
 }
 
 #[async_trait]

@@ -7,14 +7,14 @@ use cln_lsps::{
     },
     core::{
         lsps2::{
-            htlc::{Htlc, HtlcAcceptedHookHandler, HtlcDecision, Onion, RejectReason},
+            htlc::{Htlc, HtlcAcceptedHookHandler, HtlcDecision, HtlcError, Onion, RejectReason},
             service::Lsps2ServiceHandler,
         },
         server::LspsService,
     },
 };
 use cln_plugin::{HookBuilder, HookFilter, Plugin, options};
-use log::{debug, error, trace};
+use log::{debug, error, trace, warn};
 use lsps_types::lsps0::{LSPS0_MESSAGE_TYPE, Msat, ShortChannelId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -190,14 +190,15 @@ async fn handle_htlc_inner(
             log_decision(&dec);
             decision_to_response(dec)?
         }
-        Err(e) => {
-            // Fixme: Should we log **BROKEN** here?
-            debug!("Htlc handler failed (continuing): {:#}", e);
-            return Ok(json_continue());
-        }
+        Err(e) => return Ok(handle_htlc_error(e)),
     };
 
     Ok(serde_json::to_value(&response)?)
+}
+
+fn handle_htlc_error(e: HtlcError) -> serde_json::Value {
+    warn!("LSPS2: failing JIT channel HTLC: {:#}", e);
+    json_fail(e.failure_code())
 }
 
 fn decision_to_response(decision: HtlcDecision) -> Result<serde_json::Value, anyhow::Error> {
@@ -255,6 +256,15 @@ fn log_decision(decision: &HtlcDecision) {
             debug!(
                 "Forwarding via JIT channel {}",
                 hex::encode(forward_to.as_byte_array())
+            );
+        }
+        HtlcDecision::Reject {
+            reason:
+                reason @ (RejectReason::FundingFailed { .. } | RejectReason::ClientDisconnected { .. }),
+        } => {
+            warn!(
+                "LSPS2: failed to open JIT channel, rejecting HTLC: {:?}",
+                reason
             );
         }
         HtlcDecision::Reject { reason } => {

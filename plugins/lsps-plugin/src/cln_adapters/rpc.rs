@@ -16,7 +16,7 @@ use cln_rpc::{
     model::{
         requests::{
             DatastoreMode, DatastoreRequest, DeldatastoreRequest, FundchannelRequest,
-            GetinfoRequest, ListdatastoreRequest, ListpeerchannelsRequest,
+            GetinfoRequest, ListdatastoreRequest, ListpeerchannelsRequest, ListpeersRequest,
         },
         responses::ListdatastoreResponse,
     },
@@ -99,6 +99,18 @@ impl LightningProvider for ClnApiRpc {
         }
 
         return Ok(false);
+    }
+
+    async fn is_peer_connected(&self, peer_id: &PublicKey) -> Result<bool> {
+        let mut rpc = self.create_rpc().await?;
+        let r = rpc
+            .call_typed(&ListpeersRequest {
+                id: Some(peer_id.to_owned()),
+                level: None,
+            })
+            .await
+            .with_context(|| "calling listpeers")?;
+        Ok(r.peers.iter().any(|p| p.connected))
     }
 }
 

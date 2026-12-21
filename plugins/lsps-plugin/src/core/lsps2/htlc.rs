@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use bitcoin::hashes::sha256::Hash;
+use bitcoin::secp256k1::PublicKey;
 use chrono::Utc;
 use lsps_types::{
     lsps0::{Msat, ShortChannelId},
@@ -39,7 +40,8 @@ pub enum RejectReason {
     InsufficientForFee { fee: Msat },
     FeeOverflow,
     PolicyDenied,
-    FundingFailed,
+    FundingFailed { err: String },
+    ClientDisconnected { err: String },
     AlreadyClaimed,
     ChannelReadyTimeout,
 
@@ -50,7 +52,9 @@ pub enum RejectReason {
 impl RejectReason {
     pub fn failure_code(&self) -> &'static str {
         match self {
-            Self::OfferExpired { .. } | Self::ChannelReadyTimeout => TEMPORARY_CHANNEL_FAILURE,
+            Self::OfferExpired { .. }
+            | Self::ChannelReadyTimeout
+            | Self::ClientDisconnected { .. } => TEMPORARY_CHANNEL_FAILURE,
             _ => UNKNOWN_NEXT_PEER,
         }
     }
@@ -64,6 +68,15 @@ pub enum HtlcError {
     FundChannel(#[source] anyhow::Error),
     #[error("channel ready check failed: {0:#}")]
     ChannelReadyCheck(#[source] anyhow::Error),
+}
+
+impl HtlcError {
+    pub fn failure_code(&self) -> &'static str {
+        match self {
+            Self::FundChannel(_) => UNKNOWN_NEXT_PEER,
+            Self::CapacityQuery(_) | Self::ChannelReadyCheck(_) => TEMPORARY_CHANNEL_FAILURE,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -244,15 +257,19 @@ impl<A: DatastoreProvider + Lsps2OfferProvider + LightningProvider> HtlcAccepted
             }
             Ok::<_, HtlcError>(channel_id)
         };
-        let channel_id =
-            match tokio::time::timeout(self.channel_ready_timeout, open_and_wait).await {
-                Ok(res) => res?,
-                Err(_) => {
-                    return Ok(HtlcDecision::Reject {
-                        reason: RejectReason::ChannelReadyTimeout,
-                    });
-                }
-            };
+        let channel_id = match tokio::time::timeout(self.channel_ready_timeout, open_and_wait).await
+        {
+            Ok(Ok(channel_id)) => channel_id,
+            Ok(Err(HtlcError::FundChannel(e))) => {
+                return self.reject_failed_open(&ds_rec.peer_id, e).await;
+            }
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                return Ok(HtlcDecision::Reject {
+                    reason: RejectReason::ChannelReadyTimeout,
+                });
+            }
+        };
 
         // G) We got a working channel, deduct fee and forward htlc.
         let deducted_amt_msat = htlc.amount_msat.msat() - opening_fee;
@@ -267,6 +284,28 @@ impl<A: DatastoreProvider + Lsps2OfferProvider + LightningProvider> HtlcAccepted
             forward_to: channel_id,
             extra_tlvs,
         })
+    }
+
+    async fn reject_failed_open(
+        &self,
+        peer_id: &PublicKey,
+        err: anyhow::Error,
+    ) -> Result<HtlcDecision, HtlcError> {
+        let connected = match self.api.is_peer_connected(peer_id).await {
+            Ok(c) => c,
+            Err(e) => {
+                return Err(HtlcError::FundChannel(
+                    err.context(format!("checking peer connection: {e:#}")),
+                ));
+            }
+        };
+        let msg = format!("{err:#}");
+        let reason = if connected {
+            RejectReason::FundingFailed { err: msg }
+        } else {
+            RejectReason::ClientDisconnected { err: msg }
+        };
+        Ok(HtlcDecision::Reject { reason })
     }
 }
 
@@ -364,6 +403,7 @@ mod tests {
         fund_calls: Arc<AtomicUsize>,
         channel_ready: Arc<Mutex<bool>>,
         channel_ready_checks: Arc<AtomicUsize>,
+        peer_connected: Arc<Mutex<Option<bool>>>, // None = error
     }
 
     impl MockApi {
@@ -408,6 +448,11 @@ mod tests {
 
         fn with_channel_ready(self, ready: bool) -> Self {
             *self.channel_ready.lock().unwrap() = ready;
+            self
+        }
+
+        fn with_peer_connected(self, connected: bool) -> Self {
+            *self.peer_connected.lock().unwrap() = Some(connected);
             self
         }
 
@@ -513,6 +558,13 @@ mod tests {
         ) -> AnyResult<bool> {
             self.channel_ready_checks.fetch_add(1, Ordering::SeqCst);
             Ok(*self.channel_ready.lock().unwrap())
+        }
+
+        async fn is_peer_connected(&self, _peer_id: &PublicKey) -> AnyResult<bool> {
+            self.peer_connected
+                .lock()
+                .unwrap()
+                .ok_or_else(|| anyhow!("listpeers error"))
         }
     }
 
@@ -696,7 +748,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fails_when_fund_channel_errors() {
+    async fn rejects_with_unknown_next_peer_when_open_fails_and_client_connected() {
+        let entry = test_datastore_entry(None);
+        let api = MockApi::new()
+            .with_buy_request(entry)
+            .with_channel_capacity(50_000_000)
+            .with_fund_error()
+            .with_peer_connected(true);
+        let h = handler(api);
+
+        let onion = test_onion(test_scid(), TlvStream::default());
+        let htlc = test_htlc(10_000_000, TlvStream::default());
+        let result = h.handle(&htlc, &onion).await.unwrap();
+
+        let HtlcDecision::Reject { reason } = result else {
+            panic!("expected Reject, got {result:?}");
+        };
+        assert!(matches!(reason, RejectReason::FundingFailed { .. }));
+        assert_eq!(reason.failure_code(), UNKNOWN_NEXT_PEER);
+    }
+
+    #[tokio::test]
+    async fn rejects_with_temporary_failure_when_client_disconnects_during_open() {
+        let entry = test_datastore_entry(None);
+        let api = MockApi::new()
+            .with_buy_request(entry)
+            .with_channel_capacity(50_000_000)
+            .with_fund_error()
+            .with_peer_connected(false);
+        let h = handler(api);
+
+        let onion = test_onion(test_scid(), TlvStream::default());
+        let htlc = test_htlc(10_000_000, TlvStream::default());
+        let result = h.handle(&htlc, &onion).await.unwrap();
+
+        let HtlcDecision::Reject { reason } = result else {
+            panic!("expected Reject, got {result:?}");
+        };
+        assert!(matches!(reason, RejectReason::ClientDisconnected { .. }));
+        assert_eq!(reason.failure_code(), TEMPORARY_CHANNEL_FAILURE);
+    }
+
+    #[tokio::test]
+    async fn fails_with_unknown_next_peer_when_open_and_peer_check_fail() {
         let entry = test_datastore_entry(None);
         let api = MockApi::new()
             .with_buy_request(entry)
@@ -709,6 +803,7 @@ mod tests {
         let result = h.handle(&htlc, &onion).await.expect_err("should fail");
 
         assert!(matches!(result, HtlcError::FundChannel(_)));
+        assert_eq!(result.failure_code(), UNKNOWN_NEXT_PEER);
     }
 
     #[tokio::test]
