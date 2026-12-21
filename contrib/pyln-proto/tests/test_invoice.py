@@ -1,5 +1,5 @@
 from pyln.proto import Invoice
-from pyln.proto.invoice import RouteHint, RouteHintSet, pull_tagged, u5_to_bitarray
+from pyln.proto.invoice import RouteHint, RouteHintSet, pull_tagged, shorten_amount, u5_to_bitarray
 from pyln.proto.bech32 import bech32_decode
 from decimal import Decimal
 from bitstring import ConstBitStream
@@ -116,3 +116,30 @@ def test_decode_existing_two_hop_route():
     inv = Invoice.decode(i)
     assert len(inv.route_hints) == 1
     assert len(inv.route_hints[0].route_hints) == 2
+
+
+def test_shorten_amount():
+    """BOLT #11 has no multiplier above bitcoin, so 1000 BTC is `1000`, not `1`."""
+    for btc, short in [
+        ('0.00000000001', '10p'),
+        ('0.000000001', '1n'),
+        ('0.000001', '1u'),
+        ('0.0015', '1500u'),
+        ('0.001', '1m'),
+        ('1', '1'),
+        ('999', '999'),
+        ('1000', '1000'),
+        ('1000.5', '1000500m'),
+        ('2000', '2000'),
+        ('123000', '123000'),
+        ('21000000', '21000000'),
+    ]:
+        assert shorten_amount(Decimal(btc)) == short
+
+
+def test_encode_amount_round_trip():
+    """Whole multiples of 1000 BTC used to come back 1000 times too small."""
+    for btc in ['0.001', '1', '999', '1000', '1000.5', '2000', '123000', '21000000']:
+        amount = Decimal(btc)
+        inv = Invoice(paymenthash=bytes(32), amount=amount, tags=[('d', 'amount')], date=1579298293)
+        assert Invoice.decode(inv.encode(PRIVKEY)).amount == amount
