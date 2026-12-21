@@ -438,6 +438,11 @@ const char *check_payer_proof(const tal_t *ctx,
 		else
 			prev_omitted = 0;
 
+		if (i > 0 && omitted <= prev_omitted)
+			return tal_fmt(ctx, "proof_omitted_tlvs[%zu] = %"PRIu64
+				       " is not greater than previous %"PRIu64,
+				       i, omitted, prev_omitted);
+
 		if (omitted != next_marker(prev_omitted)
 		    && !find_included_marker_predecessor(pptlv, omitted)) {
 			return tal_fmt(ctx, "proof_omitted_tlvs[%zi] = %"PRIu64
@@ -513,7 +518,7 @@ const char *check_payer_proof(const tal_t *ctx,
 	sighash_from_merkle("payer_proof", "proof_signature", &merkle, &shash);
 	if (!check_schnorr_sig(&shash, &pptlv->invreq_payer_id->pubkey,
 			       pptlv->proof_signature)) {
-		return tal_fmt(ctx, "Invalid invoice signature");
+		return tal_fmt(ctx, "Invalid proof signature");
 	}
 
 	return NULL;
