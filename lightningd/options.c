@@ -1283,6 +1283,17 @@ static char *opt_set_simple_close(struct lightningd *ld)
 	return NULL;
 }
 
+static char *opt_set_simple_taproot(struct lightningd *ld)
+{
+	/* The spec makes this depend on option_simple_close, which is
+	 * still opt-in here: imply it. */
+	opt_set_simple_close(ld);
+	feature_set_or(ld->our_features,
+		       take(feature_set_for_feature(NULL,
+						    OPTIONAL_FEATURE(OPT_SIMPLE_TAPROOT))));
+	return NULL;
+}
+
 static char *opt_set_splicing(struct lightningd *ld)
 {
 	/* Show deprecation warning */
@@ -1555,6 +1566,13 @@ static void register_opts(struct lightningd *ld)
 				 opt_set_simple_close, ld,
 				 "experimental: Advertise option_simple_close"
 				 " and use the simplified mutual close protocol.");
+
+	opt_register_early_noarg("--experimental-simple-taproot",
+				 opt_set_simple_taproot, ld,
+				 "experimental: Advertise option_simple_taproot"
+				 " (implies --experimental-simple-close)."
+				 " Incomplete: channels of this type"
+				 " cannot be opened yet.");
 
 	/* Deprecated: splicing is on by default now */
 	opt_register_early_noarg("--experimental-splicing",

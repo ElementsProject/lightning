@@ -586,6 +586,31 @@
               }
             }
           },
+          "experimental-simple-taproot": {
+            "added": "v27.03",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "set",
+              "source"
+            ],
+            "properties": {
+              "set": {
+                "added": "v27.03",
+                "type": "boolean",
+                "description": [
+                  "`true` if set in config or cmdline."
+                ]
+              },
+              "source": {
+                "added": "v27.03",
+                "type": "string",
+                "description": [
+                  "Source of configuration setting."
+                ]
+              }
+            }
+          },
           "experimental-splicing": {
             "added": "v23.08",
             "deprecated": [
@@ -2118,6 +2143,10 @@
             "source": "cmdline"
           },
           "experimental-simple-close": {
+            "set": false,
+            "source": "default"
+          },
+          "experimental-simple-taproot": {
             "set": false,
             "source": "default"
           },

@@ -889,6 +889,14 @@ your needs. The default behavior is to not contribute funds.
 ([bolt][bolt] #2), where each peer independently builds and broadcasts its
 own closing transaction rather than iteratively negotiating a single agreed fee.
 
+* **experimental-simple-taproot**
+
+  Specifying this advertises support for simple taproot channels
+(`option_simple_taproot`, feature bits 80/81), which use a MuSig2 taproot
+funding output. It implies **experimental-simple-close**. Support is still
+being implemented: for now this only sets the feature bit, and channels of
+this type cannot be opened or accepted.
+
 * **experimental-splicing**
 
   Specifying this enables support for the splicing protocol ([bolt][bolt] #863),

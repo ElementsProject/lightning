@@ -148,6 +148,14 @@ static const struct feature_style feature_styles[] = {
 	  .copy_style = { [INIT_FEATURE] = FEATURE_REPRESENT,
 			  [NODE_ANNOUNCE_FEATURE] = FEATURE_REPRESENT,
 			  [CHANNEL_FEATURE] = FEATURE_DONT_REPRESENT} },
+	/* Simple taproot channels cannot be announced yet, so this never
+	 * appears in channel_announcement: it is a channel type, though. */
+	{ OPT_SIMPLE_TAPROOT,
+	  .copy_style = { [INIT_FEATURE] = FEATURE_REPRESENT,
+			  [NODE_ANNOUNCE_FEATURE] = FEATURE_REPRESENT,
+			  [BOLT11_FEATURE] = FEATURE_DONT_REPRESENT,
+			  [CHANNEL_FEATURE] = FEATURE_DONT_REPRESENT,
+			  [CHANNEL_TYPE_FEATURE] = FEATURE_REPRESENT} },
 };
 
 struct dependency {
@@ -450,7 +458,7 @@ const char *feature_name(const tal_t *ctx, size_t f)
 		NULL,
 		NULL,
 		NULL,
-		NULL, /* 80/81 */
+		"option_simple_taproot", /* 80/81 */
 		NULL,
 		NULL,
 		NULL,

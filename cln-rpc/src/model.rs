@@ -11237,6 +11237,12 @@ pub mod responses {
 	}
 
 	#[derive(Clone, Debug, Deserialize, Serialize)]
+	pub struct ListconfigsConfigsExperimentalsimpletaproot {
+	    pub set: bool,
+	    pub source: String,
+	}
+
+	#[derive(Clone, Debug, Deserialize, Serialize)]
 	pub struct ListconfigsConfigsFeebase {
 	    pub source: String,
 	    pub value_int: u32,
@@ -11661,6 +11667,9 @@ pub mod responses {
 	    #[serde(rename = "experimental-simple-close")]
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub experimental_simple_close: Option<ListconfigsConfigsExperimentalsimpleclose>,
+	    #[serde(rename = "experimental-simple-taproot")]
+	    #[serde(skip_serializing_if = "Option::is_none")]
+	    pub experimental_simple_taproot: Option<ListconfigsConfigsExperimentalsimpletaproot>,
 	    #[serde(rename = "fee-base")]
 	    #[serde(skip_serializing_if = "Option::is_none")]
 	    pub fee_base: Option<ListconfigsConfigsFeebase>,
