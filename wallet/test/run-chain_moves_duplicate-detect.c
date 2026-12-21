@@ -453,6 +453,10 @@ int main(int argc, const char *argv[])
 	struct bitcoin_outpoint outpoint, outpoint2;
 	struct db_stmt *stmt;
 
+	/* Keep compiling this test even when its SQLite fixture is unavailable. */
+	if (!HAVE_SQLITE3)
+		return 0;
+
 	common_setup(argv[0]);
 	close(tmpdir_mkstemp(tmpctx, "ldb-XXXXXX", &filename));
 
