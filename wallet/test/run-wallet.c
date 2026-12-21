@@ -22,6 +22,7 @@ static void test_error(struct lightningd *ld, bool fatal, const char *fmt, va_li
 
 #include "common/scb_wiregen.c"
 #include "wallet/wallet.c"
+#include "wallet/txfilter.c"
 #include "lightningd/hsm_control.c"
 #include "lightningd/htlc_end.c"
 #include "lightningd/peer_control.c"
@@ -570,21 +571,6 @@ enum watch_result onchaind_funding_spent(struct channel *channel UNNEEDED,
 					 const struct bitcoin_tx *tx UNNEEDED,
 					 u32 blockheight UNNEEDED)
 { fprintf(stderr, "onchaind_funding_spent called!\n"); abort(); }
-/* Generated stub for outpointfilter_add */
-void outpointfilter_add(struct outpointfilter *of UNNEEDED,
-			const struct bitcoin_outpoint *outpoint UNNEEDED)
-{ fprintf(stderr, "outpointfilter_add called!\n"); abort(); }
-/* Generated stub for outpointfilter_matches */
-bool outpointfilter_matches(struct outpointfilter *of UNNEEDED,
-			    const struct bitcoin_outpoint *outpoint UNNEEDED)
-{ fprintf(stderr, "outpointfilter_matches called!\n"); abort(); }
-/* Generated stub for outpointfilter_new */
-struct outpointfilter *outpointfilter_new(tal_t *ctx UNNEEDED)
-{ fprintf(stderr, "outpointfilter_new called!\n"); abort(); }
-/* Generated stub for outpointfilter_remove */
-void outpointfilter_remove(struct outpointfilter *of UNNEEDED,
-			   const struct bitcoin_outpoint *outpoint UNNEEDED)
-{ fprintf(stderr, "outpointfilter_remove called!\n"); abort(); }
 /* Generated stub for param_loglevel */
 struct command_result *param_loglevel(struct command *cmd UNNEEDED,
 				      const char *name UNNEEDED,
@@ -2249,6 +2235,108 @@ static bool test_our_addresses_range(struct lightningd *ld, const tal_t *ctx, bo
 	return true;
 }
 
+/* Every spend below @below is pruned, every one at or above it is kept. */
+static bool check_utxoset_pruned_below(struct wallet *w,
+				       const struct bitcoin_outpoint *spent,
+				       u32 first_spendheight, u32 below)
+{
+	u32 last_spendheight = first_spendheight + tal_count(spent) - 1;
+
+	CHECK(wallet_utxoset_oldest_spentheight(tmpctx, w)
+	      == (below > last_spendheight ? 0 : below));
+	for (size_t i = 0; i < tal_count(spent); i++) {
+		bool kept = first_spendheight + i >= below;
+		CHECK(outpointfilter_matches(w->utxoset_outpoints, &spent[i]) == kept);
+		CHECK(tal_count(wallet_utxoset_get_spent(tmpctx, w,
+							 first_spendheight + i))
+		      == kept);
+	}
+	return true;
+}
+
+static bool test_utxoset_prune(struct lightningd *ld, const tal_t *ctx, bool bip86)
+{
+	struct wallet *w = create_test_wallet(ld, ctx, bip86);
+	const u32 created = 1000, first_spend = created + 1;
+	struct bitcoin_outpoint *spent = tal_arr(ctx, struct bitcoin_outpoint, 300);
+	struct bitcoin_outpoint unspent;
+	struct block block;
+	u8 script[BITCOIN_SCRIPTPUBKEY_P2WSH_LEN] = { OP_0, 32 };
+	u32 tip;
+
+	w->owned_outpoints = outpointfilter_new(w);
+	w->utxoset_outpoints = outpointfilter_new(w);
+	db_begin_transaction(w->db);
+
+	memset(&block, 0, sizeof(block));
+	for (block.height = created;
+	     block.height < first_spend + tal_count(spent);
+	     block.height++) {
+		memcpy(&block.blkid, &block.height, sizeof(block.height));
+		wallet_block_add(w, &block);
+	}
+
+	/* One output spent in each block after its creation, as if we
+	 * caught up a long gap without pruning, plus one never spent. */
+	for (size_t i = 0; i < tal_count(spent); i++) {
+		memset(&spent[i], 0, sizeof(spent[i]));
+		memcpy(&spent[i].txid, &i, sizeof(i));
+		wallet_utxoset_add(w, &spent[i], created, i, script,
+				   sizeof(script), AMOUNT_SAT(1000));
+		wallet_outpoint_spend(tmpctx, w, first_spend + i, &spent[i]);
+	}
+	memset(&unspent, 0xFF, sizeof(unspent));
+	unspent.n = 0;
+	wallet_utxoset_add(w, &unspent, created, tal_count(spent), script,
+			   sizeof(script), AMOUNT_SAT(1000));
+	CHECK_MSG(!wallet_err, wallet_err);
+	CHECK(tal_count(wallet_utxoset_get_created(tmpctx, w, created))
+	      == tal_count(spent) + 1);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend, first_spend));
+
+	/* Nothing is old enough yet. */
+	wallet_utxoset_prune(w, UTXO_PRUNE_DEPTH - 1);
+	wallet_utxoset_prune(w, first_spend + UTXO_PRUNE_DEPTH);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend, first_spend));
+
+	/* 25 blocks' worth are old enough: they go in bounded steps. */
+	tip = first_spend + 25 + UTXO_PRUNE_DEPTH;
+	wallet_utxoset_prune(w, tip);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend,
+					 first_spend + UTXO_PRUNE_MAX_BLOCKS));
+	wallet_utxoset_prune(w, tip);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend,
+					 first_spend + 2 * UTXO_PRUNE_MAX_BLOCKS));
+	wallet_utxoset_prune(w, tip);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend, first_spend + 25));
+	wallet_utxoset_prune(w, tip);
+	CHECK(check_utxoset_pruned_below(w, spent, first_spend, first_spend + 25));
+
+	/* Caught up: each new block prunes exactly one block's worth. */
+	for (size_t i = 1; i <= 5; i++) {
+		wallet_utxoset_prune(w, tip + i);
+		CHECK(check_utxoset_pruned_below(w, spent, first_spend,
+						 first_spend + 25 + i));
+	}
+
+	/* Far behind: the backlog drains UTXO_PRUNE_MAX_BLOCKS at a time. */
+	tip = first_spend + tal_count(spent) + UTXO_PRUNE_DEPTH;
+	for (u32 below = first_spend + 30; below < first_spend + tal_count(spent);) {
+		below += UTXO_PRUNE_MAX_BLOCKS;
+		wallet_utxoset_prune(w, tip);
+		CHECK(check_utxoset_pruned_below(w, spent, first_spend, below));
+	}
+
+	/* Unspent entries are never pruned. */
+	CHECK(outpointfilter_matches(w->utxoset_outpoints, &unspent));
+	CHECK(tal_count(wallet_utxoset_get_created(tmpctx, w, created)) == 1);
+	CHECK_MSG(!wallet_err, wallet_err);
+
+	db_commit_transaction(w->db);
+	tal_free(w);
+	return true;
+}
+
 int main(int argc, const char *argv[])
 {
 	common_setup(argv[0]);
@@ -2296,6 +2384,7 @@ int main(int argc, const char *argv[])
 			ok &= test_htlc_crud(ld, tmpctx, bip86);
 			ok &= test_payment_crud(ld, tmpctx, bip86);
 			ok &= test_our_addresses_range(ld, tmpctx, bip86);
+			ok &= test_utxoset_prune(ld, tmpctx, bip86);
 			ok &= test_wallet_payment_status_enum();
 		}
 	}
