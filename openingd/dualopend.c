@@ -1361,29 +1361,19 @@ static void handle_tx_sigs(struct state *state, const u8 *msg)
 		open_err_fatal(state, "Bad tx_signatures %s",
 			       tal_hex(msg, msg));
 
-	/* Maybe they didn't get our channel_ready message ? */
-	if (state->channel_ready[LOCAL]) {
-		if (!state->tx_state->remote_funding_sigs_rcvd) {
-			state->tx_state->remote_funding_sigs_rcvd = true;
-			status_info("Got WIRE_TX_SIGNATURES after channel_ready "
-				    "for channel %s, ignoring: %s",
-				    fmt_channel_id(tmpctx,
-						   &state->channel_id),
-				    tal_hex(tmpctx, msg));
-		} else {
-			status_broken("Got WIRE_TX_SIGNATURES after channel_ready "
-				      "for channel %s, ignoring: %s",
-				      fmt_channel_id(tmpctx,
-						     &state->channel_id),
-				      tal_hex(tmpctx, msg));
-		}
+	/* BOLT #2:
+	 * The receiving node:
+	 *   - if has already sent or received a `channel_ready` message for this
+	 *     channel:
+	 *     - MUST ignore this message
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE]) {
+		status_info("Got WIRE_TX_SIGNATURES after channel_ready "
+			    "for channel %s, ignoring: %s",
+			    fmt_channel_id(tmpctx, &state->channel_id),
+			    tal_hex(tmpctx, msg));
 		return;
 	}
-
-	if (state->channel_ready[REMOTE])
-		open_err_warn(state,
-			      "tx_signatures sent after channel_ready %s",
-			      tal_hex(msg, msg));
 
 	if (!tx_state->psbt)
 		open_err_warn(state,
@@ -1871,7 +1861,7 @@ static bool run_tx_interactive(struct state *state,
 			 *   - if has received 4096 `tx_add_input`
 			 *   messages during this negotiation
 			 */
-			if (++tx_state->tx_msg_count[TX_ADD_INPUT] > MAX_TX_MSG_RCVD) {
+			if (++tx_state->tx_msg_count[TX_ADD_INPUT] >= MAX_TX_MSG_RCVD) {
 				open_abort(state, "Too many `tx_add_input`s"
 					   " received %d", MAX_TX_MSG_RCVD);
 				return false;
@@ -2058,7 +2048,7 @@ static bool run_tx_interactive(struct state *state,
 			 *   - it has received 4096 `tx_add_output`
 			 *   messages during this negotiation
 			 */
-			if (++tx_state->tx_msg_count[TX_ADD_OUTPUT] > MAX_TX_MSG_RCVD) {
+			if (++tx_state->tx_msg_count[TX_ADD_OUTPUT] >= MAX_TX_MSG_RCVD) {
 				open_abort(state,
 					   "Too many `tx_add_output`s"
 					   " received (%d)",
@@ -2625,7 +2615,8 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	state->channel_type =
 		channel_type_accept(state,
 				    open_tlv->channel_type,
-				    state->our_features);
+				    state->our_features,
+				    (state->channel_flags & CHANNEL_FLAGS_ANNOUNCE_CHANNEL) != 0);
 	if (!state->channel_type) {
 		if (state->dev_accept_any_channel_type) {
 			status_unusual("dev-any-channel-type: accepting %s",
@@ -2867,17 +2858,9 @@ static void accepter_start(struct state *state, const u8 *oc2_msg)
 	struct tlv_accept_tlvs *a_tlv = tlv_accept_tlvs_new(tmpctx);
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
-	if (tal_bytelen(state->upfront_shutdown_script[LOCAL])) {
-		a_tlv->upfront_shutdown_script
-			= tal_dup_arr(a_tlv, u8,
-				      state->upfront_shutdown_script[LOCAL],
-				      tal_count(state->upfront_shutdown_script[LOCAL]),
-				      0);
-	}
+	a_tlv->upfront_shutdown_script = state->upfront_shutdown_script[LOCAL];
 
 	/* BOLT #2:
 	 *  - MUST set `channel_type` to the `channel_type` from `open_channel`
@@ -3208,16 +3191,10 @@ static void opener_start(struct state *state, u8 *msg)
 
 	if (!state->upfront_shutdown_script[LOCAL])
 		state->upfront_shutdown_script[LOCAL]
-			= no_upfront_shutdown_script(state, state->developer,
-						     state->our_features,
-						     state->their_features);
+			= no_upfront_shutdown_script(state, state->developer);
 
-	if (tal_bytelen(state->upfront_shutdown_script[LOCAL])) {
-		open_tlv->upfront_shutdown_script =
-			tal_dup_arr(open_tlv, u8,
-				    state->upfront_shutdown_script[LOCAL],
-				    tal_bytelen(state->upfront_shutdown_script[LOCAL]), 0);
-	}
+	open_tlv->upfront_shutdown_script
+		= state->upfront_shutdown_script[LOCAL];
 
 	if (state->requested_lease) {
 		open_tlv->request_funds =
@@ -3712,6 +3689,16 @@ static void rbf_local_start(struct state *state, u8 *msg)
 
 	peer_billboard(false, "channel rbf: init received from master");
 
+	/* BOLT #2:
+	 * The sender of `tx_init_rbf`:
+	 *...
+	 *   - MUST NOT have sent or received a `channel_ready` message.
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE])
+		negotiation_aborted(state,
+				    "Cannot initiate RBF after channel_ready",
+				    true);
+
 	if (!check_funding_feerate(tx_state->feerate_per_kw_funding,
 				   state->tx_state->feerate_per_kw_funding)) {
 		open_abort(state, "Proposed funding feerate (%u) invalid",
@@ -3893,6 +3880,17 @@ static void rbf_remote_start(struct state *state, const u8 *rbf_msg)
 	/* Is this the correct channel? */
 	check_channel_id(state, &cid, &state->channel_id);
 	peer_billboard(false, "channel rbf: init received from peer");
+
+	/* BOLT #2:
+	 * The recipient:
+	 *   - MUST fail the negotiation if they have already sent or received
+	 *     `channel_ready`
+	 */
+	if (state->channel_ready[LOCAL] || state->channel_ready[REMOTE]) {
+		open_abort(state, "%s",
+			   "RBF rejected: channel_ready already exchanged");
+		goto free_rbf_ctx;
+	}
 
 	/* Have you sent us everything we need yet ? */
 	if (!state->tx_state->remote_funding_sigs_rcvd)
@@ -4148,6 +4146,9 @@ check_future_dataloss_fields(struct state *state,
 
 	/* We're always at zero in dualopend */
 	assert(next_revocation_number > 0);
+
+	if (next_revocation_number - 1 >= SHACHAIN_MAX_COMMITS)
+		open_err_fatal(state, "Invalid next_revocation_number value");
 
 	msg = towire_hsmd_check_future_secret(NULL,
 					      next_revocation_number - 1,

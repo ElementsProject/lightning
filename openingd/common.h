@@ -35,10 +35,7 @@ bool anchors_negotiated(struct feature_set *our_features,
 struct amount_sat max_channel_funding(const struct feature_set *our_features,
 				      const u8 *their_features);
 
-u8 *no_upfront_shutdown_script(const tal_t *ctx,
-			       bool developer,
-			       struct feature_set *our_features,
-			       const u8 *their_features);
+u8 *no_upfront_shutdown_script(const tal_t *ctx, bool developer);
 
 void validate_initial_commitment_signature(int hsm_fd,
 					   struct bitcoin_tx *tx,

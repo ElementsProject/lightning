@@ -260,6 +260,27 @@ int main(int argc, char *argv[])
 	assert(secret_eq_consttime(&baseline->secrets.htlc_basepoint_secret,
 				   &info->secrets.htlc_basepoint_secret));
 
+	/* Shachain index 0 is the raw shaseed and must never be used. */
+	{
+		const u64 max_valid = SHACHAIN_MAX_COMMITS - 1;
+		struct secret s;
+		struct pubkey p;
+		struct shachain chain;
+
+		assert(shachain_index(max_valid) == 1);
+		assert(per_commit_secret(&baseline->shaseed, &s, max_valid));
+		assert(memcmp(s.data, baseline->shaseed.u.u8,
+			      sizeof(s.data)) != 0);
+		assert(per_commit_point(&baseline->shaseed, &p, max_valid));
+
+		assert(!per_commit_secret(&baseline->shaseed, &s, max_valid + 1));
+		assert(!per_commit_point(&baseline->shaseed, &p, max_valid + 1));
+		assert(!per_commit_secret(&baseline->shaseed, &s, max_valid + 2));
+
+		shachain_init(&chain);
+		assert(!shachain_get_secret(&chain, max_valid + 1, &s));
+	}
+
 	tal_free(ctx);
 	common_shutdown();
 	return 0;

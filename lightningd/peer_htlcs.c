@@ -2764,7 +2764,7 @@ void peer_got_revoke(struct channel *channel, const u8 *msg)
 		  "got revoke %"PRIu64": %zu changed",
 		  revokenum, tal_count(changed));
 
-	if (revokenum >= (1ULL << 48)) {
+	if (revokenum >= SHACHAIN_MAX_COMMITS) {
 		channel_internal_error(channel, "got_revoke: too many txs %"PRIu64,
 				    revokenum);
 		return;

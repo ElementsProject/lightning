@@ -1327,7 +1327,8 @@ static struct command_result *json_fundchannel_start(struct command *cmd,
 		if (!cmd->ld->dev_any_channel_type &&
 		    !channel_type_accept(tmpctx,
 					 ctype->features,
-					 cmd->ld->our_features)) {
+					 cmd->ld->our_features,
+					 *announce_channel)) {
 			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
 					    "channel_type not supported");
 		}

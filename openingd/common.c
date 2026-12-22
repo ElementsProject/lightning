@@ -228,10 +228,7 @@ bool check_dust_limit(const tal_t *ctx,
 	return true;
 }
 
-u8 *no_upfront_shutdown_script(const tal_t *ctx,
-			       bool developer,
-			       struct feature_set *our_features,
-			       const u8 *their_features)
+u8 *no_upfront_shutdown_script(const tal_t *ctx, bool developer)
 {
 	if (developer) {
 		/* This is a hack, for feature testing */
@@ -242,18 +239,10 @@ u8 *no_upfront_shutdown_script(const tal_t *ctx,
 
 	/* BOLT #2:
 	 *
-	 * - if both nodes advertised the `option_upfront_shutdown_script`
-	 *   feature:
-	 *   - MUST include `upfront_shutdown_script` with either a valid
-	 *     `shutdown_scriptpubkey` as required by `shutdown`
-	 *     `scriptpubkey`, or a zero-length `shutdown_scriptpubkey`
-	 *     (ie. `0x0000`).
+	 * - if it includes `open_channel_tlvs`:
+	 *   - MUST include `upfront_shutdown_script`.
 	 */
-	if (feature_negotiated(our_features, their_features,
-			       OPT_UPFRONT_SHUTDOWN_SCRIPT))
-		return tal_arr(ctx, u8, 0);
-
-	return NULL;
+	return tal_arr(ctx, u8, 0);
 }
 
 bool anchors_negotiated(struct feature_set *our_features,

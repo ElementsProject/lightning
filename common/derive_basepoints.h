@@ -130,15 +130,19 @@ bool per_commit_point(const struct sha256 *shaseed,
 
 /* BOLT #3:
  *
+ * Up to (2^48 - 1) per-commitment secrets can be generated.
+ *
  * The first secret used:
  *   - MUST be index 281474976710655,
  *     - and from there, the index is decremented.
  */
+#define SHACHAIN_MAX_COMMITS ((1ULL << SHACHAIN_BITS) - 1)
+
 static inline u64 shachain_index(u64 per_commit_index)
 {
-	BUILD_ASSERT((1ULL << SHACHAIN_BITS)-1 == 281474976710655);
-	assert(per_commit_index < (1ULL << SHACHAIN_BITS));
-	return (1ULL << SHACHAIN_BITS)-1 - per_commit_index;
+	BUILD_ASSERT(SHACHAIN_MAX_COMMITS == 281474976710655);
+	assert(per_commit_index < SHACHAIN_MAX_COMMITS);
+	return SHACHAIN_MAX_COMMITS - per_commit_index;
 }
 
 static inline u64 revocations_received(const struct shachain *shachain)

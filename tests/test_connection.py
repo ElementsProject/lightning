@@ -14,6 +14,7 @@ from utils import (
     check_coin_moves, first_channel_id, account_balance, basic_fee,
     scriptpubkey_addr, default_ln_port,
     mine_funding_to_announce, first_scid,
+    raw_wire_connect, read_wire_msg_type,
     CHANNEL_SIZE
 )
 from pyln.testing.utils import VALGRIND, ASAN, EXPERIMENTAL_DUAL_FUND, FUNDAMOUNT, RUST, SLOW_MACHINE
@@ -6332,3 +6333,92 @@ def test_oversized_gossip_no_stall(node_factory):
         )
 
     lconn.connection.close()
+
+
+@pytest.mark.parametrize(
+    'drop_msgs,wait_log',
+    [
+        (['$WIRE_ANNOUNCEMENT_SIGNATURES'], 'CGOSSIP_WAITING_FOR_MATCHING_PEER_SIGS'),
+        (['$WIRE_ANNOUNCEMENT_SIGNATURES', '$WIRE_CHANNEL_READY'], 'peer_out WIRE_CHANNEL_READY'),
+    ],
+)
+def test_reestablish_retransmit_ann_sigs(node_factory, bitcoind, drop_msgs, wait_log):
+    """BOLT #2: set retransmit_flags bit 0 when peer announcement_signatures are needed."""
+    l2priv = '02' * 32
+    l1, l2 = node_factory.get_nodes(
+        2,
+        opts=[
+            {'may_reconnect': True},
+            {
+                'dev-force-privkey': l2priv,
+                'may_reconnect': True,
+                'disconnect': drop_msgs,
+            },
+        ],
+    )
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6)
+    bitcoind.generate_block(3, wait_for_mempool=1)
+
+    l1.daemon.wait_for_log(wait_log)
+    l2_id = l2.info['id']
+    l2.stop()
+    wait_for(lambda: l1.rpc.getpeer(l2_id)['connected'] is False)
+
+    lc = raw_wire_connect(l2priv, l1)
+    try:
+        msg = read_wire_msg_type(lc, 136)
+        tlvs = TlvPayload.from_bytes(msg[115:], skip_length=True)
+        my_locked = tlvs.get(5)
+        assert my_locked is not None
+        assert len(my_locked.value) == 33
+        retransmit_flags = my_locked.value[32]
+        assert retransmit_flags & 1 == 1
+    finally:
+        lc.connection.close()
+
+
+def test_reestablish_legacy_ignores_per_commitment_point(node_factory, bitcoind):
+    """BOLT #2: ignore my_current_per_commitment_point even without static_remotekey."""
+    l2priv = '04' * 32
+    l1, l2 = node_factory.get_nodes(
+        2,
+        opts=[
+            {'may_reconnect': True, 'dev-any-channel-type': None},
+            {'dev-force-privkey': l2priv, 'dev-any-channel-type': None},
+        ],
+    )
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6, channel_type=[])
+    bitcoind.generate_block(6, wait_for_mempool=1)
+    l1.daemon.wait_for_log('State changed from CHANNELD_AWAITING_LOCKIN to CHANNELD_NORMAL')
+
+    channel_id = first_channel_id(l1, l2)
+    l2_id = l2.info['id']
+    l2.stop()
+    wait_for(lambda: l1.rpc.getpeer(l2_id)['connected'] is False)
+
+    lc = raw_wire_connect(l2priv, l1)
+    try:
+        read_wire_msg_type(lc, 136)
+
+        # Send a valid point (l1's pubkey) that does NOT match l2's per_commitment_point.
+        lc.send_message(
+            bytes.fromhex('0088')
+            + bytes.fromhex(channel_id)
+            + (1).to_bytes(8, 'big')
+            + (0).to_bytes(8, 'big')
+            + bytes(32)
+            + bytes.fromhex(l1.info['id'])
+        )
+
+        # Wait for either reestablish completion or a per_commitment_point rejection.
+        l1.daemon.wait_for_log(
+            r'channel_gossip: reestablished|bad reestablish: remote'
+        )
+        assert not l1.daemon.is_in_log('my_current_per_commitment_point')
+        assert l1.daemon.is_in_log('channel_gossip: reestablished')
+    finally:
+        lc.connection.close()

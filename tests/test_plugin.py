@@ -795,7 +795,7 @@ def test_openchannel_hook(node_factory, bitcoind):
         'htlc_minimum_msat': 0,
         'id': l1.info['id'],
         'max_accepted_htlcs': '483',
-        'max_htlc_value_in_flight_msat': 18446744073709551615,
+        'max_htlc_value_in_flight_msat': 2100000000000000000,
         'to_self_delay': '5',
     }
 

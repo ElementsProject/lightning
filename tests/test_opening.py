@@ -1,9 +1,10 @@
 from fixtures import *  # noqa: F401,F403
 from fixtures import TEST_NETWORK
 from pyln.client import RpcError, Millisatoshi
+from pyln.proto.onion import TlvPayload
 from utils import (
     only_one, wait_for, sync_blockheight, first_channel_id, calc_lease_fee, check_coin_moves,
-    scriptpubkey_addr, TIMEOUT
+    scriptpubkey_addr, raw_wire_connect, read_wire_msg_type, TIMEOUT
 )
 from pyln.testing.utils import FUNDAMOUNT, VALGRIND
 from bitcoin.rpc import JSONRPCError
@@ -4309,3 +4310,228 @@ def test_openingd_dev_memleak_during_hook(node_factory, executor):
     finally:
         open(release_file, 'w').close()
     fut.result()
+
+
+@pytest.mark.parametrize(
+    'dual_fund,upfront_feature',
+    [(False, False), (True, True), (True, False)],
+)
+def test_open_includes_empty_upfront_shutdown(node_factory, dual_fund, upfront_feature):
+    """BOLT #2: include empty upfront_shutdown_script TLV whenever open/accept TLVs are sent."""
+    if dual_fund and TEST_NETWORK != 'regtest':
+        pytest.skip('elementsd doesnt yet support PSBT features we need')
+    base = {'log-level': 'io'}
+    if dual_fund:
+        base['experimental-dual-fund'] = None
+    l2_opts = dict(base)
+    if not upfront_feature:
+        l2_opts['dev-force-features'] = '-5'
+
+    l1, l2 = node_factory.get_nodes(2, opts=[base, l2_opts])
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6)
+
+    if dual_fund:
+        open_hex, open_off = '0040', 346
+        accept_hex, accept_off = '0041', 305
+    else:
+        open_hex, open_off = '0020', 321
+        accept_hex, accept_off = '0021', 272
+
+    open_line = l1.daemon.wait_for_log(rf'\[OUT\] ({open_hex}[0-9a-f]+)')
+    open_msg = bytes.fromhex(re.search(rf'\[OUT\] ({open_hex}[0-9a-f]+)', open_line).group(1))
+    open_tlvs = TlvPayload.from_bytes(open_msg[open_off:], skip_length=True)
+    assert open_tlvs.get(1) is not None
+    assert open_tlvs.get(0) is not None
+    assert open_tlvs.get(0).value == b''
+
+    accept_line = l2.daemon.wait_for_log(rf'\[OUT\] ({accept_hex}[0-9a-f]+)')
+    accept_msg = bytes.fromhex(re.search(rf'\[OUT\] ({accept_hex}[0-9a-f]+)', accept_line).group(1))
+    accept_tlvs = TlvPayload.from_bytes(accept_msg[accept_off:], skip_length=True)
+    assert accept_tlvs.get(1) is not None
+    assert accept_tlvs.get(0) is not None
+    assert accept_tlvs.get(0).value == b''
+
+
+@unittest.skipIf(
+    TEST_NETWORK != 'regtest',
+    'elementsd doesnt yet support PSBT features we need',
+)
+def test_v2_post_channel_ready_rbf_and_sigs(node_factory):
+    """BOLT #2: ignore tx_signatures and reject tx_init_rbf after channel_ready."""
+    l2priv = '03' * 32
+    l1, l2 = node_factory.get_nodes(
+        2,
+        opts=[
+            {
+                'experimental-dual-fund': None,
+                'may_reconnect': True,
+            },
+            {
+                'experimental-dual-fund': None,
+                'dev-force-privkey': l2priv,
+            },
+        ],
+    )
+    l2.fundwallet(10**7)
+    l2.rpc.connect(l1.info['id'], 'localhost', l1.port)
+    fc = l2.rpc.fundchannel(l1.info['id'], 10**6)
+    channel_id = fc['channel_id']
+    funding_txid = fc['txid']
+
+    l2_id = l2.info['id']
+    l2.stop()
+    wait_for(lambda: l1.rpc.getpeer(l2_id)['connected'] is False)
+
+    lc = raw_wire_connect(l2priv, l1)
+    try:
+        read_wire_msg_type(lc, 136)
+
+        lc.send_message(
+            bytes.fromhex('0088')
+            + bytes.fromhex(channel_id)
+            + (1).to_bytes(8, 'big')
+            + (0).to_bytes(8, 'big')
+            + bytes(32)
+            + bytes.fromhex(l2_id)
+        )
+
+        # Send channel_ready (36) from peer while l1 is still in DUALOPEND_AWAITING_LOCKIN.
+        lc.send_message(
+            (36).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + bytes.fromhex(l2_id)
+        )
+        l1.daemon.wait_for_log('Got channel_ready')
+
+        # tx_signatures (71) after remote channel_ready must be ignored (no warning/disconnect).
+        lc.send_message(
+            (71).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + bytes.fromhex(funding_txid)[::-1]
+            + (0).to_bytes(2, 'big')
+        )
+
+        # tx_init_rbf (72) after remote channel_ready must be rejected with tx_abort (74).
+        lc.send_message(
+            (72).to_bytes(2, 'big')
+            + bytes.fromhex(channel_id)
+            + (0).to_bytes(4, 'big')
+            + (100000).to_bytes(4, 'big')
+        )
+
+        got_abort = False
+        for _ in range(20):
+            reply = lc.read_message()
+            mtype = int.from_bytes(reply[:2], 'big')
+            assert mtype != 1, f'Unexpected warning: {reply[36:]!r}'
+            if mtype == 74:  # tx_abort
+                got_abort = True
+                break
+        assert got_abort, 'Expected tx_abort for tx_init_rbf after channel_ready'
+        l1.daemon.wait_for_log('Got WIRE_TX_SIGNATURES after channel_ready')
+    finally:
+        lc.connection.close()
+
+
+@pytest.mark.parametrize('dual_fund', [False, True])
+def test_announce_scid_alias_rejected(node_factory, dual_fund):
+    """BOLT #2: reject announce_channel=1 combined with option_scid_alias on send and receive."""
+    if dual_fund and TEST_NETWORK != 'regtest':
+        pytest.skip('elementsd doesnt yet support PSBT features we need')
+    base = {'experimental-dual-fund': None} if dual_fund else {}
+    l1, l2, l3 = node_factory.get_nodes(
+        3, opts=[base, base, {**base, 'dev-any-channel-type': None}]
+    )
+    l1.fundwallet(10**7)
+    l3.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l3.rpc.connect(l2.info['id'], 'localhost', l2.port)
+
+    scid_alias_ctype = [12, 46]
+
+    # Sender must refuse announce=True with option_scid_alias.
+    with pytest.raises(RpcError, match=r'channel_type not supported'):
+        l1.rpc.fundchannel(
+            l2.info['id'], 10**6, announce=True, channel_type=scid_alias_ctype
+        )
+
+    # Receiver must refuse announce=True with option_scid_alias even if sender forces it.
+    with pytest.raises(RpcError, match=r'Did not support channel_type'):
+        l3.rpc.fundchannel(
+            l2.info['id'], 10**6, announce=True, channel_type=scid_alias_ctype
+        )
+
+    # Unannounced channel with option_scid_alias still succeeds.
+    l1.rpc.fundchannel(
+        l2.info['id'], 10**6, announce=False, channel_type=scid_alias_ctype
+    )
+
+
+@unittest.skipIf(
+    TEST_NETWORK != 'regtest',
+    'elementsd doesnt yet support PSBT features we need',
+)
+def test_v2_tx_add_output_4096_cap(node_factory, bitcoind):
+    """BOLT #2: fail v2 tx negotiation upon receiving the 4096th tx_add_output."""
+    import socket
+    import struct
+    from coincurve import PrivateKey as CCPrivateKey
+
+    l1 = node_factory.get_node(options={'experimental-dual-fund': None})
+    chain_hash = bytes.fromhex(bitcoind.rpc.getblockhash(0))[::-1]
+
+    lc = raw_wire_connect(bytes([8] * 32), l1)
+    try:
+        lc.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        lc.connection.settimeout(15)
+
+        keys = [
+            CCPrivateKey((i + 1).to_bytes(32, 'big')).public_key.format(compressed=True)
+            for i in range(7)
+        ]
+        temp_cid = hashlib.sha256(bytes(33) + keys[1]).digest()
+        open2 = b''.join([
+            struct.pack('>H', 64),
+            chain_hash,
+            temp_cid,
+            struct.pack('>IIQQQQHHI', 253, 253, 100_000, 546, 100_000_000, 0, 6, 30, 0),
+            *keys,
+            b'\x00',
+            bytes.fromhex('0103401000'),
+        ])
+        lc.send_message(open2)
+        reply = read_wire_msg_type(lc, 65)  # accept_channel2
+
+        # Compute final channel_id from both revocation basepoints.
+        their_rev = reply[107:140]
+        cid = hashlib.sha256(min(keys[1], their_rev) + max(keys[1], their_rev)).digest()
+        script = b'\x00\x14' + bytes(20)
+
+        def read_tx_reply():
+            while True:
+                r = lc.read_message()
+                mt = int.from_bytes(r[:2], 'big')
+                if mt in (70, 74, 17, 1):
+                    return mt, r
+
+        for i in range(4096):
+            serial = 2 * i
+            lc.send_message(
+                struct.pack('>H', 67)
+                + cid
+                + struct.pack('>QQH', serial, 10_000, len(script))
+                + script
+            )
+            mt, r = read_tx_reply()
+            if i < 4095:
+                assert mt == 70, f'Unexpected message {mt} at i={i}: {r[36:]!r}'
+                lc.send_message(struct.pack('>H', 69) + cid + struct.pack('>Q', serial))
+                mt2, _ = read_tx_reply()
+                assert mt2 == 70
+            else:
+                assert mt == 74, f'Expected tx_abort (74) on 4096th tx_add_output, got {mt}'
+                lc.send_message(struct.pack('>H', 74) + cid + struct.pack('>H', 0))
+    finally:
+        lc.connection.close()
