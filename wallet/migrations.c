@@ -153,6 +153,33 @@ void migrate_backfill_unconfirmed_txs(struct lightningd *ld UNNEEDED,
 	db_exec_prepared_v2(take(stmt));
 }
 
+/* Outputs spent before we recorded heights (2018) have only their status to
+ * say so, and migrate_backfill_bwatch_tables() didn't look at that: they came
+ * back as unspent and unconfirmed.  Mark them spent again.
+ *
+ * A reorg also clears both heights but not the status.  We can tell those
+ * apart: they have a transactions entry, and that table is newer than the
+ * heights.  The real spend height is unknown: a reorg never clears 0. */
+void migrate_mark_old_spent_outputs(struct lightningd *ld UNNEEDED,
+				    struct db *db)
+{
+	struct db_stmt *stmt;
+
+	stmt = db_prepare_v2(db,
+		SQL("UPDATE our_outputs SET spendheight = 0 "
+		    "WHERE spendheight IS NULL AND blockheight = 0 "
+		    "AND EXISTS (SELECT 1 FROM outputs "
+		    "            WHERE outputs.prev_out_tx = our_outputs.txid "
+		    "            AND outputs.prev_out_index = our_outputs.outnum "
+		    /* 2 is OUTPUT_STATE_SPENT */
+		    "            AND outputs.status = 2 "
+		    "            AND outputs.confirmation_height IS NULL "
+		    "            AND outputs.spend_height IS NULL) "
+		    "AND NOT EXISTS (SELECT 1 FROM transactions "
+		    "                WHERE transactions.id = our_outputs.txid);"));
+	db_exec_prepared_v2(take(stmt));
+}
+
 /* Do not reorder or remove elements from this array, it is used to
  * migrate existing databases from a previous state, based on the
  * string indices */
@@ -1294,6 +1321,8 @@ static const struct db_migration dbmigrations[] = {
      * our_addresses population and listaddresses). */
     {SQL("CREATE INDEX addresses_keyidx_idx ON addresses (keyidx)"), NULL,
      SQL("DROP INDEX addresses_keyidx_idx"), NULL},
+    /* No revert needed: the legacy outputs table is not changed */
+    {NULL, migrate_mark_old_spent_outputs, NULL, NULL},
 };
 
 const struct db_migration *get_db_migrations(size_t *num)

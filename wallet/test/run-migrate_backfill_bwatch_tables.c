@@ -383,6 +383,87 @@ static void test_backfill_without_bwatch_tables(void)
 	tal_free(db);
 }
 
+/* Legacy rows which are marked spent (status 2), but have no spend_height. */
+static const char *old_spent_stmts[] = {
+	/* 9: spent before we recorded either height. */
+	SQL("INSERT INTO outputs (prev_out_tx, prev_out_index, value, type, status, keyindex, "
+	    " confirmation_height, spend_height, scriptpubkey) "
+	    "VALUES (X'0909090909090909090909090909090909090909090909090909090909090909', 0, "
+	    " 9000000, 0, 2, 9, NULL, NULL, "
+	    " X'0014090909090909090909090909090909090909ff09');"),
+	/* 9, output 1: same tx, but not spent. */
+	SQL("INSERT INTO outputs (prev_out_tx, prev_out_index, value, type, status, keyindex, "
+	    " confirmation_height, spend_height, scriptpubkey) "
+	    "VALUES (X'0909090909090909090909090909090909090909090909090909090909090909', 1, "
+	    " 9000001, 0, 0, 10, NULL, NULL, "
+	    " X'0014090909090909090909090909090909090909ff0a');"),
+	/* 10: confirmed, so it may only have been marked spent at broadcast. */
+	SQL("INSERT INTO outputs (prev_out_tx, prev_out_index, value, type, status, keyindex, "
+	    " confirmation_height, spend_height, scriptpubkey) "
+	    "VALUES (X'1010101010101010101010101010101010101010101010101010101010101010', 0, "
+	    " 10000000, 0, 2, 11, 100, NULL, "
+	    " X'0014101010101010101010101010101010101010ff10');"),
+	/* 11 (0x0b): a reorg cleared both heights.  Its tx is in transactions. */
+	SQL("INSERT INTO outputs (prev_out_tx, prev_out_index, value, type, status, keyindex, "
+	    " confirmation_height, spend_height, scriptpubkey) "
+	    "VALUES (X'0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b', 0, "
+	    " 11000000, 0, 2, 12, NULL, NULL, "
+	    " X'00140b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0bff0b');"),
+};
+
+/* How many our_outputs rows differ from the copy in our_outputs_before? */
+static size_t count_changed_outputs(struct db *db)
+{
+	return count_rows(db, SQL("SELECT COUNT(*) FROM"
+				  " (SELECT * FROM our_outputs"
+				  "  EXCEPT SELECT * FROM our_outputs_before)"));
+}
+
+/* Expects a database which already ran the backfill on setup_stmts. */
+static void test_mark_old_spent_outputs(struct db *db)
+{
+	struct db_stmt *stmt;
+	size_t num_outputs;
+
+	/* Nothing to repair here: every row must stay exactly as it was. */
+	stmt = db_prepare_v2(db, SQL("CREATE TABLE our_outputs_before AS"
+				     " SELECT * FROM our_outputs"));
+	db_exec_prepared_v2(take(stmt));
+	num_outputs = count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs"));
+	migrate_mark_old_spent_outputs(NULL, db);
+	assert(count_changed_outputs(db) == 0);
+	assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs")) == num_outputs);
+
+	/* The backfill brings the old spent outputs back as unspent. */
+	for (size_t i = 0; i < ARRAY_SIZE(old_spent_stmts); i++) {
+		stmt = db_prepare_v2(db, old_spent_stmts[i]);
+		db_exec_prepared_v2(take(stmt));
+	}
+	migrate_backfill_bwatch_tables(NULL, db);
+	num_outputs += ARRAY_SIZE(old_spent_stmts);
+	assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs")) == num_outputs);
+	assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs"
+				  " WHERE txid = X'0909090909090909090909090909090909090909090909090909090909090909'"
+				  " AND spendheight IS NULL")) == 2);
+
+	stmt = db_prepare_v2(db, SQL("DROP TABLE our_outputs_before"));
+	db_exec_prepared_v2(take(stmt));
+	stmt = db_prepare_v2(db, SQL("CREATE TABLE our_outputs_before AS"
+				     " SELECT * FROM our_outputs"));
+	db_exec_prepared_v2(take(stmt));
+
+	/* Only output 0 of tx 9 changes, and a second run changes nothing. */
+	for (size_t i = 0; i < 2; i++) {
+		migrate_mark_old_spent_outputs(NULL, db);
+		assert(count_changed_outputs(db) == 1);
+		assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs"
+					  " WHERE txid = X'0909090909090909090909090909090909090909090909090909090909090909'"
+					  " AND outnum = 0 AND blockheight = 0"
+					  " AND spendheight = 0")) == 1);
+		assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs")) == num_outputs);
+	}
+}
+
 int main(int argc, const char *argv[])
 {
 	char *dsn, *filename;
@@ -518,6 +599,8 @@ int main(int argc, const char *argv[])
 	migrate_backfill_bwatch_tables(NULL, db);
 	assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_outputs")) == 7);
 	assert(count_rows(db, SQL("SELECT COUNT(*) FROM our_txs")) == 1);
+
+	test_mark_old_spent_outputs(db);
 
 	db_commit_transaction(db);
 	unlink(filename);
