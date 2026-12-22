@@ -129,50 +129,23 @@ where
         let mut rpc_open = true;
         let mut log_open = true;
 
-        loop {
+        let drain = loop {
+            match shutdown_rx.try_recv() {
+                Ok(drain) => break drain,
+                Err(oneshot::error::TryRecvError::Closed) => break false,
+                Err(oneshot::error::TryRecvError::Empty) => {}
+            }
+
             let mut flush_ack = None;
             tokio::select! {
                 res = &mut shutdown_rx => {
-                    if res.unwrap_or(false) {
-                        rpc_rx.close();
-                        log_rx.close();
-                        let mut pending = 0usize;
-                        while let Some(msg) = rpc_rx.recv().await {
-                            if out.feed(&msg).await.is_err() {
-                                return out;
-                            }
-                            pending += 1;
-                            if pending >= MAX_BATCH {
-                                if SinkExt::<&serde_json::Value>::flush(&mut out).await.is_err() {
-                                    return out;
-                                }
-                                pending = 0;
-                            }
-                        }
-                        while let Some(entry) = log_rx.recv().await {
-                            let notif = logging::LogNotification::new(&entry);
-                            if out.feed(&notif).await.is_err() {
-                                return out;
-                            }
-                            pending += 1;
-                            if pending >= MAX_BATCH {
-                                if SinkExt::<&serde_json::Value>::flush(&mut out).await.is_err() {
-                                    return out;
-                                }
-                                pending = 0;
-                            }
-                        }
-                        if pending > 0 {
-                            let _ = SinkExt::<&serde_json::Value>::flush(&mut out).await;
-                        }
-                    }
-                    break;
+                    break res.unwrap_or(false);
                 }
                 res = handshake_rx.recv(), if handshake_open => match res {
                     Some((msg, ack)) => {
                         if let Err(e) = out.feed(&msg).await {
                             let _ = ack.send(Err(e));
-                            break;
+                            break false;
                         }
                         flush_ack = Some(ack);
                     }
@@ -184,7 +157,7 @@ where
                 res = rpc_rx.recv(), if rpc_open => match res {
                     Some(msg) => {
                         if out.feed(&msg).await.is_err() {
-                            break;
+                            break false;
                         }
                     }
                     None => {
@@ -196,7 +169,7 @@ where
                     Some(entry) => {
                         let notif = logging::LogNotification::new(&entry);
                         if out.feed(&notif).await.is_err() {
-                            break;
+                            break false;
                         }
                     }
                     None => {
@@ -204,7 +177,7 @@ where
                         continue;
                     }
                 },
-                else => break,
+                else => break false,
             }
 
             // Batch any immediately queued messages before a single flush.
@@ -236,7 +209,47 @@ where
             if let Some(ack) = flush_ack {
                 let _ = ack.send(flush_res);
             } else if flush_res.is_err() {
-                break;
+                break false;
+            }
+        };
+
+        if drain {
+            rpc_rx.close();
+            log_rx.close();
+            let mut pending = 0usize;
+            while let Some(msg) = rpc_rx.recv().await {
+                if out.feed(&msg).await.is_err() {
+                    return out;
+                }
+                pending += 1;
+                if pending >= MAX_BATCH {
+                    if SinkExt::<&serde_json::Value>::flush(&mut out)
+                        .await
+                        .is_err()
+                    {
+                        return out;
+                    }
+                    pending = 0;
+                }
+            }
+            while let Some(entry) = log_rx.recv().await {
+                let notif = logging::LogNotification::new(&entry);
+                if out.feed(&notif).await.is_err() {
+                    return out;
+                }
+                pending += 1;
+                if pending >= MAX_BATCH {
+                    if SinkExt::<&serde_json::Value>::flush(&mut out)
+                        .await
+                        .is_err()
+                    {
+                        return out;
+                    }
+                    pending = 0;
+                }
+            }
+            if pending > 0 {
+                let _ = SinkExt::<&serde_json::Value>::flush(&mut out).await;
             }
         }
         out
@@ -2157,6 +2170,117 @@ mod test {
         let second = master_read.next().await.unwrap().unwrap().unwrap();
         assert_eq!(second["method"], "bye");
         assert_eq!(second["params"]["bye"]["seq"], 2);
+
+        assert!(master_read.next().await.is_none());
+        join_task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_shutdown_drains_queued_logs_before_join_returns() {
+        use tracing_subscriber::prelude::*;
+
+        let (_master_write, plugin_read) = tokio::io::duplex(4096);
+        let (plugin_write, master_read) = tokio::io::duplex(4096);
+        let framed_in = FramedRead::new(plugin_read, JsonRpcCodec::default());
+        let mut master_read = FramedRead::new(master_read, JsonCodec::default());
+
+        let (handshake_tx, handshake_rx) = mpsc::channel(1);
+        let (sender, rpc_rx) = mpsc::channel(64);
+        let (log_tx, log_rx) = mpsc::unbounded_channel();
+        let (writer_shutdown_tx, writer_shutdown_rx) = oneshot::channel();
+        drop(handshake_tx);
+
+        let writer_handle = spawn_output_writer(
+            plugin_write,
+            handshake_rx,
+            rpc_rx,
+            log_rx,
+            writer_shutdown_rx,
+        );
+
+        let (wait_handle, _) = tokio::sync::watch::channel(ShutdownState::Running);
+        let plugin = Plugin {
+            state: (),
+            options: Arc::new(HashMap::new()),
+            option_values: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            configuration: Arc::new(dummy_configuration()),
+            wait_handle,
+            sender,
+        };
+
+        let driver = PluginDriver {
+            plugin: plugin.clone(),
+            rpcmethods: HashMap::new(),
+            setconfig_callback: None,
+            hooks: HashMap::new(),
+            subscriptions: HashMap::new(),
+            wildcard_subscription: None,
+        };
+
+        let joiner = plugin.wait_handle.clone();
+        tokio::spawn(async move {
+            struct ShutdownGuard(tokio::sync::watch::Sender<ShutdownState>);
+            impl Drop for ShutdownGuard {
+                fn drop(&mut self) {
+                    self.0.send_replace(ShutdownState::Stopped);
+                }
+            }
+
+            let mut _keep_output = None;
+            let _guard = ShutdownGuard(joiner);
+            let drain = driver.run(framed_in).await.is_ok();
+            let _ = writer_shutdown_tx.send(drain);
+            _keep_output = writer_handle.await.ok();
+        });
+
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::registry().with(crate::logging::test_layer(log_tx)),
+        );
+
+        // Block the writer inside flush() on an oversized log entry so later
+        // entries stay queued in `log_rx` when shutdown arrives.
+        let blocker_msg = format!("block: {}", "b".repeat(6000));
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::warn!("{blocker_msg}");
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+
+        let large_msg = format!("fatal: {}", "x".repeat(12_000));
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::warn!("failed to start");
+            tracing::warn!("{large_msg}");
+        });
+        plugin.shutdown().unwrap();
+
+        let join_plugin = plugin.clone();
+        let join_task = tokio::spawn(async move { join_plugin.join().await });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!join_task.is_finished());
+
+        let blocker = master_read.next().await.unwrap().unwrap().unwrap();
+        assert_eq!(blocker["method"], "log");
+        assert_eq!(blocker["params"]["message"], blocker_msg);
+
+        // Writer now hits the shutdown drain with both remaining logs queued
+        // and blocks again flushing `large_msg`.
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!join_task.is_finished());
+
+        let first = master_read.next().await.unwrap().unwrap().unwrap();
+        assert_eq!(first["method"], "log");
+        assert_eq!(first["params"]["level"], "warn");
+        assert_eq!(first["params"]["message"], "failed to start");
+
+        let second = master_read.next().await.unwrap().unwrap().unwrap();
+        assert_eq!(second["method"], "log");
+        assert_eq!(second["params"]["level"], "warn");
+        assert_eq!(second["params"]["message"], large_msg);
 
         assert!(master_read.next().await.is_none());
         join_task.await.unwrap().unwrap();
