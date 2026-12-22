@@ -1828,7 +1828,6 @@ bool peer_start_channeld(struct channel *channel,
 	bool ignore_fee_limits;
 	struct channel_inflight *inflight;
 	struct inflight **inflights;
-	struct bitcoin_txid txid;
 
 	hsmfd = hsm_get_client_fd(ld, &channel->peer->id,
 				  channel->dbid,
@@ -2068,14 +2067,14 @@ bool peer_start_channeld(struct channel *channel,
 	if (!reconnected)
 		channel_gossip_channel_reestablished(channel, false);
 
-	/* FIXME: DTODO: Use a pointer to a txid instead of zero'ing one out. */
-	memset(&txid, 0, sizeof(txid));
-
-	/* Artificial confirmation event for zeroconf */
+	/* Artificial confirmation event for zeroconf.  Always sent: JIT funders
+	 * only broadcast once the HTLC is accepted, so holding channel_ready
+	 * would deadlock.  zeroconf-require-funding-seen instead gates our own
+	 * HTLCs over it (channel_zeroconf_funding_unseen()). */
 	subd_send_msg(channel->owner,
 		      take(towire_channeld_funding_depth(
 			   NULL, channel->scid, 0, false,
-			   &txid)));
+			   &channel->funding.txid)));
 	return true;
 }
 
