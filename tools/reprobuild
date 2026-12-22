@@ -1309,9 +1309,12 @@ class Driver:
             # the tag is pushed -- but the release page is the thing people
             # read, and the runbook has always had the captain check it and
             # publish it by hand.  Creating it published would skip that
-            # step silently.
+            # step silently.  "Latest" follows --latest, as Docker's tag does:
+            # left to GitHub, a point release of an older line published
+            # after a newer release takes the badge from it.
+            latest = "--latest=true" if self.args.latest else "--latest=false"
             run("gh", "release", "create", ver, "--repo", repo, "--draft",
-                "--title", ver, "--notes-file", nf.name, *assets)
+                latest, "--title", ver, "--notes-file", nf.name, *assets)
         info(f"publish: created the GitHub release as a DRAFT with {len(assets)} "
              "files -- write the release notes and publish it by hand")
         # The tag push did not start "Release 🚀", so pyln goes out by hand.
@@ -1394,7 +1397,8 @@ def main() -> None:
     p.add_argument("--no-smoke", action="store_true",
                    help="skip the image smoke test in `docker`")
     p.add_argument("--latest", action="store_true",
-                   help="publish: also tag latest (never on an rc, never implied)")
+                   help="publish: also make this release latest, on Docker Hub and on GitHub "
+                        "(never on an rc, never implied)")
     p.add_argument("--no-verify", action="store_true",
                    help="certify: regenerate the rows and manifests only, "
                         "skipping the from-source build and the acceptance suite")
