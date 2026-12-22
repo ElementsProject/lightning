@@ -290,6 +290,40 @@ def test_our_tables_backfill_upgrade(node_factory, bitcoind):
                       if o['txid'] == withdraw['txid'] and o['status'] == 'confirmed'] != [])
 
 
+@unittest.skipIf(os.getenv('TEST_DB_PROVIDER', 'sqlite3') != 'sqlite3', "This test is based on a sqlite3 snapshot")
+@unittest.skipIf(TEST_NETWORK != 'regtest', "The network must match the DB snapshot")
+def test_old_spent_outputs_upgrade(node_factory, bitcoind):
+    """Outputs spent before we recorded heights have only their status to say
+    so: upgrading must not bring them back as unspent."""
+    bitcoind.generate_block(1)
+    l1 = node_factory.get_node(dbfile="l1-before-moves-in-db.sqlite3.xz",
+                               options={'database-upgrade': True},
+                               old_hsmsecret=True,
+                               start=False)
+
+    # Same row twice, except one is spent and one is unconfirmed.
+    for txid, status in (('aa' * 32, 2), ('bb' * 32, 0)):
+        l1.db_manip("INSERT INTO outputs (prev_out_tx, prev_out_index, value,"
+                    " type, status, keyindex, scriptpubkey)"
+                    f" VALUES (X'{txid}', 0, 100000, 0, {status}, 1,"
+                    f" X'0014{'11' * 20}')")
+    l1.start()
+
+    txids = [o['txid'] for o in l1.rpc.listfunds()['outputs']]
+    assert 'aa' * 32 not in txids
+    assert 'bb' * 32 in txids
+    # The two outputs in the snapshot are still there.
+    assert len(txids) == 3
+
+    spent = only_one([o for o in l1.rpc.listfunds(spent=True)['outputs']
+                      if o['txid'] == 'aa' * 32])
+    assert spent['status'] == 'spent'
+
+    # It stays spent across the rollback we do on every startup.
+    l1.restart()
+    assert 'aa' * 32 not in [o['txid'] for o in l1.rpc.listfunds()['outputs']]
+
+
 @pytest.mark.slow_test
 @unittest.skipIf(os.getenv('TEST_DB_PROVIDER', 'sqlite3') != 'sqlite3', "This test is based on a sqlite3 snapshot")
 @unittest.skipIf(TEST_NETWORK != 'regtest', "The network must match the DB snapshot")
