@@ -108,8 +108,10 @@ bool daemon_conn_sync_flush(struct daemon_conn *dc)
 	while ((msg = msg_dequeue(dc->out)) != NULL) {
 		int fd = msg_extract_fd(dc->out, msg);
 		if (fd >= 0) {
+			bool ok = fdpass_send(daemon_fd, fd);
 			tal_free(msg);
-			if (!fdpass_send(daemon_fd, fd))
+			close(fd);
+			if (!ok)
 				break;
 		} else if (!wire_sync_write(daemon_fd, take(msg)))
 			break;

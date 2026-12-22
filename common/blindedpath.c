@@ -70,14 +70,18 @@ static u8 *enctlv_from_encmsg_raw(const tal_t *ctx,
 	 */
 	if (secp256k1_ecdh(secp256k1_ctx, ss.data,
 			   &node->pubkey, path_privkey->secret.data,
-			   NULL, NULL) != 1)
+			   NULL, NULL) != 1) {
+		tal_free_if_taken(raw_encmsg);
 		return NULL;
+	}
 	SUPERVERBOSE("\t\"ss\": \"%s\",\n",
 		     fmt_secret(tmpctx, &ss));
 
 	/* This calculates the node's alias, and next path_key */
-	if (!blind_node(path_privkey, &ss, node, node_alias, next_path_privkey))
+	if (!blind_node(path_privkey, &ss, node, node_alias, next_path_privkey)) {
+		tal_free_if_taken(raw_encmsg);
 		return NULL;
+	}
 
 	ret = tal_dup_talarr(ctx, u8, raw_encmsg);
 

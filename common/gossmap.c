@@ -732,6 +732,13 @@ static void init_map_structs(struct gossmap *map)
 	map->freed_nodes = init_node_arr(map->node_arr, 0);
 }
 
+static void free_node_arr(struct gossmap *map)
+{
+	for (size_t i = 0; i < tal_count(map->node_arr); i++)
+		free(map->node_arr[i].chan_idxs);
+	map->node_arr = tal_free(map->node_arr);
+}
+
 static bool reopen_store(struct gossmap *map, u64 ended_off)
 {
 	u64 equivalent_off;
@@ -750,6 +757,8 @@ static bool reopen_store(struct gossmap *map, u64 ended_off)
 		err(1, "Failed to reopen %s", map->fname);
 
 	/* If mmap isn't disabled, we try to mmap if we can. */
+	if (map->mmap)
+		munmap(map->mmap, map->map_size);
 	map->map_size = lseek(map->fd, 0, SEEK_END);
 	if (map->mmap) {
 		map->mmap = mmap(NULL, map->map_size, PROT_READ, MAP_SHARED, map->fd, 0);
@@ -786,7 +795,7 @@ static bool reopen_store(struct gossmap *map, u64 ended_off)
 	tal_free(map->channels);
 	tal_free(map->nodes);
 	tal_free(map->chan_arr);
-	tal_free(map->node_arr);
+	free_node_arr(map);
 	init_map_structs(map);
 	map->map_end = 1;
 	map->generation++;
@@ -979,8 +988,7 @@ static void destroy_map(struct gossmap *map)
 	if (map->mmap)
 		munmap(map->mmap, map->map_size);
 
-	for (size_t i = 0; i < tal_count(map->node_arr); i++)
-		free(map->node_arr[i].chan_idxs);
+	free_node_arr(map);
 
 	close(map->fd);
 }
