@@ -235,6 +235,8 @@ static struct io_plan *handshake_success(struct io_conn *conn,
 		beint16_t belen;
 		u8 *msg;
 
+		clean_tmpctx();
+
 		if (poll(pollfd, ARRAY_SIZE(pollfd),
 			 timeout_after < 0 ? -1 : timeout_after * 1000) == 0) {
 			/* Timeout */
@@ -299,7 +301,8 @@ static struct io_plan *handshake_success(struct io_conn *conn,
 	if (shutdown(peer_fd, SHUT_WR) != 0)
 		err(1, "failed to shutdown write to peer: %s", strerror(errno));
 
-	while (sync_crypto_read(NULL, peer_fd, cs));
+	for (u8 *drain; (drain = sync_crypto_read(NULL, peer_fd, cs)) != NULL; )
+		tal_free(drain);
 	if (max_messages != 0 && no_early_close)
 		exit(1);
 	exit(0);
@@ -345,6 +348,7 @@ int main(int argc, char *argv[])
 	struct addrinfo *ai = NULL;
 
 	setup_locale();
+	setup_tmpctx();
 	secp256k1_ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY |
 						 SECP256K1_CONTEXT_SIGN);
 

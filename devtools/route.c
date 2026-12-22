@@ -39,6 +39,7 @@ static struct route_hop *least_cost(struct gossmap *map,
 
 	if (dijkstra_distance(dij, srcidx) > distance_budget) {
 		printf("failed (too far)\n");
+		tal_free(dij);
 		return NULL;
 	}
 	if (!amount_msat_add(&maxcost, sent, budget))
@@ -46,6 +47,7 @@ static struct route_hop *least_cost(struct gossmap *map,
 	path = route_from_dijkstra(map, map, dij, src, sent, 0);
 	if (amount_msat_greater(path[0].amount, maxcost)) {
 		printf("failed (too expensive)\n");
+		tal_free(dij);
 		return tal_free(path);
 	}
 
@@ -108,6 +110,7 @@ int main(int argc, char *argv[])
 			       fmt_node_id(tmpctx, &srcid),
 			       fmt_node_id(tmpctx, &dstid));
 			tal_free(least_cost(map, n, dst));
+			clean_tmpctx();
 		}
 	} else {
 		struct route_hop *path;
