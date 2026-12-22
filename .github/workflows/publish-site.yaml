@@ -19,11 +19,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Generate coverage reports
-  coverage:
-    name: Generate Coverage Reports
-    uses: ./.github/workflows/coverage-nightly.yaml
-
   # Generate Python API documentation
   python-docs:
     name: Generate Python API Documentation
@@ -38,7 +33,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     runs-on: ubuntu-22.04
-    needs: [coverage, python-docs, docs]
+    needs: [python-docs, docs]
     if: always() # Run even if some jobs fail
 
     environment:
@@ -48,13 +43,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Download coverage artifact
-        uses: actions/download-artifact@v8
-        continue-on-error: true
-        with:
-          name: coverage-html-report
-          path: site-staging/coverage
 
       - name: Download Python docs artifact
         uses: actions/download-artifact@v8
@@ -224,12 +212,6 @@ jobs:
                               <h2>Python API Reference</h2>
                               <p>Complete API documentation for pyln.client, pyln.proto, and other Python packages.</p>
                           </a>
-
-                          <a href="coverage/" class="card">
-                              <div class="card-icon">📊</div>
-                              <h2>Code Coverage</h2>
-                              <p>Test coverage reports showing which parts of the codebase are tested.</p>
-                          </a>
                       </div>
                   </div>
 
@@ -309,6 +291,5 @@ jobs:
           echo "### Included Sections:" >> $GITHUB_STEP_SUMMARY
           echo "- 📖 Project Documentation" >> $GITHUB_STEP_SUMMARY
           echo "- 🐍 Python API Reference" >> $GITHUB_STEP_SUMMARY
-          echo "- 📊 Code Coverage Reports" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "🔗 **Site URL:** ${{ steps.deployment.outputs.page_url }}" >> $GITHUB_STEP_SUMMARY
