@@ -253,6 +253,7 @@ static void test_decode(const char *json, const jsmntok_t toks[])
 			assert(len == 0);
 			assert(json_tok_streq(json, err, reason));
 		} else {
+			assert(len > 0);
 			assert(len == tal_bytelen(b));
 			assert(num == expect);
 		}

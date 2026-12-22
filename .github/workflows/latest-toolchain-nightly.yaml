@@ -1,0 +1,206 @@
+---
+name: Latest Toolchain Smoke Test (Nightly)
+
+on:
+  schedule:
+    # Run at 6 AM UTC every day (after other nightly workflows)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: latest-toolchain-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  SLOW_MACHINE: 1
+  UV_PYTHON_PREFERENCE: only-system
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  c-build:
+    name: C build (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            compiler: gcc
+            configure_flags: --enable-debugbuild
+            coptflags: ""
+            extra_pkg: ""
+          - name: gcc-O3
+            compiler: gcc
+            configure_flags: ""
+            coptflags: 'COPTFLAGS="-O3 -Werror"'
+            extra_pkg: ""
+          - name: clang
+            compiler: clang
+            configure_flags: --enable-debugbuild
+            coptflags: 'COPTFLAGS="-O3"'
+            extra_pkg: clang
+    steps:
+      # Install git and ca-certificates before checkout so actions/checkout
+      # clones with full git metadata and submodules inside the slim container.
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          set -- \
+            autoconf \
+            automake \
+            build-essential \
+            ca-certificates \
+            eatmydata \
+            gettext \
+            git \
+            jq \
+            libev-dev \
+            libevent-dev \
+            libffi-dev \
+            libicu-dev \
+            libpq-dev \
+            libprotobuf-c-dev \
+            libsodium-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libtool \
+            lowdown \
+            make \
+            pkg-config \
+            python3 \
+            python3-dev \
+            systemtap-sdt-dev \
+            zlib1g-dev
+          if [ -n "${{ matrix.extra_pkg }}" ]; then
+            set -- "$@" "${{ matrix.extra_pkg }}"
+          fi
+          apt-get install -y --no-install-recommends "$@"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Upgrade Python dependencies
+        run: uv sync -U --all-extras --all-groups
+
+      - name: Record toolchain versions
+        run: |
+          {
+            echo "### C build (${{ matrix.name }})"
+            echo "- Compiler: \`$(${{ matrix.compiler }} --version | head -n1)\`"
+            echo "- Python: \`$(python3 --version)\`"
+            echo "- uv: \`$(uv --version)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure and build
+        run: |
+          # Container runs as root over a runner-owned bind mount; mark the
+          # workspace and its submodules safe so git describe and submodcheck work.
+          git config --global --add safe.directory '*'
+          ./configure ${{ matrix.configure_flags }} --disable-valgrind --disable-rust CC=${{ matrix.compiler }} ${{ matrix.coptflags }}
+          uv run eatmydata make -j "$(nproc)" all-programs all-test-programs
+
+      - name: Run C unit tests
+        env:
+          VALGRIND: 0
+        run: uv run eatmydata make -j "$(nproc)" check-units
+
+  rust-build:
+    name: Rust build (cargo update)
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    timeout-minutes: 45
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            curl \
+            git \
+            libssl-dev \
+            pkg-config
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install latest stable Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 120 --retry 3 --retry-delay 5 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Update Cargo dependencies
+        run: |
+          {
+            echo "### Rust build"
+            echo "- rustc: \`$(rustc --version)\`"
+            echo "- cargo: \`$(cargo --version)\`"
+            echo "- gcc: \`$(gcc --version | head -n1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cargo update
+
+      - name: Build Rust workspace
+        run: cargo build --workspace --all-targets --all-features
+
+      - name: Test Rust workspace
+        run: cargo test --workspace --all-features
+
+  python-check:
+    name: Python check (uv sync -U)
+    runs-on: ubuntu-24.04
+    container: debian:sid-slim
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            git \
+            libffi-dev \
+            libssl-dev \
+            make \
+            pkg-config \
+            python3 \
+            python3-dev \
+            xz-utils
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Upgrade Python dependencies
+        run: |
+          {
+            echo "### Python check"
+            echo "- Python: \`$(python3 --version)\`"
+            echo "- uv: \`$(uv --version)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv sync -U --all-extras --all-groups
+
+      - name: Check Python style (flake8)
+        run: uv run make SED=sed check-python-flake8
+
+      - name: Test pyln-client
+        run: uv run make -C contrib/pyln-client check
+
+      - name: Test pyln-proto
+        run: uv run pytest contrib/pyln-proto/tests/
