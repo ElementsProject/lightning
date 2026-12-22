@@ -38,11 +38,15 @@ int db_get_version(struct db *db)
 	return res;
 }
 
-u32 db_data_version_get(struct db *db)
+u64 db_data_version_get(struct db *db)
 {
 	struct db_stmt *stmt;
-	u32 version;
-	stmt = db_prepare_v2(db, SQL("SELECT intval FROM vars WHERE name = 'data_version'"));
+	u64 version;
+	/* The CAST makes this work whatever the column width: postgres
+	 * databases from before the BIGINT migration (or downgraded past it)
+	 * still have INTEGER, and we read this before migrating. */
+	stmt = db_prepare_v2(db, SQL("SELECT CAST(intval AS BIGINT) AS intval"
+				     " FROM vars WHERE name = 'data_version'"));
 	/* postgres will act upset if the table doesn't exist yet. */
 	if (!db_query_prepared_canfail(stmt)) {
 		tal_free(stmt);
@@ -50,7 +54,7 @@ u32 db_data_version_get(struct db *db)
 	}
 	/* This fails on uninitialized db, so "0" */
 	if (db_step(stmt))
-		version = db_col_int(stmt, "intval");
+		version = db_col_s64(stmt, "intval");
 	else
 		version = 0;
 	tal_free(stmt);
@@ -61,7 +65,7 @@ void db_set_intvar(struct db *db, const char *varname, s64 val)
 {
 	size_t changes;
 	struct db_stmt *stmt = db_prepare_v2(db, SQL("UPDATE vars SET intval=? WHERE name=?;"));
-	db_bind_int(stmt, val);
+	db_bind_s64(stmt, val);
 	db_bind_text(stmt, varname);
 	db_exec_prepared_v2(stmt);
 	changes = db_count_changes(stmt);
@@ -70,7 +74,7 @@ void db_set_intvar(struct db *db, const char *varname, s64 val)
 	if (changes == 0) {
 		stmt = db_prepare_v2(db, SQL("INSERT INTO vars (name, intval) VALUES (?, ?);"));
 		db_bind_text(stmt, varname);
-		db_bind_int(stmt, val);
+		db_bind_s64(stmt, val);
 		db_exec_prepared_v2(stmt);
 		tal_free(stmt);
 	}
@@ -80,10 +84,11 @@ s64 db_get_intvar(struct db *db, const char *varname, s64 defval)
 {
 	s64 res = defval;
 	struct db_stmt *stmt = db_prepare_v2(
-	    db, SQL("SELECT intval FROM vars WHERE name= ? LIMIT 1"));
+	    db, SQL("SELECT CAST(intval AS BIGINT) AS intval"
+		    " FROM vars WHERE name= ? LIMIT 1"));
 	db_bind_text(stmt, varname);
 	if (db_query_prepared_canfail(stmt) && db_step(stmt))
-		res = db_col_int(stmt, "intval");
+		res = db_col_s64(stmt, "intval");
 
 	tal_free(stmt);
 	return res;
@@ -137,19 +142,19 @@ const u8 *db_get_blobvar(const tal_t *ctx, struct db *db, const char *varname)
  */
 static void db_data_version_incr(struct db *db)
 {
-       struct db_stmt *stmt = db_prepare_v2(
-	       db, SQL("UPDATE vars "
-		       "SET intval = intval + 1 "
-		       "WHERE name = 'data_version'"
-		       " AND intval = ?"));
-       db_bind_int(stmt, db->data_version);
-       db_exec_prepared_v2(stmt);
-       if (db_count_changes(stmt) != 1)
-	       db_fatal(stmt->db, "Optimistic lock on the database failed. There"
-			" may be a concurrent access to the database."
-			" Aborting since concurrent access is unsafe.");
-       tal_free(stmt);
-       db->data_version++;
+	struct db_stmt *stmt = db_prepare_v2(
+		db, SQL("UPDATE vars "
+			"SET intval = intval + 1 "
+			"WHERE name = 'data_version'"
+			" AND intval = ?"));
+	db_bind_u64(stmt, db->data_version);
+	db_exec_prepared_v2(stmt);
+	if (db_count_changes(stmt) != 1)
+		db_fatal(stmt->db, "Optimistic lock on the database failed. There"
+			 " may be a concurrent access to the database."
+			 " Aborting since concurrent access is unsafe.");
+	tal_free(stmt);
+	db->data_version++;
 }
 
 void db_begin_transaction_(struct db *db, const char *location)
