@@ -161,6 +161,42 @@ u8 *bitcoin_wscript_htlc_tx(const tal_t *ctx,
 u8 *bitcoin_wscript_anchor(const tal_t *ctx,
 			   const struct pubkey *funding_pubkey);
 
+/* Tapscript leaves for simple taproot channels (bolt-simple-taproot.md).
+ * Keys are pushed x-only.  bitcoin/taproot.h combines these into outputs. */
+
+/* to_local delay leaf: also the only leaf of an HTLC-tx output. */
+u8 *bitcoin_tapscript_to_local_delay(const tal_t *ctx, u16 to_self_delay,
+				     const struct pubkey *local_delayedkey);
+
+/* to_local revocation leaf. */
+u8 *bitcoin_tapscript_to_local_revoke(const tal_t *ctx,
+				      const struct pubkey *local_delayedkey,
+				      const struct pubkey *revocation_pubkey);
+
+/* to_remote leaf (the only one). */
+u8 *bitcoin_tapscript_to_remote(const tal_t *ctx,
+				const struct pubkey *remote_key);
+
+/* Anchor leaf: anyone can spend after 16 blocks. */
+u8 *bitcoin_tapscript_anchor(const tal_t *ctx);
+
+/* Offered HTLC leaves. */
+u8 *bitcoin_tapscript_htlc_offer_timeout(const tal_t *ctx,
+					 const struct pubkey *localhtlckey,
+					 const struct pubkey *remotehtlckey);
+u8 *bitcoin_tapscript_htlc_offer_success(const tal_t *ctx,
+					 const struct pubkey *remotehtlckey,
+					 const struct ripemd160 *payment_ripemd);
+
+/* Accepted HTLC leaves. */
+u8 *bitcoin_tapscript_htlc_receive_timeout(const tal_t *ctx,
+					   const struct abs_locktime *htlc_abstimeout,
+					   const struct pubkey *remotehtlckey);
+u8 *bitcoin_tapscript_htlc_receive_success(const tal_t *ctx,
+					   const struct pubkey *localhtlckey,
+					   const struct pubkey *remotehtlckey,
+					   const struct ripemd160 *payment_ripemd);
+
 /* Is this a pay to pubkey hash? (extract addr if not NULL) */
 bool is_p2pkh(const u8 *script, size_t script_len, struct bitcoin_address *addr);
 
