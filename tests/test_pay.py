@@ -7949,6 +7949,129 @@ def test_invoice_amount_override(node_factory):
     assert l1.rpc.waitsendpay(inv["payment_hash"])["status"] == "complete"
 
 
+def test_htlc_set_sums_amt_to_forward(node_factory):
+    """HTLC set aggregation must sum amt_to_forward, not incoming HTLC amount_msat."""
+    l1, l2 = node_factory.line_graph(2, wait_for_announce=True)
+
+    total_msat = 20000
+    part_msat = 10000
+    inv = l2.rpc.invoice(total_msat, "amtfwd", "amtfwd")
+    secret = bytes.fromhex(inv["payment_secret"])
+    cltv = l1.rpc.getinfo()["blockheight"] + 18
+
+    def send_part(partid, htlc_msat, fwd_msat):
+        tlv = TlvPayload()
+        tlv.add_field(2, tu64_encode(fwd_msat))
+        tlv.add_field(4, tu64_encode(cltv))
+        tlv.add_field(8, secret + tu64_encode(total_msat))
+        onion = l1.rpc.createonion(
+            hops=[{"pubkey": l2.info["id"], "payload": tlv.to_bytes().hex()}],
+            assocdata=inv["payment_hash"],
+        )
+        l1.rpc.call(
+            "sendonion",
+            {
+                "onion": onion["onion"],
+                "first_hop": {
+                    "id": l2.info["id"],
+                    "amount_msat": htlc_msat,
+                    "delay": 18,
+                },
+                "payment_hash": inv["payment_hash"],
+                "shared_secrets": onion["shared_secrets"],
+                "partid": partid,
+                "groupid": 1,
+                "amount_msat": htlc_msat,
+            },
+        )
+
+    # Part 1 carries incoming amount_msat == total_msat (20000), but its onion
+    # amt_to_forward is only half (10000). Per BOLT #4, l2 must NOT fulfill yet.
+    send_part(1, total_msat, part_msat)
+    l2.daemon.wait_for_log(r"HTLC set contains 1 HTLCs, for a total of")
+    assert l2.daemon.is_in_log(
+        r"HTLC set contains 1 HTLCs, for a total of 10000msat out of 20000msat"
+    )
+    assert only_one(l2.rpc.listinvoices("amtfwd")["invoices"])["status"] == "unpaid"
+
+    # Part 2 brings total amt_to_forward to 20000msat; now both parts fulfill.
+    send_part(2, part_msat, part_msat)
+    assert l1.rpc.waitsendpay(inv["payment_hash"], partid=1)["status"] == "complete"
+    assert l1.rpc.waitsendpay(inv["payment_hash"], partid=2)["status"] == "complete"
+    paid_inv = only_one(l2.rpc.listinvoices("amtfwd")["invoices"])
+    assert paid_inv["status"] == "paid"
+    assert paid_inv["amount_received_msat"] == total_msat + part_msat
+
+
+def test_final_node_shutting_down_error(node_factory, executor):
+    """Final node receiving an HTLC while shutting down must not return permanent_channel_failure."""
+    l1, l2 = node_factory.line_graph(
+        2,
+        wait_for_announce=True,
+        opts=[
+            {"may_reconnect": True},
+            {"may_reconnect": True, "disconnect": ["$WIRE_SHUTDOWN"]},
+        ],
+    )
+
+    # Put l2 into CHANNELD_SHUTTING_DOWN while dropping its WIRE_SHUTDOWN so l1
+    # still sends a crossing update_add_htlc to l2 as the final node.
+    inv = l2.rpc.invoice(10000, "shuthtlc", "shuthtlc")
+    route = l1.single_route(l2.info["id"], 10000)
+    close_fut = executor.submit(l2.rpc.close, l1.info["id"])
+    l2.daemon.wait_for_log(r"dev_disconnect: \$WIRE_SHUTDOWN")
+    wait_for(
+        lambda: (
+            only_one(l2.rpc.listpeerchannels(l1.info["id"])["channels"])["state"]
+            == "CHANNELD_SHUTTING_DOWN"
+        )
+    )
+
+    l1.rpc.sendpay(route, inv["payment_hash"], payment_secret=inv["payment_secret"])
+    with pytest.raises(RpcError, match=r"WIRE_TEMPORARY_NODE_FAILURE") as err:
+        l1.rpc.waitsendpay(inv["payment_hash"])
+
+    assert err.value.error["data"]["failcode"] == 0x2002
+
+    # Reconnect so l2 resends WIRE_SHUTDOWN and completes mutual close cleanly.
+    l1.rpc.disconnect(l2.info["id"], force=True)
+    l1.rpc.connect(l2.info["id"], "localhost", l2.port)
+    close_fut.result(TIMEOUT)
+
+
+def test_htlc_accepted_bad_preimage_full_error(node_factory):
+    """Plugin returning a mismatched preimage must produce full incorrect_or_unknown_payment_details."""
+
+    def bad_preimage_plugin(plugin):
+        @plugin.hook("htlc_accepted")
+        def on_htlc_accepted(htlc, onion, plugin, **kwargs):
+            return {"result": "resolve", "payment_key": "00" * 32}
+
+    l1 = node_factory.get_node()
+    l2 = node_factory.get_node(
+        broken_log=r"Plugin returned a preimage.*doesn't match the HTLC hash",
+        inline_plugin=bad_preimage_plugin,
+    )
+    node_factory.join_nodes([l1, l2], wait_for_announce=True)
+
+    amt = 12345
+    inv = l2.rpc.invoice(amt, "badpre", "badpre")
+    route = l1.single_route(l2.info["id"], amt)
+    l1.rpc.sendpay(route, inv["payment_hash"], payment_secret=inv["payment_secret"])
+    with pytest.raises(
+        RpcError, match=r"WIRE_INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS"
+    ) as err:
+        l1.rpc.waitsendpay(inv["payment_hash"])
+
+    data = err.value.error["data"]
+    assert data["failcode"] == 0x400F
+    raw = bytes.fromhex(data["raw_message"])
+    assert len(raw) == 14
+    assert int.from_bytes(raw[:2], "big") == 0x400F
+    assert int.from_bytes(raw[2:10], "big") == amt
+    assert int.from_bytes(raw[10:14], "big") == l2.rpc.getinfo()["blockheight"]
+
+
 def test_offer_currency_no_amount(node_factory):
     l1 = node_factory.get_node()
     with pytest.raises(RpcError, match="currency with no amount"):

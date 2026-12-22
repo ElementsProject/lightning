@@ -142,6 +142,22 @@ const char *onion_message_parse(const tal_t *ctx,
 			       tal_hex(tmpctx, rs->raw_payload));
 	}
 	if (rs->nextcase == ONION_END) {
+		size_t num_payload_fields = 0;
+
+		/* BOLT #4:
+		 * - otherwise (it is the final node):
+		 *...
+		 *   - if the `onionmsg_tlv` contains more than one payload field:
+		 *     - MUST ignore the message.
+		 */
+		for (size_t i = 0; i < tal_count(om->fields); i++) {
+			if (om->fields[i].numtype >= 64)
+				num_payload_fields++;
+		}
+		if (num_payload_fields > 1) {
+			return tal_fmt(ctx, "onion_message_parse: multiple payload fields");
+		}
+
 		*next_onion_msg = NULL;
 		*final_om = tal_steal(ctx, om);
 		/* Final enctlv is actually optional */

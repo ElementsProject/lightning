@@ -296,6 +296,46 @@ static void test_empty_onionmsg_payload(const struct privkey *privkey,
 				   &final_path_id) != NULL);
 }
 
+static void test_multiple_payload_tlvs(const struct privkey *privkey,
+				       const struct pubkey *id)
+{
+	struct privkey path_key;
+	struct pubkey path_key_pub, final_alias;
+	struct secret *path_secrets, *final_path_id;
+	struct sciddir_or_pubkey next_node;
+	struct tlv_onionmsg_tlv *final_om;
+	u8 *packet, *next_onion_msg, *payload;
+
+	memset(&path_key, 43, sizeof(path_key));
+	assert(pubkey_from_privkey(&path_key, &path_key_pub));
+
+	/* Non-payload TLV (< 64) plus one payload TLV (>= 64): accepted. */
+	payload = tal_arr(tmpctx, u8, 0);
+	towire_bigsize(&payload, 63);
+	towire_bigsize(&payload, 1);
+	towire_u8(&payload, 0x01);
+	towire_bigsize(&payload, 65);
+	towire_bigsize(&payload, 1);
+	towire_u8(&payload, 0xaa);
+	packet = single_hop_onionmsg(id, &path_key, payload, &path_secrets);
+	mykey = privkey;
+	assert(onion_message_parse(tmpctx, packet, &path_key_pub, id,
+				   &next_onion_msg, &next_node,
+				   &final_om, &final_alias,
+				   &final_path_id) == NULL);
+
+	/* Two payload TLVs (types 65 and 67): rejected. */
+	towire_bigsize(&payload, 67);
+	towire_bigsize(&payload, 1);
+	towire_u8(&payload, 0xbb);
+	packet = single_hop_onionmsg(id, &path_key, payload, &path_secrets);
+	mykey = privkey;
+	assert(onion_message_parse(tmpctx, packet, &path_key_pub, id,
+				   &next_onion_msg, &next_node,
+				   &final_om, &final_alias,
+				   &final_path_id) != NULL);
+}
+
 int main(int argc, char *argv[])
 {
 	const char *alias[] = {"Alice", "Bob", "Carol", "Dave"};
@@ -456,5 +496,6 @@ int main(int argc, char *argv[])
 	json_end('}');
 
 	test_empty_onionmsg_payload(&privkey[3], &id[3]);
+	test_multiple_payload_tlvs(&privkey[3], &id[3]);
 	common_shutdown();
 }

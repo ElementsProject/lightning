@@ -117,6 +117,7 @@ static struct htlc_set *new_htlc_set(struct lightningd *ld,
 	set->total_msat = total_msat;
 	set->payment_hash = *payment_hash;
 	set->so_far = AMOUNT_MSAT(0);
+	set->received_msat = AMOUNT_MSAT(0);
 	set->inpays = tal_arr(set, struct incoming_payment *, 1);
 	set->inpays[0] = inpay;
 
@@ -136,6 +137,7 @@ static struct htlc_set *new_htlc_set(struct lightningd *ld,
 void htlc_set_add_(struct lightningd *ld,
 		   struct logger *log,
 		   struct amount_msat msat,
+		   struct amount_msat amt_to_forward,
 		   struct amount_msat total_msat,
 		   const struct amount_msat *invoice_msat_override,
 		   const struct sha256 *payment_hash,
@@ -148,6 +150,7 @@ void htlc_set_add_(struct lightningd *ld,
 	struct htlc_set *set;
 	const struct invoice_details *details;
 	const char *err;
+	struct amount_msat new_so_far, new_received;
 
 	/* BOLT #4:
 	 * The final node:
@@ -222,17 +225,22 @@ void htlc_set_add_(struct lightningd *ld,
 		return;
 	}
 
-	if (!amount_msat_accumulate(&set->so_far, msat)) {
+	if (!amount_msat_add(&new_so_far, set->so_far, amt_to_forward)
+	    || !amount_msat_add(&new_received, set->received_msat, msat)) {
 		log_unusual(ld->log, "Failing HTLC set %s:"
-			    " overflow adding %s+%s",
+			    " overflow adding fwd %s+%s / recv %s+%s",
 			    fmt_sha256(tmpctx, &set->payment_hash),
 			    fmt_amount_msat(tmpctx, set->so_far),
+			    fmt_amount_msat(tmpctx, amt_to_forward),
+			    fmt_amount_msat(tmpctx, set->received_msat),
 			    fmt_amount_msat(tmpctx, msat));
 		htlc_set_fail(set,
 			      take(towire_final_incorrect_htlc_amount(NULL,
 								      msat)));
 		return;
 	}
+	set->so_far = new_so_far;
+	set->received_msat = new_received;
 
 	log_debug(ld->log,
 		  "HTLC set contains %zu HTLCs, for a total of %s out of %s (%spayment_secret)",
@@ -254,7 +262,7 @@ void htlc_set_add_(struct lightningd *ld,
 			return;
 		/* Disable timer now, in case invoice_hook is slow! */
 		set->timeout = tal_free(set->timeout);
-		invoice_try_pay(ld, set, details, set->so_far, NULL);
+		invoice_try_pay(ld, set, details, set->received_msat, NULL);
 		return;
 	}
 

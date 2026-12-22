@@ -4,7 +4,6 @@
 #include <ccan/tal/str/str.h>
 #include <channeld/channeld_wiregen.h>
 #include <common/amount.h>
-#include <common/blinding.h>
 #include <common/ecdh.h>
 #include <common/json_command.h>
 #include <common/json_parse.h>
@@ -479,13 +478,26 @@ static void htlc_set_fulfill_htlc(struct htlc_in *hin,
 static void handle_localpay(struct htlc_in *hin,
 			    struct amount_msat amt_to_forward,
 			    u32 outgoing_cltv_value,
-			    struct amount_msat total_msat,
+			    const struct amount_msat *total_msat,
 			    const struct amount_msat *invoice_msat_override,
 			    const struct secret *payment_secret,
 			    const u8 *payment_metadata)
 {
 	const u8 *failmsg;
 	struct lightningd *ld = hin->key.channel->peer->ld;
+
+	/* BOLT-807aaf8a6a6bf676840a17598786b152bef6623f #4:
+	 * - If it is the final node:
+	 *   - MUST return an error if:
+	 *     - `total_msat` is not present
+	 */
+	if (!total_msat) {
+		log_debug(hin->key.channel->log,
+			  "HTLC %"PRIu64" missing total_msat (payment_data)",
+			  hin->key.id);
+		failmsg = failmsg_incorrect_or_unknown(NULL, ld, hin->msat);
+		goto fail;
+	}
 
 	/* BOLT #4:
 	 *   - If it is the final node:
@@ -582,7 +594,7 @@ static void handle_localpay(struct htlc_in *hin,
 	}
 
 	htlc_set_add(ld, hin->key.channel->log,
-		     hin->msat, total_msat,
+		     hin->msat, amt_to_forward, *total_msat,
 		     invoice_msat_override,
 		     &hin->payment_hash,
 		     payment_secret,
@@ -1050,7 +1062,6 @@ htlc_accepted_hook_try_resolve(struct htlc_accepted_hook_payload *request,
 {
 	struct sha256 payment_hash;
 	struct htlc_in *hin = request->hin;
-	u8 *unknown_details;
 	/* Verify that the provided secret hashes to what we need. */
 	sha256(&payment_hash, payment_preimage, sizeof(struct preimage));
 
@@ -1063,9 +1074,9 @@ htlc_accepted_hook_try_resolve(struct htlc_accepted_hook_payload *request,
 		    fmt_sha256(tmpctx, &payment_hash),
 		    fmt_sha256(tmpctx, &hin->payment_hash));
 
-		unknown_details = tal_arr(NULL, u8, 0);
-		towire_u16(&unknown_details, 0x400f);
-		local_fail_in_htlc(hin, take(unknown_details));
+		local_fail_in_htlc(hin,
+				   take(failmsg_incorrect_or_unknown(
+					NULL, request->ld, hin->msat)));
 	} else {
 		hin->we_filled = tal(hin, bool);
 		*hin->we_filled = true;
@@ -1383,7 +1394,7 @@ htlc_accepted_hook_final(struct htlc_accepted_hook_payload *request STEALS)
 		handle_localpay(hin,
 				request->payload->amt_to_forward,
 				request->payload->outgoing_cltv,
-				*request->payload->total_msat,
+				request->payload->total_msat,
 				request->invoice_msat,
 				request->payload->payment_secret,
 				request->payload->payment_metadata);
@@ -1572,8 +1583,14 @@ static bool peer_accepted_htlc(const tal_t *ctx,
 	 *
 	 *   - SHOULD fail to route any HTLC added after it has sent `shutdown`.
 	 */
+	/* BOLT #4:
+	 *
+	 * A _forwarding node_ MAY, but a _final node_ MUST NOT:
+	 *...
+	 *   - return a `permanent_channel_failure` error.
+	 */
 	if (!replay && !channel_state_can_add_htlc(channel->state)) {
-		*failmsg = towire_permanent_channel_failure(ctx);
+		*failmsg = towire_temporary_node_failure(ctx);
 		log_debug(channel->log,
 			  "Rejecting their htlc %"PRIu64
 			  " since we're shutting down",
@@ -1636,16 +1653,10 @@ static bool peer_accepted_htlc(const tal_t *ctx,
 	hook_payload->next_onion = serialize_onionpacket(hook_payload, rs->next);
 
 	/* We could have blinding from hin or from inside onion. */
-	if (hook_payload->payload && hook_payload->payload->path_key) {
-		struct sha256 sha;
-		blinding_hash_e_and_ss(hook_payload->payload->path_key,
-				       &hook_payload->payload->blinding_ss,
-				       &sha);
-		hook_payload->next_path_key = tal(hook_payload, struct pubkey);
-		blinding_next_path_key(hook_payload->payload->path_key, &sha,
-				       hook_payload->next_path_key);
-	} else
-		hook_payload->next_path_key = NULL;
+	hook_payload->next_path_key = hook_payload->payload
+		? tal_dup_or_null(hook_payload, struct pubkey,
+				  hook_payload->payload->next_path_key)
+		: NULL;
 
 	/* The scid is merely used to indicate the next peer, it is not
 	 * a requirement (nor, ideally, observable anyway).  We can change

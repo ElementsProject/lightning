@@ -2,7 +2,6 @@
 #include <ccan/json_escape/json_escape.h>
 #include <ccan/mem/mem.h>
 #include <ccan/tal/str/str.h>
-#include <common/blinding.h>
 #include <common/bolt12_merkle.h>
 #include <common/clock_time.h>
 #include <common/json_command.h>
@@ -2035,6 +2034,10 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 	if (payload->final) {
 		struct selfpay *selfpay;
 
+		if (!payload->total_msat)
+			return command_fail(cmd, JSONRPC2_INVALID_PARAMS,
+					    "Final onion payload missing total_msat");
+
 		if (command_check_only(cmd))
 			return command_check_done(cmd);
 
@@ -2056,7 +2059,8 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 		/* Mark it pending now, though htlc_set_add might
 		 * not resolve immediately */
 		fixme_ignore(command_still_pending(cmd));
-		htlc_set_add(cmd->ld, cmd->ld->log, payload->amt_to_forward, *payload->total_msat,
+		htlc_set_add(cmd->ld, cmd->ld->log, payload->amt_to_forward,
+			     payload->amt_to_forward, *payload->total_msat,
 			     NULL, payment_hash, payload->payment_secret,
 			     selfpay_mpp_fail, selfpay_mpp_succeeded,
 			     selfpay);
@@ -2150,16 +2154,7 @@ static struct command_result *json_injectpaymentonion(struct command *cmd,
 	}
 
 	/* We could have blinding from cmdline or from inside onion. */
-	if (payload->path_key) {
-		struct sha256 sha;
-		blinding_hash_e_and_ss(payload->path_key,
-				       &payload->blinding_ss,
-				       &sha);
-		next_path_key = tal(tmpctx, struct pubkey);
-		blinding_next_path_key(payload->path_key, &sha,
-				       next_path_key);
-	} else
-		next_path_key = NULL;
+	next_path_key = payload->next_path_key;
 
 	/* We cant deliver more than we forward */
 	if (amount_msat_greater(*destination_msat, payload->amt_to_forward))

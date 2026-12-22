@@ -234,6 +234,24 @@ static void run_unit_tests(void)
 	printf("unwrapped %s\n", tal_hex(tmpctx, oreply));
 	assert(tal_arr_eq(raw, oreply));
 	assert(origin_index == 4);
+
+	{
+		u8 *oversize = tal_arr(tmpctx, u8, ONION_REPLY_MAX_LEN + 128);
+		u8 *exact = tal_arr(tmpctx, u8, ONION_REPLY_MAX_LEN);
+		struct onionreply *r_over, *r_exact, *w_over, *w_exact;
+
+		for (size_t j = 0; j < tal_bytelen(oversize); j++)
+			oversize[j] = (u8)(j & 0xff);
+		memcpy(exact, oversize, ONION_REPLY_MAX_LEN);
+
+		r_over = new_onionreply(tmpctx, oversize);
+		r_exact = new_onionreply(tmpctx, exact);
+		w_over = wrap_onionreply(tmpctx, &ss[0], r_over);
+		w_exact = wrap_onionreply(tmpctx, &ss[0], r_exact);
+
+		assert(tal_bytelen(w_over->contents) == ONION_REPLY_MAX_LEN);
+		assert(tal_arr_eq(w_over->contents, w_exact->contents));
+	}
 }
 
 int main(int argc, char **argv)
