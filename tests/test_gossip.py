@@ -28,6 +28,10 @@ import socket
 with open('config.vars') as configfile:
     config = dict([(line.rstrip().split('=', 1)) for line in configfile])
 
+# Unsolicited peer/seeker messages ignored by query_gossip() calls:
+# gossip_timestamp_filter, query_channel_range, ping, query_short_channel_ids.
+GOSSIP_NOISE = ['0109', '0107', '0012', '0105']
+
 
 def read_gossip_until(process, types, timeout):
     """Read --hex lines from a gossipwith process until `types` are all seen.
@@ -358,7 +362,7 @@ def test_gossip_timestamp_filter(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('gossip_timestamp_filter',
                            genesis_blockhash,
                            '0', '0xFFFFFFFF',
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     # 0x0100 = channel_announcement
     # 0x0102 = channel_update
@@ -371,7 +375,7 @@ def test_gossip_timestamp_filter(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('gossip_timestamp_filter',
                            genesis_blockhash,
                            '0', before_anything,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     assert msgs == []
 
     # Now choose range which will only give first update.
@@ -379,7 +383,7 @@ def test_gossip_timestamp_filter(node_factory, bitcoind, chainparams):
                            genesis_blockhash,
                            before_anything,
                            after_12 - before_anything + 1,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     # 0x0100 = channel_announcement
     # 0x0102 = channel_update
@@ -393,7 +397,7 @@ def test_gossip_timestamp_filter(node_factory, bitcoind, chainparams):
                            genesis_blockhash,
                            before_23,
                            after_23 - before_23 + 1,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     # 0x0100 = channel_announcement
     # 0x0102 = channel_update
@@ -716,14 +720,14 @@ def test_gossip_no_empty_announcements(node_factory, bitcoind, chainparams):
     assert l1.query_gossip('query_channel_range',
                            chainparams['chain_hash'],
                            0, 1000000,
-                           filters=['0109', '0107', '0012', '0100']) == ['0108'
-                                                                         # blockhash
-                                                                         + chainparams['chain_hash']
-                                                                         # first_blocknum, number_of_blocks, complete
-                                                                         + format(0, '08x') + format(1000000, '08x') + '01'
-                                                                         # encoded_short_ids
-                                                                         + format(len(encoded) // 2, '04x')
-                                                                         + encoded]
+                           filters=GOSSIP_NOISE + ['0100']) == ['0108'
+                                                                # blockhash
+                                                                + chainparams['chain_hash']
+                                                                # first_blocknum, number_of_blocks, complete
+                                                                + format(0, '08x') + format(1000000, '08x') + '01'
+                                                                # encoded_short_ids
+                                                                + format(len(encoded) // 2, '04x')
+                                                                + encoded]
 
     # If we reconnect, gossip will now flow.
     l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
@@ -801,7 +805,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            chainparams['chain_hash'],
                            0, 1000000,
-                           filters=['0109', '0107', '0012', '0105'])
+                           filters=GOSSIP_NOISE)
     # Either order!
     encoded1 = subprocess.run(['devtools/mkencoded', '--scids', '00', scid12, scid23],
                               check=True,
@@ -833,7 +837,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            0, block12,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     # reply_channel_range == 264
     assert msgs == ['0108'
                     # blockhash
@@ -847,7 +851,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            0, block12 + 1,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     encoded = subprocess.run(['devtools/mkencoded', '--scids', '00', scid12],
                              check=True,
                              timeout=TIMEOUT,
@@ -866,7 +870,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            0, block23,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     encoded = subprocess.run(['devtools/mkencoded', '--scids', '00', scid12],
                              check=True,
                              timeout=TIMEOUT,
@@ -885,7 +889,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            block12, block23 - block12 + 1,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     # Either order
     encoded1 = subprocess.run(['devtools/mkencoded', '--scids', '00', scid12, scid23],
                               check=True,
@@ -917,7 +921,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            block23, 1,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     encoded = subprocess.run(['devtools/mkencoded', '--scids', '00', scid23],
                              check=True,
                              timeout=TIMEOUT,
@@ -936,7 +940,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            block23 + 1, 1000000,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     # reply_channel_range == 264
     assert msgs == ['0108'
                     # blockhash
@@ -950,7 +954,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            'ff' * 32,
                            0, 1000000,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     # reply_channel_range == 264
     assert msgs == ['0108'
                     # blockhash
@@ -967,7 +971,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            0, 1000000,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     # It should definitely have split
     l4.daemon.wait_for_log('reply_channel_range: splitting 0-1 of 2')
 
@@ -997,7 +1001,7 @@ def test_gossip_query_channel_range(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_channel_range',
                            genesis_blockhash,
                            1, 429496000,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     assert len(msgs) == 2
 
 
@@ -1064,7 +1068,7 @@ def test_query_short_channel_id(node_factory, bitcoind, chainparams):
     msgs = l1.query_gossip('query_short_channel_ids',
                            chain_hash,
                            encoded,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     # Should just get the WIRE_REPLY_SHORT_CHANNEL_IDS_END = 262
     # (with chainhash and completeflag = 1)
@@ -1093,7 +1097,7 @@ def test_query_short_channel_id(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_short_channel_ids',
                            chain_hash,
                            encoded,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     assert len(msgs) == 6
     # 0x0100 = channel_announcement
@@ -1113,7 +1117,7 @@ def test_query_short_channel_id(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_short_channel_ids',
                            chain_hash,
                            encoded,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
 
     # Technically, this order could be different, but this matches code.
     assert len(msgs) == 10
@@ -1138,7 +1142,7 @@ def test_query_short_channel_id(node_factory, bitcoind, chainparams):
     msgs = l4.query_gossip('query_short_channel_ids',
                            'ff' * 32,
                            encoded,
-                           filters=['0109', '0107', '0012'])
+                           filters=GOSSIP_NOISE)
     assert msgs == ['0106{}00'.format('ff' * 32)]
 
 
@@ -1418,7 +1422,7 @@ def test_node_reannounce(node_factory, bitcoind, chainparams):
                            # Filter out gossip_timestamp_filter,
                            # channel_announcement and channel_updates.
                            # And pings.
-                           filters=['0109', '0107', '0102', '0100', '0012'])
+                           filters=GOSSIP_NOISE + ['0100', '0102'])
 
     # May send its own announcement *twice*, since it always spams us.
     msgs = list(set(msgs))
@@ -1435,7 +1439,7 @@ def test_node_reannounce(node_factory, bitcoind, chainparams):
                             # Filter out gossip_timestamp_filter,
                             # channel_announcement and channel_updates.
                             # And pings.
-                            filters=['0109', '0107', '0102', '0100', '0012'])
+                            filters=GOSSIP_NOISE + ['0100', '0102'])
 
     # May send its own announcement *twice*, since it always spams us.
     assert set(msgs) == set(msgs2)
@@ -1463,7 +1467,7 @@ def test_node_reannounce(node_factory, bitcoind, chainparams):
                             # Filter out gossip_timestamp_filter,
                             # channel_announcement and channel_updates.
                             # And pings.
-                            filters=['0109', '0107', '0102', '0100', '0012'])
+                            filters=GOSSIP_NOISE + ['0100', '0102'])
     assert set(msgs) != set(msgs2)
 
 

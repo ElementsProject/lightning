@@ -3620,7 +3620,7 @@ def test_sendpsbt_crash(bitcoind, node_factory):
     l1.start()
     bitcoind.generate_block(1, wait_for_mempool=1)
 
-    assert l1.daemon.is_in_log('Signed and sent psbt for waiting channel')
+    wait_for(lambda: l1.daemon.is_in_log('Signed and sent psbt for waiting channel'))
 
 
 @pytest.mark.parametrize("stay_withheld", [True, False])
