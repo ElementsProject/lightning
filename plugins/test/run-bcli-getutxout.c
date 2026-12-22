@@ -4,10 +4,56 @@ int unused_main(int argc, char *argv[]);
 #include "../bcli.c"
 #undef main
 #include <common/setup.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static struct json_stream *captured_response;
+
+/* Mock ccan's pipecmdarr(): rather than exec'ing the canned bitcoin-cli
+ * shell script, hand the caller a pipe which already contains the canned
+ * gettxout output (so grab_fd_str() sees output then EOF) and a child
+ * which exits 0 without running anything.  We exec /bin/true rather than
+ * _exit(0) so the child never stays under valgrind's fork-tracking with
+ * our (unfreed-by-design) tal heap attached: a forked-but-never-exec'd
+ * child can wedge or spuriously "leak" under valgrind on CI. */
+pid_t pipecmdarr(int *infd, int *outfd, int *errfd, char *const *arr)
+{
+	/* The canned output execute_bitcoin_cli() expects for gettxout. */
+	static const char canned[]
+		= "{\"value\":0.00100000,\"scriptPubKey\":{\"hex\":\"0014aabbccdd\"}}";
+	int fds[2], nullfd;
+	pid_t child;
+
+	/* Sanity: it must be our mock script being "run". */
+	assert(strstarts(arr[0], "/tmp/run-bcli-getutxout-"));
+
+	if (pipe(fds) != 0)
+		return -1;
+	/* Write everything up front: reader gets output then EOF, no
+	 * matter what (i.e. /bin/true) the child does. */
+	if (write(fds[1], canned, strlen(canned)) != strlen(canned))
+		abort();
+	close(fds[1]);
+
+	child = fork();
+	if (child == 0) {
+		execl("/bin/true", "/bin/true", (char *)NULL);
+		exit(127);
+	}
+
+	nullfd = open("/dev/null", O_RDWR);
+	assert(nullfd >= 0);
+	*infd = nullfd;
+	*outfd = dup(fds[0]);
+	*errfd = *outfd;	/* bcli passes &from twice: same variable. */
+	close(fds[0]);
+	return child;
+}
 
 struct json_stream *jsonrpc_stream_success(struct command *cmd)
 {
