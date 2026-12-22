@@ -169,11 +169,14 @@ s64 flow_cost(const struct graph *graph, const s64 *capacity, const s64 *cost);
  * @potential: the potential that proves the solution using the complementary
  * slackness optimality condition.
  * */
+/* @broken (if non-NULL): set on internal invariant violation (e.g. negative
+ * reduced cost or unbalanced excess) rather than infeasibility. */
 bool mcf_refinement(const tal_t *ctx,
 		    const struct graph *graph,
 		    s64 *excess,
 		    s64 *capacity,
 		    const s64 *cost,
-		    s64 *potential);
+		    s64 *potential,
+		    bool *broken);
 
 #endif /* LIGHTNING_PLUGINS_ASKRENE_CHILD_ALGORITHM_H */

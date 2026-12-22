@@ -59,14 +59,10 @@ struct amount_msat flowset_delivers(struct flow **flows UNNEEDED)
 /* Generated stub for flowset_fee */
 struct amount_msat flowset_fee(struct flow **flows UNNEEDED)
 { fprintf(stderr, "flowset_fee called!\n"); abort(); }
-/* Generated stub for graph_add_arc */
-bool graph_add_arc(struct graph *graph UNNEEDED, const struct arc arc UNNEEDED,
-		   const struct node from UNNEEDED, const struct node to UNNEEDED)
-{ fprintf(stderr, "graph_add_arc called!\n"); abort(); }
-/* Generated stub for graph_new */
-struct graph *graph_new(const tal_t *ctx UNNEEDED, const size_t max_num_nodes UNNEEDED,
-			const size_t max_num_arcs UNNEEDED, const size_t arc_dual_bit UNNEEDED)
-{ fprintf(stderr, "graph_new called!\n"); abort(); }
+/* Generated stub for graph_new_csr */
+struct graph *graph_new_csr(const tal_t *ctx UNNEEDED, const size_t max_num_nodes UNNEEDED,
+			    const size_t max_num_arcs UNNEEDED)
+{ fprintf(stderr, "graph_new_csr called!\n"); abort(); }
 /* Generated stub for layer_get_intels */
 void layer_get_intels(const struct layer *layer UNNEEDED,
 		      struct channel_intel_out **out_intels UNNEEDED)
@@ -81,7 +77,8 @@ bool mcf_refinement(const tal_t *ctx UNNEEDED,
 		    s64 *excess UNNEEDED,
 		    s64 *capacity UNNEEDED,
 		    const s64 *cost UNNEEDED,
-		    s64 *potential UNNEEDED)
+		    s64 *potential UNNEEDED,
+		    bool *broken UNNEEDED)
 { fprintf(stderr, "mcf_refinement called!\n"); abort(); }
 /* Generated stub for new_reservations */
 struct reserve_hop *new_reservations(const tal_t *ctx UNNEEDED,
@@ -104,12 +101,6 @@ void reserve_sub(const struct reserve_htable *reserved UNNEEDED,
 		 const struct layer **layers UNNEEDED,
 		 struct amount_msat *amount UNNEEDED)
 { fprintf(stderr, "reserve_sub called!\n"); abort(); }
-/* Generated stub for simple_feasibleflow */
-bool simple_feasibleflow(const tal_t *ctx UNNEEDED, const struct graph *graph UNNEEDED,
-			 const struct node source UNNEEDED,
-			 const struct node destination UNNEEDED, s64 *capacity UNNEEDED,
-			 s64 amount UNNEEDED)
-{ fprintf(stderr, "simple_feasibleflow called!\n"); abort(); }
 /* Generated stub for squash_flows */
 void squash_flows(const tal_t *ctx UNNEEDED, struct route_query *rq UNNEEDED,
 		  struct flow ***flows UNNEEDED)

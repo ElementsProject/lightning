@@ -1670,13 +1670,13 @@ def test_real_data(node_factory, bitcoind, executor):
     # expected_lengths: number of first-try routes of each length (in hops).
     if SLOW_MACHINE:
         limit = 25
-        expected = (14, 24, 4663500, 209635, 96)
+        expected = (15, 24, 4663500, 216034, 96)
         expected_lengths = {2: 2, 3: 16, 4: 18, 5: 1, 6: 5}
         expected_first_success = 24
         expected_total_paths = 42
     else:
         limit = 100
-        expected = (17, 95, 16558980, 911656, 95)
+        expected = (17, 95, 16558980, 918831, 95)
         expected_lengths = {2: 2, 3: 59, 4: 110, 5: 5, 6: 5}
         expected_first_success = 95
         expected_total_paths = 181

@@ -1,5 +1,6 @@
 #include "config.h"
 #include <plugins/askrene/child/graph.h>
+#include <string.h>
 
 /* in the background add the actual arc or dual arc */
 static void graph_push_outbound_arc(struct graph *graph, const struct arc arc,
@@ -22,6 +23,7 @@ static void graph_push_outbound_arc(struct graph *graph, const struct arc arc,
 bool graph_add_arc(struct graph *graph, const struct arc arc,
 		   const struct node from, const struct node to)
 {
+	assert(!graph->fwd_start);
 	assert(from.idx < graph->max_num_nodes);
 	assert(to.idx < graph->max_num_nodes);
 
@@ -45,6 +47,7 @@ struct graph *graph_new(const tal_t *ctx, const size_t max_num_nodes,
 	graph->max_num_arcs = max_num_arcs;
 	graph->max_num_nodes = max_num_nodes;
 	graph->arc_dual_bit = arc_dual_bit;
+	graph->fwd_start = NULL;
 
 	graph->arc_tail = tal_arr(graph, struct node, graph->max_num_arcs);
 	graph->node_adjacency_first =
@@ -52,14 +55,32 @@ struct graph *graph_new(const tal_t *ctx, const size_t max_num_nodes,
 	graph->node_adjacency_next =
 	    tal_arr(graph, struct arc, graph->max_num_arcs);
 
-	/* initialize with invalid indexes so that we know these slots have
-	 * never been used, eg. arc/node is newly created */
-	for (size_t i = 0; i < graph->max_num_arcs; i++)
-		graph->arc_tail[i] = node_obj(INVALID_INDEX);
-	for (size_t i = 0; i < graph->max_num_nodes; i++)
-		graph->node_adjacency_first[i] = arc_obj(INVALID_INDEX);
-	for (size_t i = 0; i < graph->max_num_nodes; i++)
-		graph->node_adjacency_next[i] = arc_obj(INVALID_INDEX);
+	/* initialize with invalid indexes (0xffffffff) so that we know these
+	 * slots have never been used, eg. arc/node is newly created */
+	memset(graph->arc_tail, 0xff,
+	       graph->max_num_arcs * sizeof(*graph->arc_tail));
+	memset(graph->node_adjacency_first, 0xff,
+	       graph->max_num_nodes * sizeof(*graph->node_adjacency_first));
+	memset(graph->node_adjacency_next, 0xff,
+	       graph->max_num_arcs * sizeof(*graph->node_adjacency_next));
+
+	return graph;
+}
+
+struct graph *graph_new_csr(const tal_t *ctx, const size_t max_num_nodes,
+			    const size_t max_num_arcs)
+{
+	assert((max_num_arcs & 1) == 0);
+	struct graph *graph = tal(ctx, struct graph);
+
+	graph->max_num_arcs = max_num_arcs;
+	graph->max_num_nodes = max_num_nodes;
+	graph->arc_dual_bit = 0;
+
+	graph->arc_tail = tal_arr(graph, struct node, max_num_arcs);
+	graph->node_adjacency_first = NULL;
+	graph->node_adjacency_next = NULL;
+	graph->fwd_start = tal_arrz(graph, u32, max_num_nodes + 1);
 
 	return graph;
 }

@@ -1,12 +1,11 @@
 #ifndef LIGHTNING_PLUGINS_ASKRENE_CHILD_PRIORITYQUEUE_H
 #define LIGHTNING_PLUGINS_ASKRENE_CHILD_PRIORITYQUEUE_H
 
-/* Defines a priority queue using gheap. */
+/* Defines an indexed min-priority queue. */
 
 #include "config.h"
 #include <ccan/short_types/short_types.h>
 #include <ccan/tal/tal.h>
-#include <gheap.h>
 
 /* Allocation of resources for the heap. */
 struct priorityqueue *priorityqueue_new(const tal_t *ctx,

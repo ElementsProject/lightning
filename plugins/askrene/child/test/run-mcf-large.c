@@ -76,11 +76,21 @@ static bool solve_case(const tal_t *ctx)
 	s64 *capacity = tal_arrz(ctx, s64, MAX_ARCS);
 	s64 *cost = tal_arrz(ctx, s64, MAX_ARCS);
 
+	u32 *arc_from = tal_arr(this_ctx, u32, N_arcs);
+	u32 *arc_to = tal_arr(this_ctx, u32, N_arcs);
+	s64 *arc_cap = tal_arr(this_ctx, s64, N_arcs);
+	s64 *arc_cost_in = tal_arr(this_ctx, s64, N_arcs);
+
 	for (u32 i = 0; i < N_arcs; i++) {
 		u32 from, to;
 		ret = myscanf("%" PRIu32 " %" PRIu32 " %" PRIi64 " %" PRIi64,
 			      &from, &to, &capacity[i], &cost[i]);
 		CHECK(ret == 4);
+		arc_from[i] = from;
+		arc_to[i] = to;
+		arc_cap[i] = capacity[i];
+		arc_cost_in[i] = cost[i];
+
 		struct arc arc = {.idx = i};
 		graph_add_arc(graph, arc, node_obj(from), node_obj(to));
 
@@ -106,6 +116,33 @@ static bool solve_case(const tal_t *ctx)
 
 	const s64 total_cost = flow_cost(graph, capacity, cost);
 	CHECK(total_cost == best_cost);
+
+	/* Solve the same instance on a CSR graph. */
+	struct graph *csr = graph_new_csr(this_ctx, MAX_NODES, 2 * N_arcs);
+	s64 *csr_cap = tal_arrz(this_ctx, s64, 2 * N_arcs);
+	s64 *csr_cost = tal_arrz(this_ctx, s64, 2 * N_arcs);
+
+	for (u32 i = 0; i < N_arcs; i++)
+		csr->fwd_start[arc_from[i] + 1]++;
+	for (int u = 0; u < MAX_NODES; u++)
+		csr->fwd_start[u + 1] += csr->fwd_start[u];
+
+	u32 *write_pos = tal_dup_talarr(this_ctx, u32, csr->fwd_start);
+	for (u32 i = 0; i < N_arcs; i++) {
+		u32 pos = write_pos[arc_from[i]]++;
+		csr->arc_tail[2 * pos] = node_obj(arc_from[i]);
+		csr->arc_tail[2 * pos + 1] = node_obj(arc_to[i]);
+		csr_cap[2 * pos] = arc_cap[i];
+		csr_cost[2 * pos] = arc_cost_in[i];
+		csr_cost[2 * pos + 1] = -arc_cost_in[i];
+	}
+
+	CHECK(simple_mcf(this_ctx, csr, src, dst, csr_cap, amount, csr_cost));
+	CHECK(node_balance(csr, src, csr_cap) == -amount);
+	CHECK(node_balance(csr, dst, csr_cap) == amount);
+	for (u32 i = 2; i < N_nodes; i++)
+		CHECK(node_balance(csr, node_obj(i), csr_cap) == 0);
+	CHECK(flow_cost(csr, csr_cap, csr_cost) == best_cost);
 
 	tal_free(this_ctx);
 	return true;
