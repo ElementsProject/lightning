@@ -14,7 +14,6 @@
 #include <db/exec.h>
 #include <lightningd/bitcoind.h>
 #include <lightningd/chaintopology.h>
-#include <lightningd/coin_mvts.h>
 #include <lightningd/jsonrpc.h>
 #include <lightningd/lightningd.h>
 #include <lightningd/log.h>
@@ -746,10 +745,12 @@ static struct command_result *json_block_processed(struct command *cmd,
 		wm->last_processed_height = *blockheight;
 		wm->last_processed_hash = *blockhash;
 		save_tip(wm);
-		send_account_balance_snapshot(wm->ld);
 	}
 
-	notify_new_block(wm->ld);
+	/* While chaintopology and bwatch run in parallel, chaintopology owns
+	 * block notifications.  At cutover, block_processed must take that
+	 * responsibility and we must explicitly choose whether balance snapshots
+	 * retain the legacy startup-only cadence or become per-block. */
 
 	struct json_stream *response = json_stream_success(cmd);
 	json_add_u32(response, "blockheight", *blockheight);

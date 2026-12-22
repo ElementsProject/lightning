@@ -33,7 +33,8 @@ import sys
 import time
 import unittest
 
-# bwatch is opt-in (--experimental-bwatch); also speed up polling for tests.
+# Dedicated bwatch tests opt in here; suite-wide runs use
+# EXPERIMENTAL_BWATCH=1 through pyln-testing.  Also speed up polling for tests.
 # rescan=0 because a startup rescan re-arms every perennial wallet watch and
 # triggers a rescan loop that drops in-memory reservation state.
 BWATCH_OPTS = {'experimental-bwatch': None, 'bwatch-poll-interval': 500,

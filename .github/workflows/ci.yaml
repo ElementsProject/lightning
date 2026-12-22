@@ -726,6 +726,15 @@ jobs:
             EXPERIMENTAL_DUAL_FUND: 1
             GROUP: 1
             GROUP_COUNT: 1
+          # Run the full suite with bwatch enabled.
+          - NAME: bwatch
+            CFG: compile-gcc
+            TEST_DB_PROVIDER: sqlite3
+            COMPILER: gcc
+            TEST_NETWORK: regtest
+            EXPERIMENTAL_BWATCH: 1
+            GROUP: 1
+            GROUP_COUNT: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -781,6 +790,7 @@ jobs:
         env:
           COMPILER: ${{ matrix.COMPILER }}
           EXPERIMENTAL_DUAL_FUND: ${{ matrix.EXPERIMENTAL_DUAL_FUND }}
+          EXPERIMENTAL_BWATCH: ${{ matrix.EXPERIMENTAL_BWATCH }}
           COMPAT: 1
           SLOW_MACHINE: 1
           TEST_DEBUG: 1
