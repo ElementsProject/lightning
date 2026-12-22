@@ -963,6 +963,168 @@ u8 *bitcoin_wscript_anchor(const tal_t *ctx,
 	return script;
 }
 
+/* Tapscript (BIP 342) pubkeys are 32 bytes: the x coordinate only. */
+static void add_push_xonly_key(u8 **scriptp, const struct pubkey *key)
+{
+	u8 der[PUBKEY_CMPR_LEN];
+	pubkey_to_der(der, key);
+
+	script_push_bytes(scriptp, der + 1, sizeof(der) - 1);
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "To Local Outputs":
+ *     <local_delayedpubkey> OP_CHECKSIGVERIFY
+ *     <to_self_delay> OP_CHECKSEQUENCEVERIFY
+ */
+u8 *bitcoin_tapscript_to_local_delay(const tal_t *ctx, u16 to_self_delay,
+				     const struct pubkey *local_delayedkey)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_push_xonly_key(&script, local_delayedkey);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_number(&script, to_self_delay);
+	add_op(&script, OP_CHECKSEQUENCEVERIFY);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "To Local Outputs":
+ *     <local_delayedpubkey> OP_DROP
+ *     <revocation_pubkey> OP_CHECKSIG
+ */
+u8 *bitcoin_tapscript_to_local_revoke(const tal_t *ctx,
+				      const struct pubkey *local_delayedkey,
+				      const struct pubkey *revocation_pubkey)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_push_xonly_key(&script, local_delayedkey);
+	add_op(&script, OP_DROP);
+	add_push_xonly_key(&script, revocation_pubkey);
+	add_op(&script, OP_CHECKSIG);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "To Remote Outputs":
+ *     <remotepubkey> OP_CHECKSIGVERIFY
+ *     1 OP_CHECKSEQUENCEVERIFY
+ */
+u8 *bitcoin_tapscript_to_remote(const tal_t *ctx,
+				const struct pubkey *remote_key)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_push_xonly_key(&script, remote_key);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_number(&script, 1);
+	add_op(&script, OP_CHECKSEQUENCEVERIFY);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "Anchor Outputs":
+ *     OP_16 OP_CHECKSEQUENCEVERIFY
+ */
+u8 *bitcoin_tapscript_anchor(const tal_t *ctx)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_number(&script, 16);
+	add_op(&script, OP_CHECKSEQUENCEVERIFY);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "Offered HTLCs":
+ *     <local_htlcpubkey> OP_CHECKSIGVERIFY
+ *     <remote_htlcpubkey> OP_CHECKSIG
+ */
+u8 *bitcoin_tapscript_htlc_offer_timeout(const tal_t *ctx,
+					 const struct pubkey *localhtlckey,
+					 const struct pubkey *remotehtlckey)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_push_xonly_key(&script, localhtlckey);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_push_xonly_key(&script, remotehtlckey);
+	add_op(&script, OP_CHECKSIG);
+	return script;
+}
+
+/* Both success leaves start:
+ *     OP_SIZE 32 OP_EQUALVERIFY OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
+ */
+static void add_tapscript_preimage_check(u8 **scriptp,
+					 const struct ripemd160 *payment_ripemd)
+{
+	add_op(scriptp, OP_SIZE);
+	add_number(scriptp, 32);
+	add_op(scriptp, OP_EQUALVERIFY);
+	add_op(scriptp, OP_HASH160);
+	script_push_bytes(scriptp,
+			  payment_ripemd->u.u8, sizeof(payment_ripemd->u.u8));
+	add_op(scriptp, OP_EQUALVERIFY);
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "Offered HTLCs":
+ *     OP_SIZE 32 OP_EQUALVERIFY OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
+ *     <remote_htlcpubkey> OP_CHECKSIGVERIFY
+ *     1 OP_CHECKSEQUENCEVERIFY
+ */
+u8 *bitcoin_tapscript_htlc_offer_success(const tal_t *ctx,
+					 const struct pubkey *remotehtlckey,
+					 const struct ripemd160 *payment_ripemd)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_tapscript_preimage_check(&script, payment_ripemd);
+	add_push_xonly_key(&script, remotehtlckey);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_number(&script, 1);
+	add_op(&script, OP_CHECKSEQUENCEVERIFY);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "Accepted HTLCs":
+ *     <remote_htlcpubkey> OP_CHECKSIGVERIFY
+ *     1 OP_CHECKSEQUENCEVERIFY OP_VERIFY
+ *     <cltv_expiry> OP_CHECKLOCKTIMEVERIFY
+ */
+u8 *bitcoin_tapscript_htlc_receive_timeout(const tal_t *ctx,
+					   const struct abs_locktime *htlc_abstimeout,
+					   const struct pubkey *remotehtlckey)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_push_xonly_key(&script, remotehtlckey);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_number(&script, 1);
+	add_op(&script, OP_CHECKSEQUENCEVERIFY);
+	add_op(&script, OP_VERIFY);
+	add_number(&script, htlc_abstimeout->locktime);
+	add_op(&script, OP_CHECKLOCKTIMEVERIFY);
+	return script;
+}
+
+/* Simple Taproot Channels (bolt-simple-taproot.md), "Accepted HTLCs":
+ *     OP_SIZE 32 OP_EQUALVERIFY OP_HASH160 <RIPEMD160(payment_hash)> OP_EQUALVERIFY
+ *     <local_htlcpubkey> OP_CHECKSIGVERIFY
+ *     <remote_htlcpubkey> OP_CHECKSIG
+ */
+u8 *bitcoin_tapscript_htlc_receive_success(const tal_t *ctx,
+					   const struct pubkey *localhtlckey,
+					   const struct pubkey *remotehtlckey,
+					   const struct ripemd160 *payment_ripemd)
+{
+	u8 *script = tal_arr(ctx, u8, 0);
+
+	add_tapscript_preimage_check(&script, payment_ripemd);
+	add_push_xonly_key(&script, localhtlckey);
+	add_op(&script, OP_CHECKSIGVERIFY);
+	add_push_xonly_key(&script, remotehtlckey);
+	add_op(&script, OP_CHECKSIG);
+	return script;
+}
+
 bool is_anchor_witness_script(const u8 *script, size_t script_len)
 {
 	if (script_len != 34 + 1 + 1 + 1 + 1 + 1 + 1)
