@@ -77,5 +77,21 @@
   ],
   "resources": [
     "Main web site: [https://github.com/ElementsProject/lightning](https://github.com/ElementsProject/lightning)"
+  ],
+  "examples": [
+    {
+      "request": {
+        "id": "example:spliceout#1",
+        "method": "spliceout",
+        "params": {
+          "channel": "32267bd2ac8bb781d584e2ebf5be6d4190d31deb0ae39a605654353534fa87f5",
+          "amount": "5000"
+        }
+      },
+      "response": {
+        "psbt": "cHNidP8BAgQCAAAAAQQBAQEFAQIBBgEDAfsEAgAAAAABALICAAAAAjA/p+B4L5BTddcY9RhsK7DMa/z5VoHBxoumhDSQnm7yAAAAAAD9////MiZ70qyLt4HVhOLr9b5tQZDTHesK45pgVlQ1NTT6h/UAAAAAAAAAAAACyFUPAAAAAAAiACC23RFX4O4uqs+8IXa7j+7DiGI8dKkITGwYQus/lJa8m+WP6wsAAAAAIlEgYhRIstuUIgp4pI0UHXDaw3sg7wuou/Q7TGW9iVNmud8AAAAAAQEryFUPAAAAAAAiACC23RFX4O4uqs+8IXa7j+7DiGI8dKkITGwYQus/lJa8mwEI2gQARzBEAiB0yNF00uJC8ARa3yVYzNMQWGnfZFEQ8LaD3BAQGMf+sgIgFHk48TIm80LSduT1bKvr1fGXtrV3cQv407vSGLHhkcsBRzBEAiAty03XBOX5eOU3zMpgVoAuBZS9ww5HNDWH+VQC34TrfwIgdm53e8AX8hxHr8ygVfzfg1X7X5AiZUOACyZ7NJ++AWoBR1IhA0ykR5e78EYFjO/j22wBFnT0vIE3tBr+7SrjhmxaPGZLIQPb7dQsyn58OHWD7heiuRu8E3T4GdNH/kjYLwQCzd9J91KuAQ4gbDVBVL10QAQhx1xiMLNxxcwGH6uh4HEWidUG7VtXBAgBDwQAAAAAARAEAAAAAAz8CWxpZ2h0bmluZwEIApHXVQ0FG9YAAQMInysPAAAAAAABBCIAILbdEVfg7i6qz7whdruP7sOIYjx0qQhMbBhC6z+UlrybDPwJbGlnaHRuaW5nAQgEkddVDQUb1gABAwiIEwAAAAAAAAEEIlEgoivdh5kjQ+4KJguQTlwHVk6Z6uGQc6lMR9YS8YbUclMM/AlsaWdodG5pbmcBCGfISJdJo9M4AA==",
+        "txid": "f477c63c24a25eefda0e63dcfa3a70069bed912d7656926484334309cdbdedb9"
+      }
+    }
   ]
 }

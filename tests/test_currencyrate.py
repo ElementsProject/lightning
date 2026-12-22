@@ -1,25 +1,13 @@
 import logging
 import pytest
-import threading
 import time
 from utils import wait_for, only_one, VALGRIND
 from pyln.client import RpcError
 from fixtures import *  # noqa: F401,F403
-from flask import Flask, jsonify, request
-from werkzeug.serving import make_server
+from fixtures import ALL_RESOURCES
 
 
 LOGGER = logging.getLogger(__name__)
-
-ALL_RESOURCES = [
-    "bitstamp",
-    "coinbase",
-    "coingecko",
-    "kraken",
-    "blockchain.info",
-    "coindesk",
-    "binance",
-]
 
 
 def median(rateslist):
@@ -110,69 +98,6 @@ def test_invalid_currency(node_factory, fake_rateserver):
         LOGGER.info(rates)
 
     l1.daemon.wait_for_log("failed to get `XXX` rate from invalid")
-
-
-class _ServerThread(threading.Thread):
-    def __init__(self, app):
-        super().__init__(daemon=True)
-        self._server = make_server("127.0.0.1", 0, app, threaded=True)
-        self.port = self._server.server_port
-
-    def run(self):
-        self._server.serve_forever()
-
-    def shutdown(self):
-        self._server.shutdown()
-
-
-@pytest.fixture
-def fake_rateserver():
-    app = Flask(__name__)
-    state = {
-        "fast": 100_000_000,
-        "slow": 50_000_000,
-        "slow_delay": 0.2,
-        "too_high": 50_000.0116,
-        "too_low": 50_000.0114,
-        "midpoint": 50_000.0115,
-    }
-
-    @app.get("/fast")
-    def fast():
-        return jsonify({"price": state["fast"]})
-
-    @app.get("/slow")
-    def slow():
-        time.sleep(state["slow_delay"])
-        return jsonify({"price": state["slow"]})
-
-    @app.get("/too_high")
-    def too_high():
-        return jsonify({"price": state["too_high"]})
-
-    @app.get("/too_low")
-    def too_low():
-        return jsonify({"price": state["too_low"]})
-
-    @app.get("/midpoint")
-    def midpoint():
-        return jsonify({"price": state["midpoint"]})
-
-    @app.get("/invalid")
-    def invalid():
-        currency = request.args.get("currency")
-        return jsonify({"price": state[currency]})
-
-    srv = _ServerThread(app)
-    srv.start()
-    try:
-        yield {
-            "url": f"http://127.0.0.1:{srv.port}",
-            "state": state,
-        }
-    finally:
-        srv.shutdown()
-        srv.join()
 
 
 def test_cached_median(node_factory, fake_rateserver):

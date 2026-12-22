@@ -105,7 +105,7 @@
       "response": {
         "forced": false,
         "funding_unspent": false,
-        "funding_txid": "2f9fb60aa8427f5156b098bc9c3fbfb64355ef4c1d5e18aacbc457da48893a9b"
+        "funding_txid": "8fd8a45ee21d1bd64f71ccb36b5d5d0ff5be9c37cccf2907b59cd4f7b5891a3c"
       }
     },
     {
@@ -124,7 +124,7 @@
       "response": {
         "forced": true,
         "funding_unspent": false,
-        "funding_txid": "31ee4952a09fe652e2a69894e51b84e0ec4315d72a8d3fab243d30096e2a463e"
+        "funding_txid": "43e6a6d6c180c3034f4797f53bbc79c0c6b063c174e15aa565335e9fac571e49"
       }
     }
   ]

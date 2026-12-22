@@ -11,6 +11,19 @@ import shutil
 import subprocess
 import tempfile
 import time
+import threading
+from flask import Flask, jsonify, request
+from werkzeug.serving import make_server
+
+ALL_RESOURCES = [
+    "bitstamp",
+    "coinbase",
+    "coingecko",
+    "kraken",
+    "blockchain.info",
+    "coindesk",
+    "binance",
+]
 
 
 @pytest.fixture
@@ -188,3 +201,66 @@ def tcp_capture(tmp_path):
     yield cap
     cap.stop()
     cap.assert_constant_payload()
+
+
+class _ServerThread(threading.Thread):
+    def __init__(self, app):
+        super().__init__(daemon=True)
+        self._server = make_server("127.0.0.1", 0, app, threaded=True)
+        self.port = self._server.server_port
+
+    def run(self):
+        self._server.serve_forever()
+
+    def shutdown(self):
+        self._server.shutdown()
+
+
+@pytest.fixture
+def fake_rateserver():
+    app = Flask(__name__)
+    state = {
+        "fast": 100_000_000,
+        "slow": 50_000_000,
+        "slow_delay": 0.2,
+        "too_high": 50_000.0116,
+        "too_low": 50_000.0114,
+        "midpoint": 50_000.0115,
+    }
+
+    @app.get("/fast")
+    def fast():
+        return jsonify({"price": state["fast"]})
+
+    @app.get("/slow")
+    def slow():
+        time.sleep(state["slow_delay"])
+        return jsonify({"price": state["slow"]})
+
+    @app.get("/too_high")
+    def too_high():
+        return jsonify({"price": state["too_high"]})
+
+    @app.get("/too_low")
+    def too_low():
+        return jsonify({"price": state["too_low"]})
+
+    @app.get("/midpoint")
+    def midpoint():
+        return jsonify({"price": state["midpoint"]})
+
+    @app.get("/invalid")
+    def invalid():
+        currency = request.args.get("currency")
+        return jsonify({"price": state[currency]})
+
+    srv = _ServerThread(app)
+    srv.start()
+    try:
+        yield {
+            "url": f"http://127.0.0.1:{srv.port}",
+            "state": state,
+        }
+    finally:
+        srv.shutdown()
+        srv.join()

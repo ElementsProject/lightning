@@ -1512,7 +1512,7 @@
             "short_channel_id": "116x1x1",
             "direction": 0,
             "channel_id": "2c383675809577b343f57acbea98d51dd913817874a3b621173f3fe2ea519c45",
-            "funding_txid": "6958d6b2c23a79254dfd48b9b3d2a357c8c12c52a8bbd90bf48bd04e55996368",
+            "funding_txid": "8cfb6b9cbd9d3670be40f56a7f944a8c0c1380dcfa4107f793237de199cac9e8",
             "funding_outnum": 1,
             "close_to_addr": "bcrt1pra6c2rduuue0lqmwztg9mhccsxyamu4xtar6m5pumkyr8qgjqkxqtutu20",
             "close_to": "51201f75850dbce732ff836e12d05ddf188189ddf2a65f47add03cdd88338112058c",
@@ -1643,7 +1643,7 @@
             "short_channel_id": "116x1x1",
             "direction": 0,
             "channel_id": "2c383675809577b343f57acbea98d51dd913817874a3b621173f3fe2ea519c45",
-            "funding_txid": "6958d6b2c23a79254dfd48b9b3d2a357c8c12c52a8bbd90bf48bd04e55996368",
+            "funding_txid": "8cfb6b9cbd9d3670be40f56a7f944a8c0c1380dcfa4107f793237de199cac9e8",
             "funding_outnum": 1,
             "close_to_addr": "bcrt1pra6c2rduuue0lqmwztg9mhccsxyamu4xtar6m5pumkyr8qgjqkxqtutu20",
             "close_to": "51201f75850dbce732ff836e12d05ddf188189ddf2a65f47add03cdd88338112058c",
@@ -1751,9 +1751,8 @@
                 "fee_proportional_millionths": 10
               }
             },
-            "last_stable_connection": 1738000000,
             "state": "CHANNELD_NORMAL",
-            "scratch_txid": "bcd70997bc9b5dbe3ade2472f4042aa60df29e4aff03019fdf9e181bcbe571d7",
+            "scratch_txid": "2033d52753728581a05ebdff1edda5ab0d4b7c9beac23eb57573c670abdf111d",
             "last_tx_fee_msat": 4867000,
             "lost_state": false,
             "feerate": {
@@ -1764,7 +1763,7 @@
             "short_channel_id": "130x1x0",
             "direction": 0,
             "channel_id": "60a870b5b9d8a5a59213cb7b3ad81b3548ed107d0d627c3615746097b1374b55",
-            "funding_txid": "88c5963d6e1b0790375d5ce51c7fdd58b9b241c104754d2b704aee8cbdc5e7b5",
+            "funding_txid": "b327c63fc623dff2dbbce9310c807d750e16f01b495b334a0a4ee6d888507c45",
             "funding_outnum": 0,
             "close_to_addr": "bcrt1psf44655cjcww96w8eqted6n5nxx8xk6taluuq9jxtwjhg0t7h5ysd07wrp",
             "close_to": "5120826b5d5298961ce2e9c7c81796ea74998c735b4beff9c016465ba5743d7ebd09",
@@ -1782,7 +1781,7 @@
               "local_funds_msat": 1000000000,
               "remote_funds_msat": 0,
               "pushed_msat": 0,
-              "psbt": "cHNidP8BAgQCAAAAAQMEgQAAAAEEAQEBBQECAQYBAwH7BAIAAAAAAQBxAgAAAAFH9mMBrzIXeskP+M+6dA1lXTabRNW92qeBJawr9KWWJgEAAAAA/f///wJYXqHsAAAAABYAFFBiDmO0AnA6WCqLGNDX15ubqxVtgIQeAAAAAAAWABQidZPsYw0iumI+HpeDx/s5wBvEPYAAAAABAR+AhB4AAAAAABYAFCJ1k+xjDSK6Yj4el4PH+znAG8Q9AQhrAkcwRAIgVRCCmfgLBJrvJKIQxgLQo8PY7Us5x2vEGPGMbEbz1yoCIGFpRbPpjvr+1cAznqzTdu1WUBg8Iv8eKP+p/ZRSB0N8ASEC4hg4jl3U8A4qFtPRpOAXc0xXxK+eRV+LPkPA2XiuhdwBDiBhM4MOthZkVxabjomUBjC2hhQSdtMuVTFitVO8aAfKZwEPBAEAAAABEAT9////DPwJbGlnaHRuaW5nAgIAAQz8CWxpZ2h0bmluZwEIc/GS/nwmGwIAAQMIQEIPAAAAAAABBCIAIInGWyJT0WVMF987hzRQ8ITS4sL5K+AYMvMzXkSpcQJrDPwJbGlnaHRuaW5nAQg9wz2WbaJ2LAABAwgBLw8AAAAAAAEEIlEguDtremsFDfKGS01hC4irM9KaGniglgYpFMBxpHmJkHEhB+22JP7l2i9Ij9sZOjbB2LFUCyW6CATqqg+ZX6MP48beCQBJRVftCgAAAAz8CWxpZ2h0bmluZwEIdfGS/nwmGwIA",
+              "psbt": "cHNidP8BAgQCAAAAAQMEgQAAAAEEAQIBBQECAQYBAwH7BAIAAAAAAQCJAgAAAAFJHlesn14zZaVa4XTBY7DGwHm8O/WXR08Dw4DB1qbmQwAAAAAA/////wICbgcAAAAAACJRIA9FvA1I8KF7/X/Y3X3UztMVibhrNuonvEhVuzgRxK7S7sgHAAAAAAAiUSDt39wGhIRdrHErHx898yWDzKpElBfPTzQZAXvLA/5k9wAAAAABASsCbgcAAAAAACJRIA9FvA1I8KF7/X/Y3X3UztMVibhrNuonvEhVuzgRxK7SAQhCAUBGww1SS57FckymctV2L6MGNi7RtkCuolOnqbNdexNOWSy5INqgchPsCeRx5Us+YtwxslOHE6nPRl8VXUoq6MAlAQ4gBwPSkSGLDdBrq6VHuFQHEIc2DVVYpioBYvvtrruRsTwBDwQAAAAAARAE/f///wz8CWxpZ2h0bmluZwICAAEM/AlsaWdodG5pbmcBCHHxkv58JhsCAAEAcQIAAAABFKDOLatYxCfiYoTmyGz6D9LqTqm+CAUPFjH0lv0xap4AAAAAAP3///8CWF6h7AAAAAAWABRQYg5jtAJwOlgqixjQ19ebm6sVbYCEHgAAAAAAFgAUInWT7GMNIrpiPh6Xg8f7OcAbxD2AAAAAAQEfgIQeAAAAAAAWABQidZPsYw0iumI+HpeDx/s5wBvEPQEIawJHMEQCIH6swmKhNoCwCGt/daY85KFG5k+SzkOMz6gaGvmrSNvXAiBPpHJsjRWoehWYkTbYEFYp6+RWMrQpvpjNmxCIczivxQEhAuIYOI5d1PAOKhbT0aTgF3NMV8SvnkVfiz5DwNl4roXcAQ4gHuzJkAqilqfov/BPf1pUS3wy/jLjItVVo6pnIlrvTCABDwQBAAAAARAE/f///wz8CWxpZ2h0bmluZwICAAEM/AlsaWdodG5pbmcBCHPxkv58JhsCAAEDCEBCDwAAAAAAAQQiACCJxlsiU9FlTBffO4c0UPCE0uLC+SvgGDLzM15EqXECawz8CWxpZ2h0bmluZwEIPcM9lm2idiwAAQMIRpYWAAAAAAABBCJRILg7a3prBQ3yhktNYQuIqzPSmhp4oJYGKRTAcaR5iZBxIQfttiT+5dovSI/bGTo2wdixVAsluggE6qoPmV+jD+PG3gkASUVX7QoAAAAM/AlsaWdodG5pbmcBCHXxkv58JhsCAA==",
               "withheld": false
             },
             "to_us_msat": 899996000,
@@ -1821,6 +1820,7 @@
               }
             ],
             "status": [
+              "CHANNELD_NORMAL:Reconnected, and reestablished.",
               "CHANNELD_NORMAL:Channel ready for use."
             ],
             "in_payments_offered": 0,
@@ -1872,7 +1872,7 @@
               }
             },
             "state": "CLOSINGD_COMPLETE",
-            "scratch_txid": "9860f25fc55272e7250d4829e0ebf37f524c3a57ef6841e9585a2132c19b0f06",
+            "scratch_txid": "a9e2bd04a5dd1b53918f64bcefda260a66c4085e37109d2312989322e3e4ade8",
             "last_tx_fee_msat": 2895000,
             "lost_state": false,
             "feerate": {
@@ -1882,7 +1882,7 @@
             "short_channel_id": "168x1x0",
             "direction": 1,
             "channel_id": "473851bb98a42329724d897b5ea85fcda29e9973b70e4e7b2bbce82ff996c601",
-            "funding_txid": "df0d67b5c14dc69c1f7dea24111e4557aaa9a01bca5c683cd81efda21f12031f",
+            "funding_txid": "231ff98971a03808075bcb7426c7307bce5803102bd1770987f19e546731a63c",
             "funding_outnum": 0,
             "close_to_addr": "bcrt1pw0rhfqe7ejs9gl8ganf0ljzk4s0h3z03ttqulq93823ucctqrjsq4ew6qm",
             "close_to": "512073c774833ecca0547ce8ecd2ffc856ac1f7889f15ac1cf80b13aa3cc61601ca0",
@@ -1901,7 +1901,7 @@
               "local_funds_msat": 1000000000,
               "remote_funds_msat": 0,
               "pushed_msat": 0,
-              "psbt": "cHNidP8BAgQCAAAAAQMEpwAAAAEEAQEBBQECAQYBAwH7BAIAAAAAAQBxAgAAAAG9z15ZROhdfALPNFfbdqDnqEcsmBNxfGhZSGyXY/HlcgEAAAAA/f///wL5qenGAAAAABYAFEH2qr43Uir+9Co2IOMraXlFbxEwgIQeAAAAAAAWABQEeNAiNCzyuZ/17eLSVsvQpZPrbZ8AAAABAR+AhB4AAAAAABYAFAR40CI0LPK5n/Xt4tJWy9Clk+ttAQhrAkcwRAIgSAJzit1x5k6WwyDCd3R8S581xXDShD5m7ftrTIDUwxwCIEG5Ki4PLGt8P+p6ADP6pwQTU08qOgNphfDuGtOIeb3+ASECGNG4MMNa5MYOD/fdZTJ+xoTnIkT85j/UqdMVuqA58WEBDiAa7/m7uodyqEaU49qbQRxfTg3+F1oawamCcd9Plx6S9AEPBAEAAAABEAT9////DPwJbGlnaHRuaW5nAgIAAQz8CWxpZ2h0bmluZwEId/GS/nwmGwIAAQMIQEIPAAAAAAABBCIAIFslKnuvLGgDJ04mVARXSd1zCSS4fUWQ0bC4OtRmwiVXDPwJbGlnaHRuaW5nAQhFhW/k0bBNTAABAwgBLw8AAAAAAAEEIlEgg9vpi/env64gPX8J/+ZFqhBROHk7BZNfPDMlZsOZvikhB6sQt9KNdmWcidak5gvF7kxjfi55r5zH08mUxqMG5CBWCQC0TbHHFwAAAAz8CWxpZ2h0bmluZwEIefGS/nwmGwIA",
+              "psbt": "cHNidP8BAgQCAAAAAQMEpwAAAAEEAQIBBQECAQYBAwH7BAIAAAAAAQCJAgAAAAE8Gom199SctQcpz8w3nL71D11da7PMcU/WGx3iXqTYjwEAAAAA/////wLRlQcAAAAAACJRIMCi8ZvXjs8836OeB76taVMAmfRznG1owH+Ezc9F4x+CIKEHAAAAAAAiUSBlTu41HwemLYjljfbtXipfLJekRS/ij0bVk1iIDj6QUgAAAAABASvRlQcAAAAAACJRIMCi8ZvXjs8836OeB76taVMAmfRznG1owH+Ezc9F4x+CAQhCAUAdf/6NB+BtJgtkudpniTWe2DL/QdygTynRdJ2Ix+2hPG6a/Cz8RclkfiCCwNsTsyBQ9nH6WvB6rBWVObLj6/w/AQ4gBxC8YFtXChpnd8YlCv5sJ9XuyVSTTXORMBYSAKRHQ1wBDwQAAAAAARAE/f///wz8CWxpZ2h0bmluZwICAAEM/AlsaWdodG5pbmcBCHfxkv58JhsCAAEAcQIAAAABJqDJcoUIHDF0o3gjxa7B3E3azLqfutzN1PzoLksPCP0AAAAAAP3///8C+anpxgAAAAAWABRB9qq+N1Iq/vQqNiDjK2l5RW8RMICEHgAAAAAAFgAUBHjQIjQs8rmf9e3i0lbL0KWT622mAAAAAQEfgIQeAAAAAAAWABQEeNAiNCzyuZ/17eLSVsvQpZPrbQEIawJHMEQCIFNYxkQtsvNWW3+uc7OUGEUSDfrxq8VgbzQiMx3VbAkkAiBIVNp5gmwWGUyK5xBdNcHz6TtbdlwDTTqdY7T1/sbhOgEhAhjRuDDDWuTGDg/33WUyfsaE5yJE/OY/1KnTFbqgOfFhAQ4gHU8jzpG+iAC2mAH+2vZwJfnd19Fv3bJ89TCQXmlydjABDwQBAAAAARAE/f///wz8CWxpZ2h0bmluZwICAAEM/AlsaWdodG5pbmcBCHnxkv58JhsCAAEDCEBCDwAAAAAAAQQiACBbJSp7ryxoAydOJlQEV0ndcwkkuH1FkNGwuDrUZsIlVwz8CWxpZ2h0bmluZwEIRYVv5NGwTUwAAQMIFb4WAAAAAAABBCJRIIPb6Yv3p7+uID1/Cf/mRaoQUTh5OwWTXzwzJWbDmb4pIQerELfSjXZlnInWpOYLxe5MY34uea+cx9PJlMajBuQgVgkAtE2xxxcAAAAM/AlsaWdodG5pbmcBCHvxkv58JhsCAA==",
               "withheld": false
             },
             "to_us_msat": 500000000,
@@ -1961,7 +1961,7 @@
               }
             ],
             "status": [
-              "CLOSINGD_SIGEXCHANGE:We agreed on a closing fee of 2895 satoshi for tx:9860f25fc55272e7250d4829e0ebf37f524c3a57ef6841e9585a2132c19b0f06"
+              "CLOSINGD_SIGEXCHANGE:We agreed on a closing fee of 2895 satoshi for tx:a9e2bd04a5dd1b53918f64bcefda260a66c4085e37109d2312989322e3e4ade8"
             ],
             "in_payments_offered": 0,
             "in_offered_msat": 0,
