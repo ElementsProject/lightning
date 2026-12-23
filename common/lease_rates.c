@@ -105,12 +105,17 @@ char *lease_rates_tohex(const tal_t *ctx, const struct lease_rates *rates)
 struct lease_rates *lease_rates_fromhex(const tal_t *ctx,
 					const char *hexdata, size_t hexlen)
 {
-	const u8 *data = tal_hexdata(ctx, hexdata, hexlen);
-	size_t len = tal_bytelen(data);
+	u8 *orig = tal_hexdata(NULL, hexdata, hexlen);
+	const u8 *data = orig;
+	size_t len = tal_bytelen(orig);
 	struct lease_rates *ret;
+
+	if (!orig)
+		return NULL;
 
 	ret = tal(ctx, struct lease_rates);
 	fromwire_lease_rates(&data, &len, ret);
+	tal_free(orig);
 
 	if (data == NULL || len != 0)
 		return tal_free(ret);
