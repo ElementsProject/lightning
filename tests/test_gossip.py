@@ -1848,6 +1848,53 @@ def test_gossip_store_load_no_channel_update(node_factory):
     assert not os.path.exists(os.path.join(l1.daemon.lightning_dir, TEST_NETWORK, 'gossip_store.corrupt'))
 
 
+def test_gossip_prune_no_channel_update(node_factory, bitcoind):
+    """Old channels for which we never saw a channel_update are pruned;
+    young ones (which may simply not have had their update yet) are kept"""
+    import crc32c
+
+    l1 = node_factory.get_node(start=False,
+                               options={'dev-fast-gossip-prune': None,
+                                        'autoconnect-seeker-peers': 0})
+    bitcoind.generate_block(2100)
+    blockheight = bitcoind.rpc.getblockcount()
+
+    # A channel_announcement: type (2) + signatures (256) + features len (2)
+    # + chain_hash (32), then the short_channel_id.
+    announce = bytearray.fromhex(
+        "0100"
+        "bb8d7b6998cca3c2b3ce12a6bd73a8872c808bb48de2a30c5ad9cdf835905d1e27505755087e675fb517bbac6beb227629b694ea68f49d357458327138978ebfd7adfde1c69d0d2f497154256f6d5567a5cf2317c589e0046c0cc2b3e986cf9b6d3b44742bd57bce32d72cd1180a7f657795976130b20508b239976d3d4cdc4d0d6e6fbb9ab6471f664a662972e406f519eab8bce87a8c0365646df5acbc04c91540b4c7c518cec680a4a6af14dae1aca0fd5525220f7f0e96fcd2adef3c803ac9427fe71034b55a50536638820ef21903d09ccddd38396675b598587fa886ca711415c813fc6d69f46552b9a0a539c18f265debd0e2e286980a118ba349c216000043497fd7f826957108f4a30fd9cec3aeba79972084e90ead01ea33090000000013a63c0000b50001021bf3de4e84e3d52f9a3e36fbdcd2c4e8dbf203b9ce4fc07c2f03be6c21d0c67503f113414ebdc6c1fb0f33c99cd5a1d09dd79e7fdf2468cf1fe1af6674361695d203801fd8ab98032f11cc9e4916dd940417082727077609d5c7f8cc6e9a3ad25dd102517164b97ab46cee3826160841a36c46a2b7b9c74da37bdc070ed41ba172033a")
+    scid_off = 2 + 256 + 2 + 32
+    timestamp = 0x5b8d9b44
+
+    def record(msg):
+        return (struct.pack("!III", len(msg), crc32c.crc32c(bytes(msg), timestamp), timestamp)
+                + bytes(msg))
+
+    def channel_records(blocknum, txnum):
+        msg = bytearray(announce)
+        scid = (blocknum << 40) | (txnum << 16)
+        msg[scid_off:scid_off + 8] = struct.pack("!Q", scid)
+        # WIRE_GOSSIP_STORE_CHANNEL_AMOUNT, 1000000 sats, timestamp 0
+        amount = bytes.fromhex("1005") + struct.pack("!Q", 10**6)
+        amount_rec = (struct.pack("!III", len(amount), crc32c.crc32c(amount, 0), 0)
+                      + amount)
+        return record(msg) + amount_rec, "{}x{}x0".format(blocknum, txnum)
+
+    old_recs, old_scid = channel_records(blockheight - 2100, 1)
+    young_recs, young_scid = channel_records(blockheight - 10, 2)
+
+    # Write young_recs before old_recs so prune_network() evaluates young_scid
+    # before logging the pruning of old_scid.
+    with open(os.path.join(l1.daemon.lightning_dir, TEST_NETWORK, 'gossip_store'), 'wb') as f:
+        f.write(bytes([0x0d]) + young_recs + old_recs)
+
+    l1.start()
+    l1.daemon.wait_for_log("Pruning channel {} from network view".format(old_scid),
+                           timeout=150)
+    assert not l1.daemon.is_in_log("Pruning channel {} from network view".format(young_scid))
+
+
 def test_gossip_store_load_uncompacted(node_factory, bitcoind):
     l2 = setup_gossip_store_test(node_factory, bitcoind)
 
