@@ -388,15 +388,24 @@ static void remove_channel(struct gossmap_manage *gm,
 	}
 }
 
-/* If we don't know, we assume it's good */
+/* If we haven't seen an update, we assume it's good, unless the channel
+ * is old (more than 2016 blocks, like Eclair): then it's stale. */
 static u32 get_timestamp(struct gossmap *gossmap,
 			 const struct gossmap_chan *chan,
-			 int dir)
+			 int dir,
+			 u32 blockheight)
 {
 	u32 timestamp;
 
-	if (!gossmap_chan_set(chan, dir))
+	if (!gossmap_chan_set(chan, dir)) {
+		struct short_channel_id scid = gossmap_chan_scid(gossmap, chan);
+
+		/* Unknown blockheight? Can't judge age. */
+		if (blockheight != 0
+		    && short_channel_id_blocknum(scid) + 2016 < blockheight)
+			return 0;
 		return UINT32_MAX;
+	}
 
 	gossmap_chan_get_update_details(gossmap, chan, dir,
 					&timestamp,
@@ -420,6 +429,7 @@ static void prune_network(struct gossmap_manage *gm)
 	u64 now = clock_time().ts.tv_sec;
 	/* Anything below this highwater mark ought to be pruned */
 	const s64 highwater = now - GOSSIP_PRUNE_INTERVAL(gm->daemon->dev_fast_gossip_prune);
+	const u32 blockheight = gm->daemon->current_blockheight;
 	const struct gossmap_node *me;
 	struct gossmap *gossmap;
 
@@ -443,8 +453,8 @@ static void prune_network(struct gossmap_manage *gm)
 		 *    - MAY prune the channel.
 		 */
 		/* This is a fancy way of saying "both ends must refresh!" */
-		timestamp[0] = get_timestamp(gossmap, chan, 0);
-		timestamp[1] = get_timestamp(gossmap, chan, 1);
+		timestamp[0] = get_timestamp(gossmap, chan, 0, blockheight);
+		timestamp[1] = get_timestamp(gossmap, chan, 1, blockheight);
 
 		if (timestamp[0] >= highwater && timestamp[1] >= highwater)
 			continue;
