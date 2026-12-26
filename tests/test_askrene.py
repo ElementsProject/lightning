@@ -3784,3 +3784,48 @@ def test_askrene_constrain_channel(node_factory):
     assert "maximum_msat" not in c
     assert c["timestamp"] > 0
     assert getroutes(400_000, "test_lower_constraint")["probability_ppm"] > before
+
+
+def test_increase_flows_shared_channel(node_factory):
+    """Two parts share 0->1, which cannot carry both once fees are added."""
+    amount = 100_000_000
+    cap = 10 * amount // 1000
+    gsfile, nodemap = generate_gossip_store([
+        GenChannel(0, 1, capacity_sats=cap, forward=GenChannel.Half(propfee=0)),
+        GenChannel(1, 2, capacity_sats=cap, forward=GenChannel.Half(propfee=1000)),
+        GenChannel(2, 4, capacity_sats=cap, forward=GenChannel.Half(propfee=1000)),
+        GenChannel(1, 3, capacity_sats=cap, forward=GenChannel.Half(propfee=1000)),
+        GenChannel(3, 4, capacity_sats=cap, forward=GenChannel.Half(propfee=1000)),
+    ])
+    l1 = node_factory.get_node(gossip_store_file=gsfile.name)
+
+    def scidd(src, dst):
+        chan = only_one([c for c in l1.rpc.listchannels(source=nodemap[src])['channels']
+                         if c['destination'] == nodemap[dst]])
+        return f"{chan['short_channel_id']}/{chan['direction']}"
+
+    # 0->1 is known exactly at the amount (as a local channel would be),
+    # 1->2 exactly at 40% of it, so the payment needs two parts.
+    l1.rpc.askrene_create_layer('known')
+    for chan, msat in ((scidd(0, 1), amount), (scidd(1, 2), amount * 4 // 10)):
+        for upper in (True, False):
+            l1.rpc.askrene_constrain_channel(layer='known',
+                                             short_channel_id_dir=chan,
+                                             amount_msat=msat,
+                                             upper=upper)
+
+    # The request cannot be met: with fees the two parts need
+    # 100,160,060 msat on 0->1.  The failure is right.
+    with pytest.raises(RpcError, match="We could not find a usable set of paths"):
+        l1.rpc.getroutes(source=nodemap[0],
+                         destination=nodemap[4],
+                         amount_msat=amount,
+                         layers=['known'],
+                         maxfee_msat=amount,
+                         final_cltv=99)
+    # The parts overfill 0->1, which is expected here, so it must not be
+    # logged as BROKEN.
+    assert l1.daemon.is_in_log(
+        r"DEBUG.*increase_flows: flow .* more than the path's capacity")
+    assert not l1.daemon.is_in_log(
+        r"\*\*BROKEN\*\*.*increase_flows: flow .* more than the path's capacity")
