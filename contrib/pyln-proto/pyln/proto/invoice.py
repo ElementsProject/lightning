@@ -329,6 +329,7 @@ class Invoice(object):
 
         inv.date = data.read(35).uint
 
+        seen = set()
         while data.pos != data.len:
             tag, tagdata, data = pull_tagged(data)
 
@@ -338,6 +339,14 @@ class Invoice(object):
             #   - MUST fail the payment if any field with fixed `data_length` (`p`, `h`, `s`, `n`)
             #     does not have the correct length (52, 52, 52, 53).
             data_length = len(tagdata) / 5
+
+            # BOLT-b383d14ca1b9c3a541f50a4331296298aab44484 #11:
+            # A reader:...
+            #   - MUST fail the payment unless exactly one `p` field and exactly one `s` field are present.
+            if tag in ('p', 's') and data_length == 52:
+                if tag in seen:
+                    raise ValueError("Invoice has more than one '{}' field".format(tag))
+                seen.add(tag)
 
             if tag == 'r':
                 # Each `r` field is one route and its entries are the hops

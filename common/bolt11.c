@@ -176,10 +176,6 @@ static const char *decode_p(struct bolt11 *b11,
 			    const u5 **data, size_t *field_len,
 			    bool *have_p)
 {
-	/* BOLT #11:
-	 *
-	 * A payer... SHOULD use the first `p` field as the payment hash.
-	 */
 	assert(!*have_p);
 
 	/* BOLT #11:
@@ -671,10 +667,6 @@ struct decoder {
 };
 
 static const struct decoder decoders[] = {
-	/* BOLT #11:
-	 *
-	 * A payer... SHOULD use the first `p` field as the payment hash.
-	 */
 	{ 'p', false, decode_p },
 	{ 'd', false, decode_d },
 	{ 'h', false, decode_h },
@@ -916,6 +908,18 @@ struct bolt11 *bolt11_decode_nosig(const tal_t *ctx, const char *str,
 		 * also size_t, above check ensures this will fit. */
 		field_len = field_len64;
 		assert(field_len == field_len64);
+
+		/* BOLT-b383d14ca1b9c3a541f50a4331296298aab44484 #11:
+		 *
+		 * A reader:
+		 *...
+		 * - MUST fail the payment unless exactly one `p` field and exactly one `s` field are present.
+		 */
+		/* A second one of the wrong length is an unknown field, below. */
+		if (have_field[type] && field_len == 52
+		    && (bech32_charset[type] == 'p' || bech32_charset[type] == 's'))
+			return decode_fail(b11, fail, "%c: more than one field",
+					   bech32_charset[type]);
 
 		/* Do this now: the decode function fixes up the data ptr */
 		data_len -= field_len;
