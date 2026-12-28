@@ -1132,6 +1132,7 @@ static struct command_result *json_invoice(struct command *cmd,
 	bool *hashonly;
 	const size_t inv_max_label_len = 128;
 	const jsmntok_t *dev_routes;
+	bool *dev_no_mpp;
 
 	info = tal(cmd, struct invoice_info);
 	info->cmd = cmd;
@@ -1149,6 +1150,7 @@ static struct command_result *json_invoice(struct command *cmd,
 				   cmd->ld->config.cltv_final),
 			 p_opt_def("deschashonly", param_bool, &hashonly, false),
 			 p_opt("dev-routes", param_array, &dev_routes),
+			 p_opt_dev("dev-no-mpp", param_bool, &dev_no_mpp, false),
 			 NULL))
 		return command_param_failed();
 
@@ -1260,6 +1262,12 @@ static struct command_result *json_invoice(struct command *cmd,
 	info->b11->features = tal_dup_talarr(info->b11, u8,
 					     cmd->ld->our_features
 					     ->bits[BOLT11_FEATURE]);
+	if (*dev_no_mpp) {
+		featurebits_unset(&info->b11->features,
+				  COMPULSORY_FEATURE(OPT_BASIC_MPP));
+		featurebits_unset(&info->b11->features,
+				  OPTIONAL_FEATURE(OPT_BASIC_MPP));
+	}
 
 	info->b11->routes = unpack_routes(info->b11, buffer, dev_routes);
 

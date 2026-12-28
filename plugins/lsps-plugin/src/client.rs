@@ -467,6 +467,8 @@ async fn on_lsps_lsps2_invoice(
             &InvoiceRequest {
                 amount_msat: req.amount_msat,
                 dev_routes: Some(vec![vec![hint.clone()]]),
+                // bLIP-52: variable-amount invoices must disable basic_mpp.
+                dev_no_mpp: payment_size_msat.is_none().then_some(true),
                 description: req.description.clone(),
                 label: req.label.clone(),
                 expiry: Some(expiry as u64),
@@ -510,6 +512,7 @@ async fn on_lsps_lsps2_invoice(
                 &InvoiceRequest {
                     amount_msat: AmountOrAny::Amount(Amount::from_msat(amount_msat)),
                     dev_routes: Some(vec![vec![hint]]),
+                    dev_no_mpp: None,
                     description: req.description,
                     label: req.label,
                     expiry: Some(reduced_expiry as u64),
@@ -985,6 +988,8 @@ pub struct InvoiceRequest {
     pub exposeprivatechannels: Option<Vec<String>>,
     #[serde(rename = "dev-routes", skip_serializing_if = "Option::is_none")]
     pub dev_routes: Option<Vec<Vec<RoutehintHopDev>>>,
+    #[serde(rename = "dev-no-mpp", skip_serializing_if = "Option::is_none")]
+    pub dev_no_mpp: Option<bool>,
 }
 
 // This variant is used by dev-routes, using slightly different key names.
