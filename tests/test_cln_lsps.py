@@ -534,6 +534,61 @@ def test_lsps2_mock_jit_channel_var_invoice(node_factory):
     check_oracles(l1, l2)
 
 
+def test_lsps2_var_invoice_disables_basic_mpp(node_factory):
+    """no-MPP+var-invoice: the invoice does not offer basic_mpp (bLIP-52),
+    so xpay sends it in one part. A fixed-amount invoice still offers it."""
+    l1, l2, _ = lsps2_mock_nodes(node_factory)
+    amt = 120_000_000
+    menu_entry = {
+        **lsps2_mock_menu_entry(1000),
+        "max_payment_size_msat": "400000000",
+    }
+    l2.rpc.call(
+        "lsps2-mock-configure",
+        {
+            "config": {
+                "get_info": {"menu": [menu_entry]},
+                "open": {"capacity_sat": 500_000},
+            }
+        },
+    )
+
+    # The payer reaches the LSP over two channels of 200,000 sat each.
+    payer, x, y = node_factory.get_nodes(3)
+    for hop in (x, y):
+        node_factory.join_nodes([payer, hop], wait_for_announce=True)
+        node_factory.join_nodes(
+            [hop, l2], fundamount=200_000, wait_for_announce=True
+        )
+    wait_for(
+        lambda: len(payer.rpc.listchannels(source=l2.info["id"])["channels"]) == 3
+    )
+
+    def invoice(amount_msat, label):
+        return l1.rpc.lsps_lsps2_invoice(
+            lsp_id=l2.info["id"],
+            amount_msat=amount_msat,
+            description=label,
+            label=label,
+        )["bolt11"]
+
+    def offers_basic_mpp(bolt11):
+        features = int(payer.rpc.decode(bolt11)["features"], 16)
+        return bool(features & (3 << 16))
+
+    assert offers_basic_mpp(invoice(amt, "lsp-jit-channel-fixed"))
+    bolt11 = invoice("any", "lsp-jit-channel-0")
+    assert not offers_basic_mpp(bolt11)
+
+    res = payer.rpc.xpay(bolt11, amount_msat=amt)
+    assert res["payment_preimage"]
+    only_one(lsps2_mock_forwards(l2))
+
+    paid = only_one(l1.rpc.listinvoices("lsp-jit-channel-0")["invoices"])
+    assert paid["status"] == "paid"
+    check_oracles(l1, l2)
+
+
 LIST_PROTOCOLS_RESULT = {"jsonrpc": "2.0", "result": {"protocols": [2]}, "id": "1"}
 
 
