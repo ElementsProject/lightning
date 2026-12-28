@@ -481,7 +481,8 @@ def chacha20_stream(key: bytes, dest: Union[bytearray, memoryview]):
     algorithm = algorithms.ChaCha20(key, b'\x00' * 16)
     cipher = Cipher(algorithm, None, backend=default_backend())
     encryptor = cipher.encryptor()
-    encryptor.update_into(dest, dest)
+    # cryptography >= 51 refuses overlapping buffers in update_into()
+    dest[:] = encryptor.update(dest)
 
 
 class SphinxPath(object):
