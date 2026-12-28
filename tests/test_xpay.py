@@ -1685,6 +1685,16 @@ def test_xpay_onion_budget_bolt11_metadata(node_factory, chainparams):
     l1.daemon.wait_for_log(r"onion budget is 11\.")
 
 
+def test_xkeysend_final_cltv(node_factory):
+    """Allow receivers that require a 42-block final CLTV delta."""
+    # A private channel prevents random shadow hops from adding extra delay.
+    l1, l2 = node_factory.line_graph(2, announce_channels=False)
+    height = l1.rpc.getinfo()["blockheight"]
+    l1.rpc.xkeysend(l2.info["id"], 1000000)
+    htlc, = l1.rpc.listhtlcs()["htlcs"]
+    assert htlc["expiry"] == height + 1 + 42
+
+
 @unittest.skipIf(TEST_NETWORK != "regtest", "Invoice is network specific")
 def test_xpay_onion_budget_keysend(node_factory):
     """xkeysend with large extratlvs is limited by the onion budget too."""
