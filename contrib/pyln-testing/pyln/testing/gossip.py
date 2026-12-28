@@ -57,11 +57,7 @@ class GossipStore(object):
         hdr = self.fd.read(12)
         if len(hdr) < 12:
             raise StopIteration
-        length, crc, timestamp = struct.unpack("!III", hdr)
-
-        # deleted = (length & 0x80000000 != 0)
-        # important = (length & 0x40000000 != 0)
-        length = length & (~0x80000000) & (~0x40000000)
+        flags, length, crc, timestamp = struct.unpack("!HHII", hdr)
         print(f"Reading message length={length} at position={self.fd.tell()}")
 
         msg = self.fd.read(length)
