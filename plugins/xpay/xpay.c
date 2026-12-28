@@ -3740,9 +3740,9 @@ static struct command_result *json_xkeysend(struct command *cmd,
 			      NULL,
 			      maxfee,
 			      NULL, NULL,
-			      // 22 is the Rust-Lightning default and the
-			      // highest minimum CLTV we know of.
-			      22,
+			      /* Keysend has no invoice to specify a final CLTV.
+			       * Allow for rust-lightning's 42-block default. */
+			      42,
 			      label,
 			      NULL,
 			      false,
