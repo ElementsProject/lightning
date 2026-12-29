@@ -285,6 +285,12 @@ This will show you which files are corrupt and offer to delete them.
 - **Regions**: Percentage of code regions (blocks) executed
 - **Hit count**: Number of times each line was executed
 
+By default the report leaves out the same paths `codecov.yml` ignores
+(`ccan/`, `external/`, `contrib/`, `devtools/`, `doc/`, `tools/` and the
+`*/test/` unit-test drivers), so the headline percentage describes CLN's
+own code. Set `COVERAGE_IGNORE_REGEX=` to include everything that was
+instrumented.
+
 Aim for:
 - **>80% line coverage** for core functionality
 - **>60% overall** given the complexity of CLN

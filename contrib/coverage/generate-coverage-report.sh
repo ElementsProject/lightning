@@ -37,10 +37,21 @@ if [ ${#ARGS[@]} -eq 0 ]; then
     exit 1
 fi
 
+# Vendored code, test drivers and tooling are instrumented along with our
+# own sources, but they shouldn't move the headline percentage. This
+# mirrors codecov.yml's ignore list, so the Codecov page and the GitLab
+# coverage chart report the same denominator. COVERAGE_IGNORE_REGEX
+# overrides the pattern; set it empty to report everything instrumented.
+IGNORE_REGEX="${COVERAGE_IGNORE_REGEX-(^|/)(ccan|contrib|devtools|doc|external|tools)/|/test/}"
+IGNORE_ARGS=()
+if [ -n "$IGNORE_REGEX" ]; then
+    IGNORE_ARGS+=("-ignore-filename-regex=$IGNORE_REGEX")
+fi
+
 echo "Generating coverage report for ${#ARGS[@]} binaries..."
 
 # Generate HTML report
-llvm-cov show "${ARGS[@]}" \
+llvm-cov show "${ARGS[@]}" "${IGNORE_ARGS[@]}" \
     -instr-profile="$PROFDATA" \
     -format=html \
     -output-dir="$OUTPUT_DIR" \
@@ -51,7 +62,7 @@ echo "✓ HTML report: $OUTPUT_DIR/index.html"
 
 # Generate text summary
 mkdir -p coverage
-llvm-cov report "${ARGS[@]}" \
+llvm-cov report "${ARGS[@]}" "${IGNORE_ARGS[@]}" \
     -instr-profile="$PROFDATA" \
     | tee coverage/summary.txt
 
@@ -60,7 +71,7 @@ echo "✓ Summary: coverage/summary.txt"
 # Machine-readable export for tools that ingest lcov: Codecov, and
 # lcov_cobertura for GitLab's coverage visualization. Both match the paths in
 # the report against the repository tree, so strip the build directory off.
-llvm-cov export "${ARGS[@]}" \
+llvm-cov export "${ARGS[@]}" "${IGNORE_ARGS[@]}" \
     -instr-profile="$PROFDATA" \
     -format=lcov > coverage/coverage.lcov.tmp
 
