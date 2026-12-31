@@ -26,44 +26,49 @@ static struct gossmap *get_gossmap(void)
 	return global_gossmap;
 }
 
+struct carry_arg {
+	const struct gossmap_node *source;
+	struct route_exclusion **excludes;
+};
+
 static bool can_carry(const struct gossmap *map,
 		      const struct gossmap_chan *c,
 		      int dir,
 		      struct amount_msat amount,
-		      struct route_exclusion **excludes)
+		      struct carry_arg *arg)
 {
 	struct node_id dstid;
 
 	/* First do generic check */
-	if (!route_can_carry(map, c, dir, amount, NULL)) {
+	if (!route_can_carry(map, c, dir, amount, (void *)arg->source)) {
 		return false;
 	}
 
 	/* Now check exclusions.  Premature optimization: */
-	if (!tal_count(excludes)) {
+	if (!tal_count(arg->excludes)) {
 		return true;
 	}
 
 	gossmap_node_get_id(map, gossmap_nth_node(map, c, !dir), &dstid);
-	for (size_t i = 0; i < tal_count(excludes); i++) {
+	for (size_t i = 0; i < tal_count(arg->excludes); i++) {
 		struct short_channel_id scid;
 
-		switch (excludes[i]->type) {
+		switch (arg->excludes[i]->type) {
 		case EXCLUDE_CHANNEL:
 			scid = gossmap_chan_scid(map, c);
-			if (short_channel_id_eq(excludes[i]->u.chan_id.scid, scid)
-			    && dir == excludes[i]->u.chan_id.dir)
+			if (short_channel_id_eq(arg->excludes[i]->u.chan_id.scid, scid)
+			    && dir == arg->excludes[i]->u.chan_id.dir)
 				return false;
 			continue;
 
 		case EXCLUDE_NODE:
-			if (node_id_eq(&dstid, &excludes[i]->u.node_id))
+			if (node_id_eq(&dstid, &arg->excludes[i]->u.node_id))
 				return false;
 			continue;
 		}
 		/* No other cases should be possible! */
 		plugin_err(plugin, "Invalid type %i in exclusion[%zu]",
-			   excludes[i]->type, i);
+			   arg->excludes[i]->type, i);
 	}
 	return true;
 }
@@ -115,9 +120,11 @@ static struct command_result *try_route(struct command *cmd,
 				    "%s: unknown destination node_id (no public channels?)",
 				    fmt_node_id(tmpctx, info->destination));
 
+	struct carry_arg carg = { .source = src, .excludes = info->excluded };
+
 	dij = dijkstra(tmpctx, gossmap, dst, *info->msat,
 		       *info->riskfactor_millionths / 1000000.0,
-		       can_carry, route_score_cheaper, info->excluded);
+		       can_carry, route_score_cheaper, &carg);
 	route = route_from_dijkstra(dij, gossmap, dij, src,
 				    *info->msat, *info->cltv);
 	if (!route)
@@ -129,7 +136,7 @@ static struct command_result *try_route(struct command *cmd,
 				      tal_count(route));
 		dij = dijkstra(tmpctx, gossmap, dst, *info->msat,
 			       *info->riskfactor_millionths / 1000000.0,
-			       can_carry, route_score_shorter, info->excluded);
+			       can_carry, route_score_shorter, &carg);
 		route = route_from_dijkstra(dij, gossmap, dij, src, *info->msat, *info->cltv);
 		if (tal_count(route) > *info->max_hops)
 			return command_fail(cmd, PAY_ROUTE_NOT_FOUND, "Shortest route was %zu",

@@ -217,6 +217,7 @@ void run_child(const struct gossmap *gossmap,
 	rq = new_route_query(NULL, gossmap, cmd_id, layers,
 			     biases, additional_costs,
 			     reserved, capacities);
+	rq->source = srcnode;
 	if (single_path) {
 		err = single_path_routes(rq, rq, deadline, srcnode, dstnode,
 					 amount, maxfee, finalcltv,

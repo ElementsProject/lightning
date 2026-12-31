@@ -242,7 +242,6 @@ def test_unknown_even_direct_peer_bolt11_still_pays(node_factory):
     assert l1.rpc.call('renepay', {'invstring': invr})['status'] == 'complete'
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_node_feature_not_routed(node_factory):
     """BOLT 7: unknown even node features must not be routed through."""
     l1, l2, l3 = node_factory.line_graph(
@@ -258,7 +257,6 @@ def test_unknown_even_node_feature_not_routed(node_factory):
         find_routes(l1, l3.info['id'])
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_node_feature_getroute_fails(node_factory):
     """Deprecated getroute must also skip a hop with unknown even bits."""
     extra = {'allow-deprecated-apis': True}
@@ -272,7 +270,6 @@ def test_unknown_even_node_feature_getroute_fails(node_factory):
         l1.rpc.getroute(l3.info['id'], 1000, 1)
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_node_feature_renepay_fails(node_factory):
     """renepay must also skip a hop with unknown even bits."""
     extra = {'allow-deprecated-apis': True}
@@ -297,7 +294,6 @@ def _routehint(l2, l3):
              'cltv_expiry_delta': 6}]
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_node_feature_pay_routehint_fails(node_factory):
     """Legacy pay must not treat a routehint entry as a final destination."""
     extra = {'allow-deprecated-apis': True, 'xpay-handle-pay': False}
@@ -321,7 +317,6 @@ def test_unknown_even_node_feature_pay_routehint_fails(node_factory):
         l1.rpc.pay(inv['bolt11'], retry_for=5)
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_bolt12_entry_pay_fails(node_factory, bitcoind):
     """Legacy pay must skip a blinded path entry with unknown even bits."""
     extra = {'allow-deprecated-apis': True, 'xpay-handle-pay': False}
@@ -416,7 +411,6 @@ def test_unknown_odd_channel_feature_still_routes(node_factory, bitcoind):
     assert len(find_routes(l1, l3.info['id'])['routes']) >= 1
 
 
-@pytest.mark.xfail(strict=True)
 def test_unknown_even_channel_feature_not_routed(node_factory, bitcoind):
     """BOLT 7: unknown even channel features must not be routed through."""
     l1, l2, l3, scid23, ann, updates, nanns = _prepare_remote_channel(

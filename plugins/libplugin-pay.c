@@ -146,6 +146,8 @@ struct payment *payment_new(tal_t *ctx, struct command *cmd,
 		p->description = NULL;
 		/* Caller must set this.  */
 		p->local_id = NULL;
+		p->pay_destination = NULL;
+		p->route_destination = NULL;
 		p->local_invreq_id = NULL;
 		p->groupid = 0;
 		p->mods = NULL;
@@ -697,13 +699,22 @@ static bool payment_route_check(const struct gossmap *gossmap,
 	return true;
 }
 
+static struct gossmap_node *payment_source_node(const struct gossmap *map,
+						const struct payment *p)
+{
+	if (!p->local_id)
+		return NULL;
+	return gossmap_find_node(map, p->local_id);
+}
+
 static bool payment_route_can_carry(const struct gossmap *map,
 				    const struct gossmap_chan *c,
 				    int dir,
 				    struct amount_msat amount,
 				    struct payment *p)
 {
-	if (!route_can_carry(map, c, dir, amount, p))
+	if (!route_can_carry(map, c, dir, amount,
+			     payment_source_node(map, p)))
 		return false;
 
 	return payment_route_check(map, c, dir, amount, p);
@@ -715,7 +726,8 @@ static bool payment_route_can_carry_even_disabled(const struct gossmap *map,
 						  struct amount_msat amount,
 						  struct payment *p)
 {
-	if (!route_can_carry_even_disabled(map, c, dir, amount, p))
+	if (!route_can_carry_even_disabled(map, c, dir, amount,
+					   payment_source_node(map, p)))
 		return false;
 
 	return payment_route_check(map, c, dir, amount, p);
@@ -797,6 +809,19 @@ static struct route_hop *route(const tal_t *ctx,
 			  int,
 			  struct amount_msat,
 			  struct payment *);
+
+	/* A routehint or blinded path entry forwards the payment, so
+	 * unknown even bits on that node make it unusable. */
+	if (p->pay_destination) {
+		struct node_id dstid;
+
+		gossmap_node_get_id(gossmap, dst, &dstid);
+		if (!node_id_eq(&dstid, p->pay_destination)
+		    && !route_node_features_usable(gossmap, dst)) {
+			*errmsg = "No path found";
+			return NULL;
+		}
+	}
 
 	can_carry = payment_route_can_carry;
 	dij = dijkstra(tmpctx, gossmap, dst, amount, riskfactor,
@@ -3459,6 +3484,20 @@ static struct command_result *direct_pay_override(struct payment *p)
 
 	if (d->chan == NULL)
 		return payment_continue(p);
+
+	/* A direct hop to a routehint or blinded path entry still
+	 * forwards, so unknown even bits on that node block it. */
+	if (p->pay_destination
+	    && !node_id_eq(p->route_destination, p->pay_destination)) {
+		struct gossmap *gossmap = get_gossmap(p);
+		const struct gossmap_node *n =
+			gossmap_find_node(gossmap, p->route_destination);
+		bool usable = !n || route_node_features_usable(gossmap, n);
+
+		put_gossmap(p);
+		if (!usable)
+			return payment_continue(p);
+	}
 
 	/* If we have a channel we need to make sure that it still has
 	 * sufficient capacity. Look it up in the channel_hints. */

@@ -3,6 +3,7 @@
 #include <ccan/array_size/array_size.h>
 #include <ccan/tal/str/str.h>
 #include <common/features.h>
+#include <common/memleak.h>
 #include <common/utils.h>
 #include <wire/peer_wire.h>
 
@@ -407,9 +408,7 @@ int features_unsupported(const struct feature_set *our_features,
 	return all_supported_features(our_features, their_features, p);
 }
 
-const char *feature_name(const tal_t *ctx, size_t f)
-{
-	static const char *fnames[] = {
+static const char *fnames[] = {
 		"option_data_loss_protect", 	/* 0/1 */
 		"option_initial_routing_sync",
 		"option_upfront_shutdown_script",
@@ -428,9 +427,9 @@ const char *feature_name(const tal_t *ctx, size_t f)
 		"option_amp", /* 30/31 */ /* https://github.com/lightning/bolts/pull/658 */
 		NULL,
 		"option_quiesce", /* https://github.com/lightning/bolts/pull/869 */
-		NULL,
+		"option_attribution_data",
 		"option_onion_messages",  /* https://github.com/lightning/bolts/pull/759 */
-		NULL,
+		"option_zero_fee_commitments",
 		"option_provide_storage",
 		"option_channel_type",
 		"option_scid_alias", /* https://github.com/lightning/bolts/pull/910 */
@@ -443,7 +442,7 @@ const char *feature_name(const tal_t *ctx, size_t f)
 		"option_simple_close", /* 60/61 */
 		"option_splice",
 		NULL,
-		NULL,
+		"option_onion_messages_only_channels",
 		NULL,
 		NULL, /* 70/71 */
 		NULL,
@@ -496,8 +495,84 @@ const char *feature_name(const tal_t *ctx, size_t f)
 		NULL,
 		NULL,
 		NULL, /* 170/171 */
-	};
+};
 
+/* Extra bits plugins registered, kept for routing checks. */
+static u8 *known_extra;
+
+static bool feature_pair_named(size_t bit)
+{
+	size_t pair = COMPULSORY_FEATURE(bit) / 2;
+
+	return pair < ARRAY_SIZE(fnames) && fnames[pair];
+}
+
+static bool feature_bit_known(size_t bit)
+{
+	size_t even = COMPULSORY_FEATURE(bit);
+
+	if (feature_pair_named(bit))
+		return true;
+
+	for (size_t i = 0; i < ARRAY_SIZE(feature_styles); i++) {
+		if (feature_styles[i].bit == even)
+			return true;
+	}
+
+	return known_extra && feature_offered(known_extra, bit);
+}
+
+static bool feature_bit_set_n(const u8 *features, size_t len, size_t bit)
+{
+	size_t bytenum = bit / 8;
+
+	if (bytenum >= len)
+		return false;
+
+	/* Features are big endian, so bit 0 is in the last byte. */
+	return features[len - 1 - bytenum] & (1 << (bit % 8));
+}
+
+bool features_have_unknown_even_n(const u8 *features, size_t len)
+{
+	/* Features are big endian, so bit 0 is in the last byte.
+	 * Even bits are the compulsory ones: mask 0x55. */
+	for (size_t i = 0; i < len; i++) {
+		u8 b = features[len - 1 - i];
+
+		if ((b & 0x55) == 0)
+			continue;
+		for (size_t bitoff = 0; bitoff < 8; bitoff += 2) {
+			size_t bit = i * 8 + bitoff;
+
+			if (!feature_bit_set_n(features, len, bit))
+				continue;
+			if (!feature_bit_known(bit))
+				return true;
+		}
+	}
+	return false;
+}
+
+bool features_have_unknown_even(const u8 *features)
+{
+	return features_have_unknown_even_n(features, tal_bytelen(features));
+}
+
+void features_add_known(const struct feature_set *fset)
+{
+	if (!known_extra)
+		known_extra = notleak(tal_arr(NULL, u8, 0));
+
+	for (size_t i = 0; i < NUM_FEATURE_PLACE; i++) {
+		u8 *merged = featurebits_or(NULL, known_extra, fset->bits[i]);
+		tal_free(known_extra);
+		known_extra = notleak(merged);
+	}
+}
+
+const char *feature_name(const tal_t *ctx, size_t f)
+{
 	if (f / 2 >= ARRAY_SIZE(fnames) || !fnames[f / 2])
 		return tal_fmt(ctx, "option_unknown_%zu/%s",
 			       COMPULSORY_FEATURE(f), (f & 1) ? "odd" : "even");

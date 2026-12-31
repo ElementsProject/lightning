@@ -58,6 +58,7 @@ enum {
 struct flow **minflow(const tal_t *ctx, struct gossmap *gossmap,
 		      const struct gossmap_node *source,
 		      const struct gossmap_node *target,
+		      const struct gossmap_node *bolt11_dest,
 		      struct chan_extra_map *chan_extra_map,
 		      const bitmap *disabled, struct amount_msat amount,
 		      struct amount_msat max_fee, double min_probability,

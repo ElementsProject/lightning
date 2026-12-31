@@ -382,6 +382,41 @@ int main(int argc, char *argv[])
 	/* We always support no features. */
 	memset(bits, 0, tal_count(bits));
 	assert(features_unsupported(fset, bits, INIT_FEATURE) == -1);
+	assert(!features_have_unknown_even(bits));
+
+	/* Known even bits stay known even if we do not advertise them. */
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, OPT_DUAL_FUND);
+	assert(!features_have_unknown_even(bits));
+
+	/* Assigned BOLT 9 bits stay known even if we do not implement them. */
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, 36);
+	assert(!features_have_unknown_even(bits));
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, 40);
+	assert(!features_have_unknown_even(bits));
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, 66);
+	assert(!features_have_unknown_even(bits));
+
+	/* Unknown odd bits are optional. */
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, 201);
+	assert(!features_have_unknown_even(bits));
+
+	/* Unknown even bits are compulsory and unknown. */
+	bits = tal_arrz(tmpctx, u8, 0);
+	set_feature_bit(&bits, 200);
+	assert(features_have_unknown_even(bits));
+
+	/* Plugin bits become known once they are registered. */
+	fset = tal(tmpctx, struct feature_set);
+	for (size_t i = 0; i < NUM_FEATURE_PLACE; i++)
+		fset->bits[i] = tal_arr(fset, u8, 0);
+	set_feature_bit(&fset->bits[NODE_ANNOUNCE_FEATURE], 200);
+	features_add_known(fset);
+	assert(!features_have_unknown_even(bits));
 
 	/* We must support our own features. */
 	assert(features_unsupported(fset, fset->bits[INIT_FEATURE], INIT_FEATURE) == -1);

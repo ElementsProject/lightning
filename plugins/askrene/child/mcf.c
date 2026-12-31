@@ -5,6 +5,7 @@
 #include <ccan/list/list.h>
 #include <ccan/tal/str/str.h>
 #include <ccan/tal/tal.h>
+#include <common/route.h>
 #include <common/utils.h>
 #include <float.h>
 #include <inttypes.h>
@@ -351,6 +352,7 @@ static bool channel_is_available(const struct route_query *rq,
 {
 	const u32 c_idx = gossmap_chan_idx(rq->gossmap, chan);
 	return gossmap_chan_set(chan, dir) && chan->half[dir].enabled &&
+	       route_features_usable(rq->gossmap, chan, dir, rq->source, NULL) &&
 	       !bitmap_test_bit(rq->disabled_chans, c_idx * 2 + dir);
 }
 

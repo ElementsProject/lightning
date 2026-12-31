@@ -30,6 +30,18 @@ struct route_hop {
 	u32 delay;
 };
 
+/* False if the channel or sending node has an unknown even feature bit.
+ * source and skip_sender are not checked; either may be NULL. */
+bool route_features_usable(const struct gossmap *map,
+			   const struct gossmap_chan *c,
+			   int dir,
+			   const struct gossmap_node *source,
+			   const struct gossmap_node *skip_sender);
+
+/* False if this node announcement has an unknown even feature bit. */
+bool route_node_features_usable(const struct gossmap *map,
+				const struct gossmap_node *n);
+
 /* Can c carry amount in dir? */
 bool route_can_carry(const struct gossmap *map,
 		     const struct gossmap_chan *c,
@@ -37,12 +49,13 @@ bool route_can_carry(const struct gossmap *map,
 		     struct amount_msat amount,
 		     void *arg);
 
-/* Same, but ignore disabled flags on channel */
+/* Same, but ignore disabled flags on channel.
+ * source is the payment source node, or NULL to check every sender. */
 bool route_can_carry_even_disabled(const struct gossmap *map,
 				   const struct gossmap_chan *c,
 				   int dir,
 				   struct amount_msat amount,
-				   void *unused);
+				   void *source);
 
 /* Shortest path, with lower amount tiebreak */
 u64 route_score_shorter(struct amount_msat fee,

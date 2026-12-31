@@ -45,6 +45,15 @@ int features_unsupported(const struct feature_set *our_features,
 			 const u8 *their_features,
 			 enum feature_place p);
 
+/* True if any even bit is set that this node does not know. */
+bool features_have_unknown_even(const u8 *features);
+
+/* Same check for a feature buffer that is not a tal array. */
+bool features_have_unknown_even_n(const u8 *features, size_t len);
+
+/* Treat plugin feature bits as known as well as the built in names. */
+void features_add_known(const struct feature_set *fset);
+
 /* For the features in channel_announcement */
 u8 *get_agreed_channelfeatures(const tal_t *ctx,
 			       const struct feature_set *our_features,
