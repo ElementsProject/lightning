@@ -352,7 +352,6 @@ def test_minimal_node_features_accepted(node_factory):
     assert _features(l3, l2.info['id']) == ''
 
 
-@pytest.mark.xfail(strict=True)
 def test_nonminimal_node_features_ignored(node_factory):
     """BOLT 7: node_announcement features must be minimally encoded."""
     l1, l2, l3 = _forwarding_nodes(node_factory)
@@ -392,7 +391,6 @@ def test_minimal_channel_features_accepted(node_factory, bitcoind):
     assert _chan_features(l4, scid23) == '0200'
 
 
-@pytest.mark.xfail(strict=True)
 def test_nonminimal_channel_features_ignored(node_factory, bitcoind):
     """BOLT 7: channel_announcement features must be minimally encoded."""
     l1, l2, l3, l4, scid23, ann, updates, nanns = _prepare_remote_channel(
@@ -419,7 +417,6 @@ def test_nonminimal_channel_features_ignored(node_factory, bitcoind):
     assert _chan_features(l4, scid23) == orig.hex()
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_nonminimal_announcements_removed(node_factory, bitcoind):
     """Stored announcements with nonminimal features are dropped on startup."""
     l2, l3, scid23, ann23, upd23, nann23 = _capture_announced_channel(
@@ -473,7 +470,6 @@ def test_stored_nonminimal_announcements_removed(node_factory, bitcoind):
     assert _chan_features(l1, scid45) == _channel_orig_features(ann45).hex()
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_nonminimal_last_channel_drops_node_announcements(
         node_factory, bitcoind):
     """Removing a node's last stored channel also drops its announcement."""
@@ -502,7 +498,6 @@ def test_stored_nonminimal_last_channel_drops_node_announcements(
     assert not _store_has_live(l1, n5)
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_nonminimal_channel_keeps_later_node_announcement(
         node_factory, bitcoind):
     """A remaining channel still needs the node announcement after the sweep."""
@@ -566,7 +561,6 @@ def test_stored_nonminimal_channel_keeps_later_node_announcement(
     wait_for(lambda: _alias(l6, l4.info['id']) is not None)
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_nonminimal_dying_channel_drops_chan_dying(
         node_factory, bitcoind):
     """A dying stored channel is removed together with its chan_dying record."""
@@ -593,7 +587,6 @@ def test_stored_nonminimal_dying_channel_drops_chan_dying(
     assert not l1.daemon.is_in_log('Dying channel .* already deleted')
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_nonminimal_moved_node_announcement_removed(
         node_factory, bitcoind):
     """A node announcement moved by the sweep is deleted and replaceable."""
@@ -630,7 +623,6 @@ def test_stored_nonminimal_moved_node_announcement_removed(
     assert _store_has_live(l1, later)
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_good_dying_channels_keep_chan_dying(node_factory, bitcoind):
     """Sweeping one dying channel leaves the other chan_dying records."""
     _l1a, _l2a, scid12, ann12, upd12, _n12 = _capture_announced_channel(
