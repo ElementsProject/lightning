@@ -5,7 +5,6 @@ from utils import wait_for, TIMEOUT, mine_funding_to_announce, first_scid
 
 from coincurve import PrivateKey
 import crc32c
-import pytest
 import struct
 import subprocess
 import tempfile
@@ -144,7 +143,6 @@ def test_single_dns_hostname_forwarded(node_factory):
     wait_for(lambda: _alias(l3, l2.info['id']) == 'onedns')
 
 
-@pytest.mark.xfail(strict=True)
 def test_multiple_dns_hostnames_not_forwarded(node_factory):
     """BOLT 7: more than one type 5 address must not be forwarded."""
     l1, l2, l3 = _forwarding_nodes(node_factory)
@@ -177,7 +175,6 @@ def test_multiple_dns_hostnames_not_forwarded(node_factory):
     wait_for(lambda: _alias(l3, l2.info['id']) == 'onedns')
 
 
-@pytest.mark.xfail(strict=True)
 def test_stored_multiple_dns_announcement_removed(node_factory, bitcoind):
     """Stored node announcements with two DNS names are dropped on startup."""
     l2 = node_factory.get_node(options={'dev-force-privkey': NODE_PRIV[2],

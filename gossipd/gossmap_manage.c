@@ -15,6 +15,7 @@
 #include <common/timeout.h>
 #include <common/utils.h>
 #include <common/wire_error.h>
+#include <common/wireaddr.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <gossipd/gossip_store.h>
@@ -501,6 +502,29 @@ static void gossmap_logcb(struct gossmap_manage *gm,
 	va_end(ap);
 }
 
+/* Count raw type 5 descriptors. The parser drops port 0 and bad names. */
+static bool multiple_dns_hostnames(const u8 *addresses)
+{
+	const u8 *cursor = addresses;
+	size_t len = tal_bytelen(addresses);
+	struct wireaddr wireaddr;
+	unsigned int ndns = 0;
+
+	while (cursor && len) {
+		switch (fromwire_wireaddr(&cursor, &len, &wireaddr)) {
+		case FROMWIREADDR_MALFORMED:
+		case FROMWIREADDR_UNKNOWN:
+			return ndns > 1;
+		case FROMWIREADDR_IGNORE:
+		case FROMWIREADDR_OK:
+			if (wireaddr.type == ADDR_TYPE_DNS)
+				ndns++;
+			break;
+		}
+	}
+	return ndns > 1;
+}
+
 static void gossmap_add_dying_chan(struct short_channel_id scid,
 				   u32 blockheight,
 				   u64 offset,
@@ -514,12 +538,66 @@ static void gossmap_add_dying_chan(struct short_channel_id scid,
 	tal_arr_expand(&gm->dying_channels, cd);
 }
 
+/* Drop stored node announcements that list more than one DNS name. */
+static size_t remove_multiple_dns_node_announcements(struct gossmap_manage *gm)
+{
+	struct gossmap *gossmap = gm->raw_gossmap;
+	size_t num_removed = 0;
+
+	for (struct gossmap_node *node = gossmap_first_node(gossmap);
+	     node;
+	     node = gossmap_next_node(gossmap, node)) {
+		secp256k1_ecdsa_signature signature;
+		u32 timestamp;
+		struct node_id node_id;
+		u8 rgb_color[3];
+		u8 alias[32];
+		u8 *features, *addresses, *nannounce;
+		struct tlv_node_ann_tlvs *na_tlv;
+
+		if (!gossmap_node_announced(node))
+			continue;
+
+		nannounce = gossmap_node_get_announce(tmpctx, gossmap, node);
+		if (!fromwire_node_announcement(tmpctx, nannounce,
+						&signature, &features,
+						&timestamp, &node_id,
+						rgb_color, alias,
+						&addresses, &na_tlv))
+			continue;
+
+		if (!multiple_dns_hostnames(addresses))
+			continue;
+
+		gossip_store_del(gm->gs, node->nann_off,
+				 WIRE_NODE_ANNOUNCEMENT);
+		num_removed++;
+	}
+
+	if (num_removed)
+		status_unusual("gossip_store: removed %zu node_announcements"
+			       " with multiple DNS names", num_removed);
+	return num_removed;
+}
+
+static bool load_gossmap(struct gossmap_manage *gm)
+{
+	tal_free(gm->dying_channels);
+	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+
+	/* This actually loads it into memory, with strict checks. */
+	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
+					       gossip_store_len_written(gm->gs),
+					       gossmap_logcb,
+					       gossmap_add_dying_chan,
+					       gm);
+	return gm->raw_gossmap != NULL;
+}
+
 static bool setup_gossmap(struct gossmap_manage *gm,
 			  struct daemon *daemon)
 {
-	u64 expected_len, num_live, num_dead;
-
-	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+	u64 num_live, num_dead;
 
 	/* This does creates or converts if necessary. */
 	gm->gs = gossip_store_new(gm,
@@ -528,17 +606,19 @@ static bool setup_gossmap(struct gossmap_manage *gm,
 	if (!gm->gs)
 		return false;
 
-	expected_len = gossip_store_len_written(gm->gs);
-
-	/* This actually loads it into memory, with strict checks. */
-	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
-					       expected_len,
-					       gossmap_logcb,
-					       gossmap_add_dying_chan,
-					       gm);
-	if (!gm->raw_gossmap) {
+	if (!load_gossmap(gm)) {
 		gm->gs = tal_free(gm->gs);
 		return false;
+	}
+
+	/* gossmap doesn't notice records deleted in place, so reload if we
+	 * removed any. */
+	if (remove_multiple_dns_node_announcements(gm)) {
+		gm->raw_gossmap = tal_free(gm->raw_gossmap);
+		if (!load_gossmap(gm)) {
+			gm->gs = tal_free(gm->gs);
+			return false;
+		}
 	}
 
 	gossmap_stats(gm->raw_gossmap, &num_live, &num_dead);
@@ -560,8 +640,8 @@ struct gossmap_manage *gossmap_manage_new(const tal_t *ctx,
 	struct gossmap_manage *gm = tal(ctx, struct gossmap_manage);
 	u64 deleted;
 
+	gm->dying_channels = NULL;
 	if (!setup_gossmap(gm, daemon)) {
-		tal_free(gm->dying_channels);
 		gossip_store_corrupt();
 		if (!setup_gossmap(gm, daemon))
 			status_failed(STATUS_FAIL_INTERNAL_ERROR,
@@ -1277,6 +1357,18 @@ const char *gossmap_manage_node_announcement(const tal_t *ctx,
 			       tal_hex(tmpctx, wireaddrs),
 			       tal_hex(tmpctx, nannounce));
 	}
+
+	/* BOLT #7:
+	 *
+	 * The receiving node:
+	 *...
+	 *  - if more than one `type 5` address is announced:
+	 *    - SHOULD ignore the additional data.
+	 *    - MUST not forward the `node_announcement`.
+	 */
+	/* Ignoring the whole message keeps the original signature intact. */
+	if (multiple_dns_hostnames(addresses))
+		return NULL;
 
 	/* We check the signature in process_node_announcement, after cheaper checks for unknown node and stale timestamp. */
 	node = gossmap_find_node(gossmap, &node_id);
