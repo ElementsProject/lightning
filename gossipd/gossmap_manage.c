@@ -306,24 +306,14 @@ static bool all_node_channels_dying(struct gossmap *gossmap,
 	return true;
 }
 
-/* To actually remove a channel:
- * - Suppress future lookups in case we receive another channel_update.
- * - Put deleted tombstone in gossip_store.
- * - Mark records deleted in gossip_store.
- * - See if node_announcement(s) need to be removed, marked dying, or moved.
+/* Store updates for removing a channel, without txout or pending maps.
+ * Used at startup, before those maps exist.
  */
-static void remove_channel(struct gossmap_manage *gm,
-			   struct gossmap *gossmap,
-			   struct gossmap_chan *chan,
-			   struct short_channel_id scid)
+static void remove_channel_records(struct gossmap_manage *gm,
+				   struct gossmap *gossmap,
+				   struct gossmap_chan *chan,
+				   struct short_channel_id scid)
 {
-	/* Suppress any now-obsolete updates/announcements */
-	txout_failures_add(gm->txf, scid);
-
-	/* Cover race where we were looking up this UTXO as it was spent. */
-	tal_free(map_del(&gm->pending_ann_map, scid));
-	tal_free(map_del(&gm->early_ann_map, scid));
-
 	/* Put in tombstone marker. */
 	gossip_store_add(gm->gs,
 			 towire_gossip_store_delete_chan(tmpctx, scid),
@@ -386,6 +376,27 @@ static void remove_channel(struct gossmap_manage *gm,
 					      GOSSIP_STORE_DYING_BIT,
 					      WIRE_NODE_ANNOUNCEMENT);
 	}
+}
+
+/* To actually remove a channel:
+ * - Suppress future lookups in case we receive another channel_update.
+ * - Put deleted tombstone in gossip_store.
+ * - Mark records deleted in gossip_store.
+ * - See if node_announcement(s) need to be removed, marked dying, or moved.
+ */
+static void remove_channel(struct gossmap_manage *gm,
+			   struct gossmap *gossmap,
+			   struct gossmap_chan *chan,
+			   struct short_channel_id scid)
+{
+	/* Suppress any now-obsolete updates/announcements */
+	txout_failures_add(gm->txf, scid);
+
+	/* Cover race where we were looking up this UTXO as it was spent. */
+	tal_free(map_del(&gm->pending_ann_map, scid));
+	tal_free(map_del(&gm->early_ann_map, scid));
+
+	remove_channel_records(gm, gossmap, chan, scid);
 }
 
 /* If we don't know, we assume it's good */
@@ -501,6 +512,12 @@ static void gossmap_logcb(struct gossmap_manage *gm,
 	va_end(ap);
 }
 
+/* A leading zero byte means features are not minimally encoded. */
+static bool features_nonminimal(const u8 *features)
+{
+	return tal_bytelen(features) > 0 && features[0] == 0;
+}
+
 static void gossmap_add_dying_chan(struct short_channel_id scid,
 				   u32 blockheight,
 				   u64 offset,
@@ -514,12 +531,87 @@ static void gossmap_add_dying_chan(struct short_channel_id scid,
 	tal_arr_expand(&gm->dying_channels, cd);
 }
 
+/* Drop stored announcements whose features are not minimally encoded. */
+static size_t remove_nonminimal_announcements(struct gossmap_manage *gm)
+{
+	struct gossmap *gossmap = gm->raw_gossmap;
+	size_t num_removed = 0;
+
+	/* Channels first: removing one can move or delete node announcements. */
+	for (size_t i = 0; i < gossmap_max_chan_idx(gossmap); i++) {
+		struct gossmap_chan *chan = gossmap_chan_byidx(gossmap, i);
+		struct short_channel_id scid;
+		u8 *features;
+
+		if (!chan || gossmap_chan_is_localmod(gossmap, chan))
+			continue;
+
+		features = gossmap_chan_get_features(tmpctx, gossmap, chan);
+		if (!features_nonminimal(features))
+			continue;
+
+		scid = gossmap_chan_scid(gossmap, chan);
+		/* Do not record a txout failure: a later valid announce is ok. */
+		remove_channel_records(gm, gossmap, chan, scid);
+
+		for (size_t j = 0; j < tal_count(gm->dying_channels); ) {
+			if (!short_channel_id_eq(gm->dying_channels[j].scid,
+						 scid)) {
+				j++;
+				continue;
+			}
+			gossip_store_del(gm->gs,
+					 gm->dying_channels[j].gossmap_offset,
+					 WIRE_GOSSIP_STORE_CHAN_DYING);
+			tal_arr_remove(&gm->dying_channels, j);
+		}
+
+		/* Node announcements may have moved. */
+		gossmap = gossmap_manage_get_gossmap(gm);
+		num_removed++;
+	}
+
+	for (struct gossmap_node *node = gossmap_first_node(gossmap);
+	     node;
+	     node = gossmap_next_node(gossmap, node)) {
+		u8 *features;
+
+		if (!gossmap_node_announced(node))
+			continue;
+
+		features = gossmap_node_get_features(tmpctx, gossmap, node);
+		if (!features_nonminimal(features))
+			continue;
+
+		gossip_store_del(gm->gs, node->nann_off,
+				 WIRE_NODE_ANNOUNCEMENT);
+		num_removed++;
+	}
+
+	if (num_removed)
+		status_unusual("gossip_store: removed %zu announcements"
+			       " with nonminimal features", num_removed);
+	return num_removed;
+}
+
+static bool load_gossmap(struct gossmap_manage *gm)
+{
+	tal_free(gm->dying_channels);
+	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+
+	/* This actually loads it into memory, with strict checks. */
+	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
+					       gossip_store_len_written(gm->gs),
+					       gossmap_logcb,
+					       gossmap_add_dying_chan,
+					       gm);
+	return gm->raw_gossmap != NULL;
+}
+
 static bool setup_gossmap(struct gossmap_manage *gm,
 			  struct daemon *daemon)
 {
-	u64 expected_len, num_live, num_dead;
-
-	gm->dying_channels = tal_arr(gm, struct chan_dying, 0);
+	u64 num_live, num_dead;
 
 	/* This does creates or converts if necessary. */
 	gm->gs = gossip_store_new(gm,
@@ -528,17 +620,19 @@ static bool setup_gossmap(struct gossmap_manage *gm,
 	if (!gm->gs)
 		return false;
 
-	expected_len = gossip_store_len_written(gm->gs);
-
-	/* This actually loads it into memory, with strict checks. */
-	gm->raw_gossmap = gossmap_load_initial(gm, GOSSIP_STORE_FILENAME,
-					       expected_len,
-					       gossmap_logcb,
-					       gossmap_add_dying_chan,
-					       gm);
-	if (!gm->raw_gossmap) {
+	if (!load_gossmap(gm)) {
 		gm->gs = tal_free(gm->gs);
 		return false;
+	}
+
+	/* gossmap doesn't notice records deleted in place, so reload if we
+	 * removed any. */
+	if (remove_nonminimal_announcements(gm)) {
+		gm->raw_gossmap = tal_free(gm->raw_gossmap);
+		if (!load_gossmap(gm)) {
+			gm->gs = tal_free(gm->gs);
+			return false;
+		}
 	}
 
 	gossmap_stats(gm->raw_gossmap, &num_live, &num_dead);
@@ -560,8 +654,8 @@ struct gossmap_manage *gossmap_manage_new(const tal_t *ctx,
 	struct gossmap_manage *gm = tal(ctx, struct gossmap_manage);
 	u64 deleted;
 
+	gm->dying_channels = NULL;
 	if (!setup_gossmap(gm, daemon)) {
-		tal_free(gm->dying_channels);
 		gossip_store_corrupt();
 		if (!setup_gossmap(gm, daemon))
 			status_failed(STATUS_FAIL_INTERNAL_ERROR,
@@ -670,6 +764,9 @@ const char *gossmap_manage_channel_announcement(const tal_t *ctx,
 		return tal_fmt(ctx, "Malformed channel_announcement %s",
 			       tal_hex(tmpctx, announce));
 	}
+
+	if (features_nonminimal(features))
+		return NULL;
 
 	/* BOLT-gossip-node-check #7:
 	 * The receiving node:
@@ -1262,6 +1359,9 @@ const char *gossmap_manage_node_announcement(const tal_t *ctx,
 		return tal_fmt(ctx, "node_announcement: malformed %s",
 			       tal_hex(tmpctx, nannounce));
 	}
+
+	if (features_nonminimal(features))
+		return NULL;
 
 	wireaddrs = fromwire_wireaddr_array(tmpctx, addresses);
 	if (!wireaddrs) {
