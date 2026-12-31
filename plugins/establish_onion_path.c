@@ -64,12 +64,15 @@ static bool can_carry_onionmsg(const struct gossmap *map,
 			       const struct gossmap_chan *c,
 			       int dir,
 			       struct amount_msat amount UNUSED,
-			       void *arg UNUSED)
+			       void *arg)
 {
 	const struct gossmap_node *n;
 
 	/* Don't try to use disabled channels! */
 	if (!c->half[dir].enabled)
+		return false;
+
+	if (!route_features_usable(map, c, dir, arg, NULL))
 		return false;
 
 	/* Our local additions are always fine, since we checked features then */
@@ -196,7 +199,8 @@ static const struct pubkey *path_to_node(const tal_t *ctx,
 		goto fail;
 
 	dij = dijkstra(tmpctx, gossmap, dst, AMOUNT_MSAT(0), 0,
-		       can_carry_onionmsg, route_score_shorter, NULL);
+		       can_carry_onionmsg, route_score_shorter,
+		       (void *)src);
 
 	r = route_from_dijkstra(tmpctx, gossmap, dij, src, AMOUNT_MSAT(0), 0);
 	if (!r)

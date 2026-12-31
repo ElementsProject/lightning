@@ -5,6 +5,7 @@
 #include <ccan/tal/str/str.h>
 #include <ccan/tal/tal.h>
 #include <common/pseudorand.h>
+#include <common/route.h>
 #include <common/utils.h>
 #include <math.h>
 #include <plugins/renepay/dijkstra.h>
@@ -315,6 +316,8 @@ struct pay_parameters {
 	struct gossmap *gossmap;
 	const struct gossmap_node *source;
 	const struct gossmap_node *target;
+	/* BOLT 11 destination, skipped on the dummy hop to the fake target. */
+	const struct gossmap_node *bolt11_dest;
 
 	/* Extra information we intuited about the channels */
 	struct chan_extra_map *chan_extra_map;
@@ -445,11 +448,15 @@ static struct arc node_adjacency_next(
 
 static bool channel_is_available(const struct gossmap_chan *c, int dir,
 				 const struct gossmap *gossmap,
-				 const bitmap *disabled)
+				 const bitmap *disabled,
+				 const struct gossmap_node *source,
+				 const struct gossmap_node *bolt11_dest)
 {
 	if (!gossmap_chan_set(c, dir))
 		return false;
 	if (!c->half[dir].enabled)
+		return false;
+	if (!route_features_usable(gossmap, c, dir, source, bolt11_dest))
 		return false;
 
 	const u32 chan_idx = gossmap_chan_idx(gossmap, c);
@@ -735,7 +742,9 @@ init_linear_network(const tal_t *ctx, const struct pay_parameters *params,
 			                                                node, j, &half);
 
 			if (!channel_is_available(c, half, params->gossmap,
-						  params->disabled))
+						  params->disabled,
+						  params->source,
+						  params->bolt11_dest))
 				continue;
 
 			const u32 chan_id = gossmap_chan_idx(params->gossmap, c);
@@ -1192,7 +1201,9 @@ static u32 find_positive_balance(
 
 		const struct gossmap_chan **prev_chan,
 		int *prev_dir,
-		u32 *prev_idx)
+		u32 *prev_idx,
+		const struct gossmap_node *source,
+		const struct gossmap_node *bolt11_dest)
 {
 	u32 final_idx = start_idx;
 
@@ -1218,7 +1229,8 @@ static u32 find_positive_balance(
 				= gossmap_nth_chan(gossmap,
 				                   cur,i,&dir);
 
-			if (!channel_is_available(c, dir, gossmap, disabled))
+			if (!channel_is_available(c, dir, gossmap, disabled,
+						  source, bolt11_dest))
 				continue;
 
 			const u32 c_idx = gossmap_chan_idx(gossmap,c);
@@ -1267,6 +1279,8 @@ static inline uint64_t pseudorand_interval(uint64_t a, uint64_t b)
 static struct flow **
 get_flow_paths(const tal_t *ctx, const struct gossmap *gossmap,
 	       const bitmap *disabled,
+	       const struct gossmap_node *source,
+	       const struct gossmap_node *bolt11_dest,
 
 	       // chan_extra_map cannot be const because we use it to keep
 	       // track of htlcs and in_flight sats.
@@ -1346,7 +1360,7 @@ get_flow_paths(const tal_t *ctx, const struct gossmap *gossmap,
 			prev_chan[node_idx]=NULL;
 			u32 final_idx = find_positive_balance(
 			    gossmap, disabled, chan_flow, node_idx, balance,
-			    prev_chan, prev_dir, prev_idx);
+			    prev_chan, prev_dir, prev_idx, source, bolt11_dest);
 
 			/* For each route we will compute the highest htlc_min
 			 * and the smallest htlc_max and use those to constraint
@@ -1615,6 +1629,7 @@ static bool check_disabled(const bitmap *disabled,
 struct flow **minflow(const tal_t *ctx, struct gossmap *gossmap,
 		      const struct gossmap_node *source,
 		      const struct gossmap_node *target,
+		      const struct gossmap_node *bolt11_dest,
 		      struct chan_extra_map *chan_extra_map,
 		      const bitmap *disabled, struct amount_msat amount,
 		      struct amount_msat max_fee, double min_probability,
@@ -1632,6 +1647,7 @@ struct flow **minflow(const tal_t *ctx, struct gossmap *gossmap,
 	params->gossmap = gossmap;
 	params->source = source;
 	params->target = target;
+	params->bolt11_dest = bolt11_dest;
 	params->chan_extra_map = chan_extra_map;
 
 	params->disabled = disabled;
@@ -1725,7 +1741,8 @@ struct flow **minflow(const tal_t *ctx, struct gossmap *gossmap,
 
 	// first flow found
 	best_flow_paths = get_flow_paths(
-	    this_ctx, params->gossmap, params->disabled, params->chan_extra_map,
+	    this_ctx, params->gossmap, params->disabled,
+	    params->source, params->bolt11_dest, params->chan_extra_map,
 	    linear_network, residual_network, excess, params->base_probability,
 	    &errmsg);
 	if (!best_flow_paths) {
@@ -1784,6 +1801,7 @@ struct flow **minflow(const tal_t *ctx, struct gossmap *gossmap,
 		 * channel in the routes. */
 		flow_paths =
 		    get_flow_paths(this_ctx, params->gossmap, params->disabled,
+				   params->source, params->bolt11_dest,
 				   params->chan_extra_map, linear_network,
 				   residual_network, excess, params->base_probability,
 				   &errmsg);

@@ -145,7 +145,9 @@ static const struct layer **node_stats(const tal_t *ctx,
 
 		if (gossmap_chan_set(c, scidd.dir)) {
 			add_stat(&stats->gossip_known, cap_msat);
-			if (c->half[scidd.dir].enabled) {
+			if (c->half[scidd.dir].enabled
+			    && route_features_usable(rq->gossmap, c, scidd.dir,
+						     rq->source, NULL)) {
 				add_stat(&stats->enabled, cap_msat);
 				add_stat(&stats->known_usable, max);
 			}
@@ -399,6 +401,9 @@ const char *explain_failure(const tal_t *ctx,
 			explanation = "has no gossip";
 		else if (!c->half[scidd.dir].enabled)
 			explanation = describe_disabled(tmpctx, rq, c, &scidd);
+		else if (!route_features_usable(rq->gossmap, c, hops[i].direction,
+						rq->source, NULL))
+			explanation = "has unknown even features";
 		else if (amount_msat_greater(path_amount[i], cap_msat))
 			explanation = describe_capacity(tmpctx, rq, &scidd, path_amount[i]);
 		else if (amount_msat_greater(path_amount[i], max))

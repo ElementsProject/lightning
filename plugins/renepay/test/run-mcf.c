@@ -318,6 +318,7 @@ int main(int argc, char *argv[])
 	flows = minflow(tmpctx, gossmap,
 			gossmap_find_node(gossmap, &l1),
 			gossmap_find_node(gossmap, &l3),
+			NULL,
 			uncertainty_get_chan_extra_map(uncertainty),
 			disabled,
 			/* Half the capacity */
@@ -486,6 +487,7 @@ int main(int argc, char *argv[])
 	struct flow **flows2 = minflow(tmpctx, gossmap,
 			 gossmap_find_node(gossmap, &l1),
 			 gossmap_find_node(gossmap, &l3),
+			 NULL,
 			 uncertainty_get_chan_extra_map(uncertainty),
 			 disabled,
 			 /* This will go 400000000 via 1->3, rest via 1-2-3. */

@@ -221,8 +221,12 @@ struct route **get_routes(const tal_t *ctx,
 		/* TODO: use uncertainty instead of chan_extra */
 
 		/* Min. Cost Flow algorithm to find optimal flows. */
+		const struct gossmap_node *bolt11_dest = NULL;
+		if (!payment_info->blinded_paths)
+			bolt11_dest = gossmap_find_node(gossmap,
+							&payment_info->destination);
 		struct flow **flows =
-		    minflow(this_ctx, gossmap, src, dst,
+		    minflow(this_ctx, gossmap, src, dst, bolt11_dest,
 			    uncertainty_get_chan_extra_map(uncertainty),
 			    disabled_bitmap, amount_to_deliver, feebudget,
 			    probability_budget,

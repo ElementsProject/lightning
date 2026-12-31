@@ -209,6 +209,7 @@ int main(int argc, char *argv[])
 	flows = minflow(tmpctx, gossmap,
 			gossmap_find_node(gossmap, &l1),
 			gossmap_find_node(gossmap, &l4),
+			NULL,
 			chan_extra_map,
 			disabled,
 			/* Half the capacity */

@@ -9,6 +9,9 @@ struct route_query {
 	/* This is *not* updated during a query!  Has all layers applied. */
 	const struct gossmap *gossmap;
 
+	/* Payment source: unknown even bits here must not block sending. */
+	const struct gossmap_node *source;
+
 	/* command id to use for reservations we create. */
 	const char *cmd_id;
 

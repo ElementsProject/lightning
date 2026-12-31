@@ -402,6 +402,7 @@ struct route_query *new_route_query(const tal_t *ctx,
 	struct route_query *rq = tal(ctx, struct route_query);
 
 	rq->gossmap = gossmap;
+	rq->source = NULL;
 	rq->cmd_id = tal_strdup(rq, cmd_id);
 	rq->layers = layers;
 	rq->biases = biases;

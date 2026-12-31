@@ -1696,6 +1696,19 @@ u8 *gossmap_chan_get_features(const tal_t *ctx,
 	return ret;
 }
 
+size_t gossmap_chan_copy_features(const struct gossmap *map,
+				  const struct gossmap_chan *c,
+				  u8 *dst, size_t dstcap)
+{
+	const u64 feature_len_off = 2 + (64 + 64 + 64 + 64);
+	size_t feature_len;
+
+	feature_len = map_be16(map, c->cann_off + feature_len_off);
+	if (dst && feature_len <= dstcap)
+		map_copy(map, c->cann_off + feature_len_off + 2, dst, feature_len);
+	return feature_len;
+}
+
 /* Return the channel_update (or NULL if !gossmap_chan_set) */
 u8 *gossmap_chan_get_update(const tal_t *ctx,
 			    const struct gossmap *map,
@@ -1822,6 +1835,24 @@ u8 *gossmap_node_get_features(const tal_t *ctx,
 
 	map_copy(map, n->nann_off + feature_len_off + 2, ret, feature_len);
 	return ret;
+}
+
+bool gossmap_node_copy_features(const struct gossmap *map,
+				const struct gossmap_node *n,
+				u8 *dst, size_t dstcap, size_t *len)
+{
+	const u64 feature_len_off = 2 + 64;
+	size_t feature_len;
+
+	if (n->nann_off == 0)
+		return false;
+
+	feature_len = map_be16(map, n->nann_off + feature_len_off);
+	if (dst && feature_len <= dstcap)
+		map_copy(map, n->nann_off + feature_len_off + 2, dst, feature_len);
+	if (len)
+		*len = feature_len;
+	return true;
 }
 
 bool gossmap_scidd_pubkey(struct gossmap *gossmap,

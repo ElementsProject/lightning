@@ -57,6 +57,7 @@ common/test/run-route common/test/run-route-specific common/test/run-route-inflo
 	common/pseudorand.o				\
 	common/randbytes.o				\
 	common/route.o					\
+	common/features.o				\
         common/gossip_store_wiregen.o			\
 	wire/fromwire.o					\
 	wire/peer_wiregen.o				\

@@ -1542,6 +1542,9 @@ static struct command_result *handle_init(struct command *cmd,
 			   err, json_tok_full_len(params),
 			   json_tok_full(buf, params));
 
+	/* Routing treats plugin feature bits as known. */
+	features_add_known(p->our_features);
+
 	/* Move into lightning directory: other files are relative */
 	if (chdir(dir) != 0)
 		plugin_err(p, "chdir to %s: %s", dir, strerror(errno));

@@ -1,20 +1,94 @@
 #include "config.h"
 #include <assert.h>
 #include <common/dijkstra.h>
+#include <common/features.h>
 #include <common/gossmap.h>
 #include <common/route.h>
+#include <common/utils.h>
+
+/* Most gossip feature fields fit in this stack buffer. */
+#define FEATURE_STACK 512
+
+static bool feature_bytes_unknown_even(const struct gossmap *map,
+				       const struct gossmap_chan *c,
+				       const struct gossmap_node *n)
+{
+	u8 stack[FEATURE_STACK];
+	u8 *heap = NULL;
+	const u8 *features = stack;
+	size_t len;
+	bool unknown;
+
+	if (c) {
+		len = gossmap_chan_copy_features(map, c, stack, sizeof(stack));
+		if (len > sizeof(stack)) {
+			heap = tal_arr(tmpctx, u8, len);
+			gossmap_chan_copy_features(map, c, heap, len);
+			features = heap;
+		}
+	} else {
+		if (!gossmap_node_copy_features(map, n, stack, sizeof(stack),
+						&len))
+			return false;
+		if (len > sizeof(stack)) {
+			heap = tal_arr(tmpctx, u8, len);
+			gossmap_node_copy_features(map, n, heap, len, &len);
+			features = heap;
+		}
+	}
+
+	unknown = features_have_unknown_even_n(features, len);
+	tal_free(heap);
+	return unknown;
+}
+
+bool route_features_usable(const struct gossmap *map,
+			   const struct gossmap_chan *c,
+			   int dir,
+			   const struct gossmap_node *source,
+			   const struct gossmap_node *skip_sender)
+{
+	const struct gossmap_node *sender;
+
+	/* BOLT #7:
+	 * - if there is an unknown even bit in the `features` field:
+	 *   - MUST NOT attempt to route messages through the channel.
+	 */
+	if (feature_bytes_unknown_even(map, c, NULL))
+		return false;
+
+	/* BOLT #7:
+	 *     - MUST NOT route a payment _through_ the node.
+	 */
+	/* dir is the sender half. The destination is never a sender, except
+	 * for renepay's dummy hop, which passes that node as skip_sender. */
+	sender = gossmap_nth_node(map, c, dir);
+	if (sender == source || sender == skip_sender)
+		return true;
+	if (feature_bytes_unknown_even(map, NULL, sender))
+		return false;
+	return true;
+}
+
+bool route_node_features_usable(const struct gossmap *map,
+				const struct gossmap_node *n)
+{
+	return !feature_bytes_unknown_even(map, NULL, n);
+}
 
 bool route_can_carry_even_disabled(const struct gossmap *map,
 				   const struct gossmap_chan *c,
 				   int dir,
 				   struct amount_msat amount,
-				   void *unused)
+				   void *source)
 {
 	if (!gossmap_chan_set(c, dir))
 		return false;
 	/* Amount 0 is a special "ignore min" probe case */
 	if (!amount_msat_is_zero(amount)
 	    && !gossmap_chan_has_capacity(c, dir, amount))
+		return false;
+	if (!route_features_usable(map, c, dir, source, NULL))
 		return false;
 	return true;
 }

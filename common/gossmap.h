@@ -203,6 +203,11 @@ u8 *gossmap_chan_get_features(const tal_t *ctx,
 			      const struct gossmap *map,
 			      const struct gossmap_chan *c);
 
+/* Copy channel features into dst if dstcap is large enough. Returns length. */
+size_t gossmap_chan_copy_features(const struct gossmap *map,
+				  const struct gossmap_chan *c,
+				  u8 *dst, size_t dstcap);
+
 /* Return the node feature bit (odd or even), or -1 if neither (or no announcement) */
 int gossmap_node_get_feature(const struct gossmap *map,
 			     const struct gossmap_node *n,
@@ -212,6 +217,12 @@ int gossmap_node_get_feature(const struct gossmap *map,
 u8 *gossmap_node_get_features(const tal_t *ctx,
 			      const struct gossmap *map,
 			      const struct gossmap_node *n);
+
+/* Copy node features into dst if dstcap is large enough. Returns false
+ * if the node has no announcement. */
+bool gossmap_node_copy_features(const struct gossmap *map,
+				const struct gossmap_node *n,
+				u8 *dst, size_t dstcap, size_t *len);
 
 /* Return the channel_update (or NULL if !gossmap_chan_set) */
 u8 *gossmap_chan_get_update(const tal_t *ctx,
