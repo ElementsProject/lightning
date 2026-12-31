@@ -885,6 +885,16 @@ void wallet_htlc_update(struct wallet *wallet, const u64 htlc_dbid,
 			struct amount_msat amount);
 
 /**
+ * wallet_htlc_forward_fees - get the fee for forwarding an incoming HTLC
+ *
+ * @wallet: the wallet containing the HTLC
+ * @hin_dbid: the database ID of the incoming HTLC
+ *
+ * Returns 0 if the outgoing HTLC isn't in the database.
+ */
+struct amount_msat wallet_htlc_forward_fees(struct wallet *wallet, u64 hin_dbid);
+
+/**
  * wallet_htlcs_load_in_for_channel - Load incoming HTLCs associated with chan from DB.
  *
  * @wallet: wallet to load from

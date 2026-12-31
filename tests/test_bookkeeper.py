@@ -1582,6 +1582,42 @@ def test_bkpr_report_lightning_cli_csv(node_factory):
     assert all(len(row) == 3 for row in parsed)
 
 
+@pytest.mark.parametrize('out_settled', [False, True])
+def test_bookkeeping_forward_over_restart(node_factory, out_settled):
+    """A forward that was in flight when we restarted must be recorded on both channels."""
+    opts = {'may_reconnect': True, 'dev-no-reconnect': None}
+    hold = {'plugin': os.path.join(os.getcwd(), 'tests/plugins/hold_invoice.py')}
+    l1, l2, l3 = node_factory.line_graph(3, wait_for_announce=True, opts=[opts, opts, {**opts, **hold}])
+    unhold = Path(l3.daemon.lightning_dir) / TEST_NETWORK / 'unhold'
+
+    inv = l3.rpc.invoice(10**8, 'inv', 'desc')
+    route = l1.single_route(l3.info['id'], 10**8)
+    l1.rpc.sendpay(route, inv['payment_hash'], payment_secret=inv['payment_secret'])
+    wait_for(lambda: only_one(l3.rpc.listpeerchannels()['channels'])['htlcs'] != [])
+
+    if out_settled:
+        # Without l1, only the outgoing HTLC can settle before we restart.
+        l1.rpc.disconnect(l2.info['id'], force=True)
+        unhold.touch()
+        l2.daemon.wait_for_log('Removing out HTLC')
+
+    l2.restart()
+    unhold.touch()
+    l2.connect(l1)
+    l2.connect(l3)
+    l1.rpc.waitsendpay(inv['payment_hash'], TIMEOUT)
+    wait_for(lambda: all(c['htlcs'] == [] for c in l2.rpc.listpeerchannels()['channels']))
+
+    balances = {a['account']: only_one(a['balances'])['balance_msat']
+                for a in l2.rpc.bkpr_listbalances()['accounts']}
+    for chan in l2.rpc.listpeerchannels()['channels']:
+        assert balances[chan['channel_id']] == chan['to_us_msat']
+
+    # Both sides of the forward have the same fee.
+    moves = [m for m in l2.rpc.listchannelmoves()['channelmoves'] if m['primary_tag'] == 'routed']
+    assert [m['fees_msat'] for m in moves] == [1001, 1001]
+
+
 @unittest.skipIf(os.getenv('TEST_DB_PROVIDER', 'sqlite3') != 'sqlite3', "edits the sqlite db directly")
 def test_bookkeeping_listbalances_underflow(node_factory, bitcoind):
     """An account whose debits exceed its credits must not take lightningd

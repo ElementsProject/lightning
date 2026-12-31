@@ -3626,6 +3626,27 @@ void wallet_htlc_update(struct wallet *wallet, const u64 htlc_dbid,
 	}
 }
 
+struct amount_msat wallet_htlc_forward_fees(struct wallet *wallet, u64 hin_dbid)
+{
+	struct db_stmt *stmt;
+	struct amount_msat fees = AMOUNT_MSAT(0);
+
+	/* origin_htlc has no index, but an outgoing HTLC always has a higher
+	 * id than the incoming one, so we don't read the whole table. */
+	stmt = db_prepare_v2(wallet->db, SQL("SELECT fees_msat"
+					     " FROM channel_htlcs"
+					     " WHERE id > ?"
+					     " AND origin_htlc = ?"));
+	db_bind_u64(stmt, hin_dbid);
+	db_bind_u64(stmt, hin_dbid);
+	db_query_prepared(stmt);
+	if (db_step(stmt))
+		fees = db_col_amount_msat(stmt, "fees_msat");
+	tal_free(stmt);
+
+	return fees;
+}
+
 static bool wallet_stmt2htlc_in(struct channel *channel,
 				struct db_stmt *stmt, struct htlc_in *in)
 {
