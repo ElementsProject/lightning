@@ -24,11 +24,13 @@ struct channel_coin_mvt *new_channel_mvt_routed_hin(const tal_t *ctx,
 {
 	struct amount_msat fees_collected;
 
+	/* The payload isn't in the db, so after a restart we get the fee from
+	 * the outgoing HTLC instead. */
 	if (!hin->payload)
-		return NULL;
-
-	if (!amount_msat_sub(&fees_collected, hin->msat,
-			     hin->payload->amt_to_forward))
+		fees_collected = wallet_htlc_forward_fees(channel->peer->ld->wallet,
+							  hin->dbid);
+	else if (!amount_msat_sub(&fees_collected, hin->msat,
+				  hin->payload->amt_to_forward))
 		return NULL;
 
 	return new_channel_coin_mvt(ctx, channel, coinmvt_current_time(),

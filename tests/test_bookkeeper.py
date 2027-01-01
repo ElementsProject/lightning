@@ -1582,6 +1582,69 @@ def test_bkpr_report_lightning_cli_csv(node_factory):
     assert all(len(row) == 3 for row in parsed)
 
 
+@pytest.mark.parametrize('out_settled', [False, True])
+def test_bookkeeping_forward_over_restart(node_factory, out_settled):
+    """A forward that was in flight when we restarted must be recorded on both channels."""
+    opts = {'may_reconnect': True, 'dev-no-reconnect': None}
+    hold = {'plugin': os.path.join(os.getcwd(), 'tests/plugins/hold_invoice.py')}
+    l1, l2, l3 = node_factory.line_graph(3, wait_for_announce=True, opts=[opts, opts, {**opts, **hold}])
+    unhold = Path(l3.daemon.lightning_dir) / TEST_NETWORK / 'unhold'
+
+    inv = l3.rpc.invoice(10**8, 'inv', 'desc')
+    route = l1.single_route(l3.info['id'], 10**8)
+    l1.rpc.sendpay(route, inv['payment_hash'], payment_secret=inv['payment_secret'])
+    wait_for(lambda: only_one(l3.rpc.listpeerchannels()['channels'])['htlcs'] != [])
+
+    if out_settled:
+        # Without l1, only the outgoing HTLC can settle before we restart.
+        l1.rpc.disconnect(l2.info['id'], force=True)
+        unhold.touch()
+        l2.daemon.wait_for_log('Removing out HTLC')
+
+    l2.restart()
+    unhold.touch()
+    l2.connect(l1)
+    l2.connect(l3)
+    l1.rpc.waitsendpay(inv['payment_hash'], TIMEOUT)
+    wait_for(lambda: all(c['htlcs'] == [] for c in l2.rpc.listpeerchannels()['channels']))
+
+    balances = {a['account']: only_one(a['balances'])['balance_msat']
+                for a in l2.rpc.bkpr_listbalances()['accounts']}
+    for chan in l2.rpc.listpeerchannels()['channels']:
+        assert balances[chan['channel_id']] == chan['to_us_msat']
+
+    # Both sides of the forward have the same fee.
+    moves = [m for m in l2.rpc.listchannelmoves()['channelmoves'] if m['primary_tag'] == 'routed']
+    assert [m['fees_msat'] for m in moves] == [1001, 1001]
+
+
+@pytest.mark.openchannel('v1', 'Uses push-msat')
+@pytest.mark.parametrize('blocks', [1, 50])
+def test_bookkeeping_push_over_restart(node_factory, bitcoind, blocks):
+    """A push must be recorded once, even if we see the channel's close again after a restart."""
+    l1, l2 = node_factory.get_nodes(2)
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6, push_msat=2 * 10**8)
+
+    # Without l2, we never get channel_ready.
+    l2.stop()
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    sync_blockheight(bitcoind, [l1])
+    l1.rpc.close(l2.info['id'], 1)
+    bitcoind.generate_block(blocks, wait_for_mempool=1)
+    l1.daemon.wait_for_log('to ONCHAIN')
+    sync_blockheight(bitcoind, [l1])
+
+    # We rescan the last blocks, or replay the close from the db if it's older.
+    l1.restart()
+    sync_blockheight(bitcoind, [l1])
+    assert bool(l1.daemon.is_in_log('Restarting onchaind')) == (blocks > 1)
+
+    moves = l1.rpc.listchannelmoves()['channelmoves']
+    assert [m['debit_msat'] for m in moves if m['primary_tag'] == 'pushed'] == [2 * 10**8]
+
+
 @unittest.skipIf(os.getenv('TEST_DB_PROVIDER', 'sqlite3') != 'sqlite3', "edits the sqlite db directly")
 def test_bookkeeping_listbalances_underflow(node_factory, bitcoind):
     """An account whose debits exceed its credits must not take lightningd
