@@ -1618,6 +1618,33 @@ def test_bookkeeping_forward_over_restart(node_factory, out_settled):
     assert [m['fees_msat'] for m in moves] == [1001, 1001]
 
 
+@pytest.mark.openchannel('v1', 'Uses push-msat')
+@pytest.mark.parametrize('blocks', [1, 50])
+def test_bookkeeping_push_over_restart(node_factory, bitcoind, blocks):
+    """A push must be recorded once, even if we see the channel's close again after a restart."""
+    l1, l2 = node_factory.get_nodes(2)
+    l1.fundwallet(10**7)
+    l1.rpc.connect(l2.info['id'], 'localhost', l2.port)
+    l1.rpc.fundchannel(l2.info['id'], 10**6, push_msat=2 * 10**8)
+
+    # Without l2, we never get channel_ready.
+    l2.stop()
+    bitcoind.generate_block(1, wait_for_mempool=1)
+    sync_blockheight(bitcoind, [l1])
+    l1.rpc.close(l2.info['id'], 1)
+    bitcoind.generate_block(blocks, wait_for_mempool=1)
+    l1.daemon.wait_for_log('to ONCHAIN')
+    sync_blockheight(bitcoind, [l1])
+
+    # We rescan the last blocks, or replay the close from the db if it's older.
+    l1.restart()
+    sync_blockheight(bitcoind, [l1])
+    assert bool(l1.daemon.is_in_log('Restarting onchaind')) == (blocks > 1)
+
+    moves = l1.rpc.listchannelmoves()['channelmoves']
+    assert [m['debit_msat'] for m in moves if m['primary_tag'] == 'pushed'] == [2 * 10**8]
+
+
 @unittest.skipIf(os.getenv('TEST_DB_PROVIDER', 'sqlite3') != 'sqlite3', "edits the sqlite db directly")
 def test_bookkeeping_listbalances_underflow(node_factory, bitcoind):
     """An account whose debits exceed its credits must not take lightningd

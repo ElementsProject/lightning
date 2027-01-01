@@ -7168,9 +7168,48 @@ static u64 insert_channel_mvt(struct lightningd *ld,
 	return id;
 }
 
+/* The push (or lease fee) is recorded together with the channel open, which
+ * we can see again on restart or reorg. */
+static bool is_duplicate_push(struct db *db,
+			      const struct channel_coin_mvt *chan_mvt)
+{
+	const struct channel *channel = chan_mvt->account.channel;
+	enum mvt_tag tag = primary_mvt_tag(chan_mvt->tags);
+	struct db_stmt *stmt;
+
+	if (!channel || (tag != MVT_PUSHED && tag != MVT_LEASE_FEE))
+		return false;
+
+	/* As in is_duplicate(), a migrated move uses the nonchannel id. */
+	stmt = db_prepare_v2(db, SQL("SELECT 1"
+				     "  FROM channel_moves"
+				     " WHERE tag_bitmap = ?"
+				     "   AND (account_channel_id = ?"
+				     "        OR account_nonchannel_id = ?);"));
+	db_bind_mvt_tags(stmt, chan_mvt->tags);
+	db_bind_u64(stmt, channel->dbid);
+	db_bind_u64(stmt, move_accounts_id(db,
+					   fmt_channel_id(tmpctx, &channel->cid),
+					   false));
+	db_query_prepared(stmt);
+
+	if (db_step(stmt)) {
+		db_col_ignore(stmt, "1");
+		tal_free(stmt);
+		return true;
+	}
+	tal_free(stmt);
+	return false;
+}
+
 void wallet_save_channel_mvt(struct lightningd *ld,
 			     const struct channel_coin_mvt *chan_mvt)
 {
+	if (is_duplicate_push(ld->wallet->db, chan_mvt)) {
+		tal_free_if_taken(chan_mvt);
+		return;
+	}
+
 	insert_channel_mvt(ld, ld->wallet->db, chan_mvt);
 }
 
