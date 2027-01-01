@@ -203,6 +203,22 @@ def test_closing_id(node_factory):
     wait_for(lambda: any([c['state'] == 'CLOSINGD_COMPLETE' for c in l2.rpc.listpeerchannels(l1.info['id'])['channels']]))
 
 
+def test_closing_no_fee_change_after_shutdown(node_factory):
+    """Once the peer has asked to close, a new update_fee only delays it: some
+    implementations commit to it after their `shutdown`, which closingd
+    does not understand."""
+    l1, l2 = node_factory.line_graph(2, fundchannel=True)
+
+    # l1 will want to change the fee as soon as it next sends a commitment.
+    l1.set_feerates((14000, 11000, 7500, 3750))
+
+    l2.rpc.close(l1.info['id'])
+    l1.daemon.wait_for_log(' to CLOSINGD_COMPLETE')
+    l2.daemon.wait_for_log(' to CLOSINGD_COMPLETE')
+
+    assert not l1.daemon.is_in_log('peer_out WIRE_UPDATE_FEE')
+
+
 @unittest.skipIf(TEST_NETWORK != 'regtest', 'FIXME: broken under elements')
 @pytest.mark.slow_test
 def test_closing_different_fees(node_factory, bitcoind, executor):

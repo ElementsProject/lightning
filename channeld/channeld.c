@@ -140,6 +140,10 @@ struct peer {
 	struct oneshot *stfu_timer;
 	u32 commit_msec;
 
+	/* While closing, peer still has to commit to our last feechange. */
+	struct oneshot *closing_update_timer;
+	bool closing_update_overdue;
+
 	/* The feerate we want. */
 	u32 desired_feerate;
 
@@ -950,14 +954,48 @@ static u8 *sending_commitsig_msg(const tal_t *ctx,
 	return msg;
 }
 
-static bool shutdown_complete(const struct peer *peer)
-{
-	return peer->shutdown_sent[LOCAL]
-		&& peer->shutdown_sent[REMOTE]
-		&& num_channel_htlcs(peer->channel) == 0
-		/* We could be awaiting revoke-and-ack for a feechange */
-		&& peer->revocations_received == peer->next_index[REMOTE] - 1;
+/* Older versions of us never commit to a feechange which crossed their
+ * `shutdown`, so don't wait forever: a commitment_signed should only take a
+ * round trip. */
+#define CLOSING_UPDATE_TIMEOUT_SECS 5
 
+static void closing_update_overdue(struct peer *peer)
+{
+	status_debug("Peer did not commit to our last update: closing anyway");
+	peer->closing_update_timer = NULL;
+	peer->closing_update_overdue = true;
+}
+
+static bool shutdown_complete(struct peer *peer)
+{
+	if (!peer->shutdown_sent[LOCAL]
+	    || !peer->shutdown_sent[REMOTE]
+	    || num_channel_htlcs(peer->channel) != 0
+	    /* We could be awaiting revoke-and-ack for a feechange */
+	    || peer->revocations_received != peer->next_index[REMOTE] - 1)
+		return false;
+
+	/* BOLT #2:
+	 *
+	 * Once shutdown is complete, the channel is empty of HTLCs, there are no
+	 * commitments for which a revocation is owed, and all updates are included on
+	 * both commitments
+	 */
+	/* If we made an update, peer has revoked but may not have sent its
+	 * commitment_signed for it yet: closingd would choke on that. */
+	if (peer->channel->opener != LOCAL
+	    || (feerate_changes_done(peer->channel->fee_states, false)
+		&& blockheight_changes_done(peer->channel->blockheight_states,
+					    false))
+	    || peer->closing_update_overdue)
+		return true;
+
+	if (!peer->closing_update_timer)
+		peer->closing_update_timer
+			= new_reltimer(&peer->timers, peer,
+				       time_from_sec(CLOSING_UPDATE_TIMEOUT_SECS),
+				       closing_update_overdue, peer);
+	return false;
 }
 
 /* BOLT #2:
@@ -1474,6 +1512,7 @@ static void send_message_batch(struct peer *peer, u8 **msgs)
 
 static void send_commit(struct peer *peer)
 {
+	bool closing;
 	const struct htlc **changed_htlcs;
 	u32 our_blockheight;
 	u32 feerate_target;
@@ -1512,8 +1551,18 @@ static void send_commit(struct peer *peer)
 		return;
 	}
 
+	/* BOLT #2:
+	 *
+	 * the peer may immediately begin closing negotiation, so we ban further
+	 * updates to the commitment transaction (in particular, `update_fee` would be
+	 * possible otherwise)
+	 */
+	/* So don't start one if they are waiting for our `shutdown`. */
+	closing = peer->shutdown_sent[REMOTE]
+		&& num_channel_htlcs(peer->channel) == 0;
+
 	/* If we wanted to update fees, do it now. */
-	if (want_fee_update(peer, &feerate_target)) {
+	if (!closing && want_fee_update(peer, &feerate_target)) {
 		/* FIXME: We occasionally desynchronize with LND here, so
 		 * don't stress things by having more than one feerate change
 		 * in-flight! */
@@ -1552,7 +1601,7 @@ static void send_commit(struct peer *peer)
 		}
 	}
 
-	if (want_blockheight_update(peer, &our_blockheight)) {
+	if (!closing && want_blockheight_update(peer, &our_blockheight)) {
 		if (blockheight_changes_done(peer->channel->blockheight_states,
 					     false)) {
 			channel_update_blockheight(peer->channel,
@@ -7476,6 +7525,8 @@ int main(int argc, char *argv[])
 	peer->developer = developer;
 	timers_init(&peer->timers, time_mono());
 	peer->commit_timer = NULL;
+	peer->closing_update_timer = NULL;
+	peer->closing_update_overdue = false;
 	peer->stfu_timer = NULL;
 	peer->from_master = msg_queue_new(peer, true);
 	peer->shutdown_sent[LOCAL] = false;
